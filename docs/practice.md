@@ -6,7 +6,7 @@
 
 ## 0 이 문서를 사용하는 방법
 
-이 문서는 기존 강의 `practice.md`의 환경 확인·TODO·실행·검사 방식을 프로젝트에 맞게 확장한 구현 실습서다. **프로젝트 전용 완성 코드가 동봉되어 있지는 않다.** 저장소에는 5개 핵심 코드의 골격과 설정 템플릿이 있다. CLI 도움말 외의 동작은 미구현 상태다. 각 단계에서 요구한 파일과 인터페이스를 완성한 후 실행한다.
+이 문서는 기존 강의 `practice.md`의 환경 확인·TODO·실행·검사 방식을 프로젝트에 맞게 확장한 구현 실습서다. **공통 `PhaseController`와 합성 관측 테스트는 구현되어 있다.** Gymnasium 환경·학습·인식·ROS 실물 실행기는 아직 골격 단계다. 공통 제어기는 9.4절의 계약으로 import해 사용하고, 나머지 단계의 `[구현 후]` 명령은 해당 TODO를 완성한 뒤 실행한다.
 
 명령의 구분은 다음과 같다.
 
@@ -722,6 +722,92 @@ success_tracker.update(cube_pose, contacts, gripper_state, sim_time) -> status
 환경은 `robot.control.PhaseController`를 import해 사용한다. `control.py`의 ROS import·노드 생성은 실물 실행 함수 안으로 제한한다. 정책 실행 함수에서 `learning.env.build_observation`을 지연 import하고, 양쪽 모듈 import 시 환경이나 모터를 자동 시작하지 않는다. `PhaseController`는 ROS와 분리된 데이터 처리 클래스여야 한다. `__init__.py`도 비워 둔다. 이렇게 학습·실물의 단계 로직과 관측 순서를 공유한다.
 
 `learning/evaluate.py`는 모드별 함수를 나누고 필요한 함수를 `main()`에서 선택한다. 검사·비교·영상에 필요 없는 모델이나 인자를 일괄 요구하지 않는다. 평가·영상은 학습 실행 폴더의 확정 설정을 읽고, 실물 정책은 모델의 관측·행동·공통 제어 설정과 현재 설정이 일치하는지 확인한다. Topic·장치 경로처럼 기기별로 다른 값은 분리해 검사한다.
+
+### 9.4 PhaseController 환경 연결 계약
+
+`robot/control.py`의 `PhaseController`, `ControllerConfig`, `ControllerState`, `ControlCommand`, `Phase`는 Python 표준 라이브러리만 사용한다. ROS 노드나 시뮬레이터를 시작하지 않으며, `learning/env.py`에서 `PhaseController`와 `ControllerState`를 import한 상태다. 환경 자체의 `reset/step`은 별도 구현해야 한다.
+
+```python
+from robot.control import ControllerConfig, ControllerState, PhaseController
+
+# 아래 수치는 API 확인용 합성 예제이며 실물 보정값이 아니다.
+controller = PhaseController(ControllerConfig(
+    action_scale_xy_m=0.01,
+    approach_height_m=0.12,
+    grasp_height_m=0.02,
+    transport_height_m=0.18,
+    place_height_m=0.02,
+    xy_tolerance_m=0.003,
+    z_tolerance_m=0.003,
+))
+state = ControllerState(
+    eef_position_m=(0.20, 0.0, 0.12),
+    cube_position_m=(0.30, 0.0, 0.0125),
+    cube_yaw_rad=0.0,
+    gripper_yaw_rad=0.0,
+    gripper_open=True,
+)
+command, phase = controller.update(state, action_xy=(0.5, -0.2), dt=0.0)
+assert abs(command.target_position_m[0] - 0.205) < 1e-9
+assert command.target_position_m[1:] == (-0.002, 0.12)
+assert phase.name == 'APPROACH'
+```
+
+실제 환경에서는 `ControllerConfig(...)`에 임시 값을 고정하지 말고 YAML을 읽은 전체 dict로 `PhaseController(config)`를 만든다. `control`의 행동 크기·네 높이·XY/Z 허용 오차가 필수이며 null·NaN·잘못된 높이 관계·다른 단계 순서는 오류로 거부한다. 시뮬레이션 모델에서 검증한 값과 실물 보정값을 구분한다. `gripper_open_rad/closed_rad`는 어댑터가 Bool 명령을 actuator 값으로 변환할 때 사용한다.
+
+| 인터페이스 | 의미 |
+|---|---|
+| `reset()` | 회차마다 APPROACH, 모든 타이머·행동 이력·들림 이력·종료 상태 초기화 |
+| `update(state, action_xy, dt)` | 현재 관측과 이전 관측 이후 경과 시간을 반영해 다음 명령과 Phase 반환 |
+| `stage` / `phase` | 동일한 IntEnum; int 값 0~7을 관측 one-hot에 사용 |
+| `goal_xy(state)` | 현재 단계의 수평 목표; 보상 계산 시 전이 전 목표를 저장 |
+| `previous_action_xy` | 직전에 실제 채택한 XY 행동; 새 단계 진입 시 0 |
+| `elapsed_s`, `phase_elapsed_s`, `hold_elapsed_s` | 전체·현재 단계·최종 조건 연속 유지 시간 |
+| `done`, `success`, `reason` | 종료 상태; 종료 뒤 update는 같은 종료 명령을 반환하며 reset이 필요 |
+
+`ControllerState`의 위치는 모두 base_link의 m 단위다. `eef_position_m`은 실제 잡는 중심이며, yaw 두 값은 큐브와 그리퍼 잡는 방향이다. `grasp_yaw_rad` 출력을 wrist roll 관절값으로 직접 대입하지 않는다. 기존 IK와 제어점·손목 변환 어댑터가 필요하다.
+
+다음 상태 값은 물리 엔진 또는 검증된 실물 관측으로 계산한다. 명령만 보고 성공 플래그를 만들지 않는다. NumPy scalar bool은 Python `bool`로 변환한다.
+
+| 상태 필드 | True의 의미 |
+|---|---|
+| `gripper_open` | 실제 그리퍼가 완전히 개방됨 |
+| `grasped` | 물체가 실제로 잡혀 있음; 닫힘 명령만으로 판정하지 않음 |
+| `lifted` | 현재 잡힌 큐브 밑면이 작업면에서 실제 분리됨 |
+| `released` | 물체가 그리퍼와 완전히 분리됨 |
+| `supported` | 큐브가 작업면에 실제 안착함 |
+| `bottom_inside` | 회전된 큐브 밑면 네 꼭짓점 모두 목표 사각형 안에 있음 |
+| `valid` | 위치·방향·관련 상태가 유효하고 오래되지 않음 |
+| `ik_valid` | 직전 명령의 IK/제한 검사가 통과함 |
+
+`grasped/lifted/released/supported/bottom_inside`의 기본값은 False다. `valid/ik_valid`는 True가 기본이지만 어댑터에서 매번 갱신한다. 큐브 가림이나 오래된 입력은 `valid=False`로 명시한다. 누락된 좌표에 임의의 정상값을 채우지 않는다. 비정상 수치·크기 입력은 `ValueError`, 잘못된 상태 타입은 `TypeError`로 알린다.
+
+단계 전환은 다음과 같다. 한 update에서 최대 한 단계만 이동한다.
+
+| 현재 단계 | 명령과 다음 단계 조건 |
+|---|---|
+| APPROACH | SAC XY·접근 높이·열린 그리퍼. 실제 XY/Z·방향·개방 확인 후 ALIGN_DESCEND |
+| ALIGN_DESCEND | 큐브 XY·잡기 높이·열린 그리퍼. 실제 위치·방향 확인 후 CLOSE |
+| CLOSE | 잡기 위치 유지·닫기. 실제 잡힘과 개방 해제 확인 후 LIFT |
+| LIFT | 잡은 XY 유지·운반 높이. 실제 큐브 들림과 높이 도달 확인 후 TRANSPORT |
+| TRANSPORT | SAC XY·운반 높이·닫힘 유지. 실제 목표 XY/Z 도달 후 LOWER_RELEASE |
+| LOWER_RELEASE | 먼저 닫은 채 놓기 높이 도달 → 열기 → 실제 해제 확인 후 RETREAT |
+| RETREAT | 목표 XY에서 운반 높이로 후퇴·개방 유지. 실제 후퇴 위치 도달 후 HOLD |
+| HOLD | 후퇴 위치·개방 유지. 실제 들림 이력 + 완전 해제 + 안착 + 밑면 전체 내부 조건을 연속 2초 확인 |
+
+정사각형의 90도 대칭을 고려하여 현재 그리퍼 잡는 방향에서 가까운 동등 yaw를 명령한다. 잡기가 시작되면 방향을 고정한다. 관절 제한·IK 가능성은 어댑터가 검증한다.
+
+**물리 시간과 행동 적용:** reset 직후 첫 상태는 `dt=0`으로 처리한다. 이후에는 새 관측마다 실제 `data.time` 차이(실물은 monotonic 시간 차이)를 정확히 한 번 전달한다. 제어기 호출만으로 물리 시간을 진행했다고 간주하지 않는다. 한 번의 제어 호출에서 만든 명령을 물리에 적용하고, 물리를 진행한 뒤 얻은 다음 관측에서 다음 호출을 한다. 같은 시간 구간을 두 번 더하거나, 단계 전환 중 물리 실행을 건너뛰지 않는다. 회차 종료 관측도 update로 처리하되 `command.done`이면 더 이상 물리를 진행하지 않는다.
+
+입력 행동은 update **전** 단계에서 계산된 값이다. 전환된 호출에서는 이전 단계의 행동을 버린다. 접근·운반에서도 그 진입 호출은 0 행동이며 다음 호출부터 SAC를 적용한다. `command.policy_used`와 `command.applied_action_xy`를 보상 기록에 사용한다. 급변 패널티 계산에 쓸 이전 행동은 update **전에** 저장한다. 전환 호출·규칙 제어 구간에는 XY 급변 패널티를 적용하지 않는다.
+
+`ControlCommand`의 `target_position_m`, `grasp_yaw_rad`, `gripper_open`을 어댑터에 전달한다. `enabled=False`이면 새 이동 명령을 적용하지 않는다. 성공·실패 종료에서는 measured pose와 현재 개방 상태를 담은 disabled 명령을 반환한다. 실물의 hold/토크 해제 절차는 별도 어댑터가 담당하며 실패했다고 자동 개방하지 않는다.
+
+유지 시간은 실제 해제 후 RETREAT/HOLD에서 조건을 관찰한 첫 샘플부터 센다. 첫 유효 샘플 이전의 dt는 소급해 인정하지 않고, 하나라도 깨지면 0으로 초기화한다. 전체 제한 시간 정확히 끝에 2초가 충족되면 성공, 그보다 늦으면 실패다. 환경의 `SuccessTracker`는 들림·안착·네 꼭짓점 등 물리 근거를 계산해 이 상태로 전달하고, 제어기와 다른 조건으로 조기 성공 처리하지 않는다.
+
+종료 사유는 `success`, `time_limit`, `phase_timeout:<단계>`, `invalid_observation`, `ik_failure`, `grasp_lost`, `invalid_initial_grasp`다. 시작부터 큐브를 잡고 있으면 개방 명령을 내리지 않고 실패로 종료한다. 모든 종료는 새 회차 reset 전까지 유지된다. Gymnasium에서는 시간 제한 사유는 `truncated`, 성공·관측/IK/잡기 실패는 `terminated`로 연결하고 `info`에 사유·단계·시간을 기록한다.
+
+**지금 실행 가능한 검사:** 저장소 루트에서 `python3 -m unittest discover -s tests -v`. 합성 관측으로 API·전환·경계·실패를 검사하는 것이며, MuJoCo 접촉·실제 로봇 동작을 검증한 결과는 아니다. ROS manual/policy CLI는 계속 미구현 상태다.
 
 ## 10 Advanced 시뮬레이션 환경 구현
 

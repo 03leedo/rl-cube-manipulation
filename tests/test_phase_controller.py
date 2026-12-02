@@ -1,0 +1,223 @@
+"""합성 관측으로 전환·시간·실패 계약을 검증한다. 로봇 물리 검증은 아니다."""
+
+from dataclasses import replace
+import math
+import subprocess
+import sys
+import unittest
+
+from robot.control import ControllerConfig, ControllerState, Phase, PhaseController, PHASE_NAMES
+
+
+def config(**changes):
+    # Test fixtures only; these heights are NOT calibrated hardware values.
+    return replace(ControllerConfig(
+        action_scale_xy_m=0.01, approach_height_m=0.12, grasp_height_m=0.02,
+        transport_height_m=0.18, place_height_m=0.02,
+        xy_tolerance_m=0.003, z_tolerance_m=0.003), **changes)
+
+
+def state(**changes):
+    return replace(ControllerState(
+        eef_position_m=(0.20, 0.0, 0.12), cube_position_m=(0.30, 0.0, 0.0125),
+        cube_yaw_rad=0.0, gripper_yaw_rad=0.0, gripper_open=True), **changes)
+
+
+class PhaseControllerTests(unittest.TestCase):
+    def to_hold(self, controller, dt=0.05):
+        """Provide actual measured states, not just previously requested targets."""
+        observations = [
+            (Phase.ALIGN_DESCEND, state(eef_position_m=(0.30, 0.0, 0.12))),
+            (Phase.CLOSE, state(eef_position_m=(0.30, 0.0, 0.02))),
+            (Phase.LIFT, state(eef_position_m=(0.30, 0.0, 0.02), gripper_open=False, grasped=True)),
+            (Phase.TRANSPORT, state(eef_position_m=(0.30, 0.0, 0.18), gripper_open=False, grasped=True, lifted=True)),
+            (Phase.LOWER_RELEASE, state(eef_position_m=(0.39, 0.0, 0.18), gripper_open=False, grasped=True, lifted=True)),
+            (Phase.LOWER_RELEASE, state(eef_position_m=(0.39, 0.0, 0.02), gripper_open=False, grasped=True)),
+            (Phase.RETREAT, state(eef_position_m=(0.39, 0.0, 0.02), released=True, supported=True, bottom_inside=True)),
+            (Phase.HOLD, state(eef_position_m=(0.39, 0.0, 0.18), released=True, supported=True, bottom_inside=True)),
+        ]
+        commands = []
+        for expected, obs in observations:
+            command, phase = controller.update(obs, (1, -1), dt)
+            self.assertEqual(phase, expected)
+            self.assertFalse(command.done)
+            commands.append(command)
+        return observations[-1][1], commands
+
+    def test_import_without_site_packages_or_ros(self):
+        code = ('import sys; from robot.control import PhaseController; '
+                'from learning.env import PhaseController as EnvController; '
+                'assert EnvController is PhaseController; '
+                'assert not ({"rclpy", "mujoco", "torch", "numpy"} & set(sys.modules))')
+        result = subprocess.run([sys.executable, '-S', '-B', '-c', code], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_phase_order_matches_observation(self):
+        self.assertEqual(list(map(int, Phase)), list(range(8)))
+        self.assertEqual(PHASE_NAMES, ('APPROACH', 'ALIGN_DESCEND', 'CLOSE', 'LIFT',
+                                    'TRANSPORT', 'LOWER_RELEASE', 'RETREAT', 'HOLD'))
+
+    def test_xy_action_is_scaled_and_clipped(self):
+        controller = PhaseController(config())
+        command, phase = controller.update(state(), (2.0, -0.5), 0)
+        self.assertEqual(phase, Phase.APPROACH)
+        self.assertAlmostEqual(command.target_position_m[0], 0.21)
+        self.assertAlmostEqual(command.target_position_m[1], -0.005)
+        self.assertEqual(command.target_position_m[2], 0.12)
+        self.assertEqual(command.applied_action_xy, (1.0, -0.5))
+        self.assertEqual(controller.previous_action_xy, command.applied_action_xy)
+        self.assertTrue(command.policy_used)
+
+    def test_command_does_not_imply_reached_pose(self):
+        controller = PhaseController(config())
+        for _ in range(20):
+            controller.update(state(), (1.0, 0), 0.05)
+        self.assertEqual(controller.phase, Phase.APPROACH)
+
+    def test_descent_requires_height_yaw_and_open_gripper(self):
+        for obs in [state(eef_position_m=(0.30, 0.0, 0.05)),
+                    state(eef_position_m=(0.30, 0.0, 0.12), cube_yaw_rad=0.4),
+                    state(eef_position_m=(0.30, 0.0, 0.12), gripper_open=False)]:
+            with self.subTest(obs=obs):
+                controller = PhaseController(config())
+                self.assertEqual(controller.update(obs, (0, 0), 0)[1], Phase.APPROACH)
+
+    def test_square_symmetry_and_yaw_command(self):
+        controller = PhaseController(config())
+        obs = state(cube_yaw_rad=math.pi/2 + 0.05, gripper_yaw_rad=0.0)
+        command, _ = controller.update(obs, (0, 0), 0)
+        self.assertAlmostEqual(command.grasp_yaw_rad, 0.05)
+        near = replace(obs, eef_position_m=(0.30, 0.0, 0.12))
+        self.assertEqual(controller.update(near, (0, 0), 0)[1], Phase.ALIGN_DESCEND)
+
+    def test_close_waits_for_grasp_and_lift_waits_for_cube(self):
+        controller = PhaseController(config())
+        controller.update(state(eef_position_m=(0.30, 0.0, 0.12)), (0, 0), 0)
+        obs = state(eef_position_m=(0.30, 0.0, 0.02))
+        command, _ = controller.update(obs, (0, 0), 0)
+        self.assertFalse(command.gripper_open)
+        self.assertEqual(controller.update(obs, (0, 0), 0.1)[1], Phase.CLOSE)
+        held = replace(obs, gripper_open=False, grasped=True)
+        controller.update(held, (0, 0), 0.1)
+        at_height = replace(held, eef_position_m=(0.30, 0.0, 0.18))
+        self.assertEqual(controller.update(at_height, (0, 0), 0.1)[1], Phase.LIFT)
+        command, phase = controller.update(replace(at_height, lifted=True), (1, 1), 0.1)
+        self.assertEqual(phase, Phase.TRANSPORT)
+        self.assertFalse(command.policy_used)  # old phase's action must not leak
+        self.assertEqual(command.applied_action_xy, (0, 0))
+        self.assertEqual(controller.previous_action_xy, (0, 0))
+        command, _ = controller.update(replace(at_height, lifted=True), (-0.5, 0.3), 0.1)
+        self.assertTrue(command.policy_used)
+        self.assertAlmostEqual(command.target_position_m[0], 0.295)
+
+    def test_full_cycle_and_measured_release(self):
+        controller = PhaseController(config())
+        obs, commands = self.to_hold(controller)
+        self.assertFalse(commands[4].gripper_open)  # lower before release
+        self.assertTrue(commands[5].gripper_open)   # measured place height
+        self.assertTrue(commands[6].gripper_open)   # observed release -> retreat
+        self.assertTrue(all(not c.policy_used for c in commands))
+        self.assertEqual(controller.hold_elapsed_s, 0)
+        self.assertFalse(controller.update(obs, (1, 1), 1.0)[0].done)
+        command, phase = controller.update(obs, (1, 1), 1.0)
+        self.assertEqual(phase, Phase.HOLD)
+        self.assertTrue(command.success)
+        self.assertTrue(command.done)
+        self.assertFalse(command.enabled)
+
+    def test_hold_timer_resets_on_every_broken_condition(self):
+        for changed in ({'bottom_inside': False}, {'supported': False}, {'released': False},
+                        {'gripper_open': False}, {'grasped': True}):
+            with self.subTest(changed=changed):
+                controller = PhaseController(config())
+                obs, _ = self.to_hold(controller)
+                controller.update(obs, (0, 0), 1.5)
+                controller.update(replace(obs, **changed), (0, 0), 0.1)
+                self.assertEqual(controller.hold_elapsed_s, 0)
+                controller.update(obs, (0, 0), 1.0)
+                self.assertEqual(controller.hold_elapsed_s, 0)  # first valid sample
+                self.assertFalse(controller.update(obs, (0, 0), 1.9)[0].done)
+                self.assertTrue(controller.update(obs, (0, 0), 0.1)[0].success)
+
+    def test_success_exactly_at_deadline_but_not_after(self):
+        for dt, success in ((2.0, True), (2.001, False)):
+            with self.subTest(dt=dt):
+                controller = PhaseController(config(time_limit_s=2.0))
+                obs, _ = self.to_hold(controller, dt=0)
+                command, _ = controller.update(obs, (0, 0), dt)
+                self.assertEqual(command.success, success)
+                self.assertEqual(command.reason, 'success' if success else 'time_limit')
+
+    def test_timeouts_invalid_observation_and_ik(self):
+        cases = [(config(phase_timeout_s=40), state(), 30, 'time_limit'),
+                 (config(), state(), 10, 'phase_timeout:APPROACH'),
+                 (config(), state(valid=False), 0.1, 'invalid_observation'),
+                 (config(), state(ik_valid=False), 0.1, 'ik_failure')]
+        for cfg, obs, dt, reason in cases:
+            with self.subTest(reason=reason):
+                controller = PhaseController(cfg)
+                command, _ = controller.update(obs, (0, 0), dt)
+                self.assertEqual(command.reason, reason)
+                self.assertTrue(command.done)
+                self.assertFalse(command.enabled)
+                self.assertFalse(command.success)
+
+    def test_grasp_loss_aborts_without_open_command(self):
+        controller = PhaseController(config())
+        controller.update(state(eef_position_m=(0.30, 0, 0.12)), (0, 0), 0)
+        obs = state(eef_position_m=(0.30, 0, 0.02), gripper_open=True)
+        controller.update(obs, (0, 0), 0)
+        controller.update(replace(obs, grasped=True, gripper_open=False), (0, 0), 0)
+        command, _ = controller.update(replace(obs, gripper_open=False), (0, 0), 0.1)
+        self.assertEqual(command.reason, 'grasp_lost')
+        self.assertFalse(command.enabled)
+        self.assertFalse(command.gripper_open)
+
+    def test_starting_with_held_cube_does_not_open_gripper(self):
+        controller = PhaseController(config())
+        command, _ = controller.update(state(grasped=True, gripper_open=False), (0, 0), 0)
+        self.assertEqual(command.reason, 'invalid_initial_grasp')
+        self.assertFalse(command.enabled)
+        self.assertFalse(command.gripper_open)
+
+    def test_terminal_is_latched_and_reset_starts_new_episode(self):
+        controller = PhaseController(config())
+        terminal = controller.update(state(valid=False), (0, 0), 0.1)
+        self.assertEqual(controller.update(state(), (1, 1), 10), terminal)
+        controller.reset()
+        self.assertFalse(controller.done)
+        self.assertEqual(controller.elapsed_s, 0)
+        self.assertEqual(controller.hold_elapsed_s, 0)
+        self.assertEqual(controller.previous_action_xy, (0, 0))
+        self.assertEqual(controller.phase, Phase.APPROACH)
+
+    def test_rejects_invalid_numbers_shapes_and_settings(self):
+        for changes in ({'action_scale_xy_m': None}, {'xy_tolerance_m': 0},
+                        {'phase_timeout_s': float('nan')}, {'hold_time_s': 31},
+                        {'approach_height_m': 0.02}, {'goal_center_xy_m': [0.39]},
+                        {'transport_height_m': 0.01}, {'yaw_tolerance_rad': math.pi/4}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                config(**changes)
+        for action, dt in (((math.nan, 0), 0), ((0,), 0), ((0, 0), -1), ((0, 0), math.inf)):
+            with self.subTest(action=action, dt=dt), self.assertRaises(ValueError):
+                PhaseController(config()).update(state(), action, dt)
+        with self.assertRaises(ValueError):
+            state(eef_position_m=(math.nan, 0, 0))
+        with self.assertRaises(ValueError):
+            state(valid='false')
+
+    def test_whole_config_mapping_and_order_validation(self):
+        cfg = config()
+        data = {'control': {key: getattr(cfg, key) for key in (
+            'action_scale_xy_m', 'approach_height_m', 'grasp_height_m',
+            'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')},
+            'task': {'goal_center_xy_m': [0.39, 0]},
+            'observation': {'stage_order': list(PHASE_NAMES)}}
+        self.assertEqual(PhaseController(data).config, cfg)
+        data['observation']['stage_order'].reverse()
+        with self.assertRaises(ValueError):
+            PhaseController(data)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,5 +1,5 @@
 # 구현 시작 템플릿. null은 실측/설계 후 입력하고 실행 전에 검사한다.
-# 현재 프로그램은 --help 외에 미구현 상태다.
+# PhaseController는 구현됨. 실물 어댑터·환경·학습은 별도 구현이 필요하다.
 task:  # 이도헌: 공식 과제 조건
   frame_id: base_link
   cube_size_m: 0.025
@@ -28,6 +28,8 @@ control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
   place_height_m: null
   xy_tolerance_m: null
   z_tolerance_m: null
+  yaw_tolerance_rad: 0.10  # 개발 시작안; 실물 검증 후 확정
+  phase_timeout_s: 10.0   # 단계별 최대 체류 시간; 전체 제한은 task.time_limit_s
   gripper_open_rad: null
   gripper_closed_rad: null
 training:  # 이도헌: 두 variant에 동일 적용할 시작안

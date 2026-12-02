@@ -16,6 +16,8 @@ TODO:
 아직 Gymnasium 환경이나 학습 코드를 구현하지 않았다.
 """
 
+from robot.control import ControllerState, PhaseController
+
 
 class PickPlaceEnv:
     """Gymnasium 환경 구현 전 자리 표시자. 생성 시 미구현을 알린다."""

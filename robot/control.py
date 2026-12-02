@@ -1,16 +1,333 @@
-"""robot/control.py — 구현 골격 (동작 미구현).
+"""ROS 없는 공통 8단계 제어기. 실제 ROS 실행 어댑터는 아직 미구현.
 
-담당: 곽동헌
-참고: 3~4주차 ROS 통신·서비스; 5~6주차 FK·IK·arm_driver·joints.yaml
-주차는 ZIP 파일명이 아닌 내부 강의 기준.
-TODO: PhaseController / run_manual_check / run_policy / ROS 입출력 어댑터
-공통 8단계 제어는 ROS 없이 데이터만 처리한다. ROS import와 노드 생성은
-실물 실행 함수 안으로 제한하고, 관측 만료·IK 실패·30초 종료를 처리한다.
-기본 dry-run; --real에서만 실제 목표 발행. 현재는 어떤 모드도 구동하지 않는다.
-설명: README.md 및 docs/practice.md.
+담당: 곽동헌. 참고: 내부 3~6주차 통신·FK·IK·관절 제어.
+좌표는 base_link의 실제 잡는 중심(m), yaw는 그리퍼 잡는 방향(rad)이다.
+grasp_yaw_rad는 손목 관절각이 아니다. 어댑터에서 검증한 IK 변환을 사용한다.
+상세 입력 계약과 환경 연결 예제: docs/practice.md 9.4절.
 """
 
 import argparse
+from dataclasses import dataclass
+from enum import IntEnum
+import math
+from typing import Mapping, Sequence
+
+
+class Phase(IntEnum):
+    """정책 one-hot 순서. 종료 상태를 여기에 추가하지 않는다."""
+
+    APPROACH = 0
+    ALIGN_DESCEND = 1
+    CLOSE = 2
+    LIFT = 3
+    TRANSPORT = 4
+    LOWER_RELEASE = 5
+    RETREAT = 6
+    HOLD = 7
+
+
+PHASE_NAMES = tuple(phase.name for phase in Phase)
+_EPS = 1e-9
+
+
+def _number(value, name):
+    if isinstance(value, bool):
+        raise ValueError(f'{name} must be a finite number')
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f'{name} must be a finite number (not null)') from exc
+    if not math.isfinite(result):
+        raise ValueError(f'{name} must be finite')
+    return result
+
+
+def _vector(value, size, name):
+    try:
+        values = tuple(value)
+    except TypeError as exc:
+        raise ValueError(f'{name} must contain {size} numbers') from exc
+    if len(values) != size:
+        raise ValueError(f'{name} must contain {size} numbers')
+    return tuple(_number(x, name) for x in values)
+
+
+@dataclass(frozen=True)
+class ControllerConfig:
+    """실측 값은 필수. 기본값은 시간·목표의 개발 기준에만 사용한다."""
+
+    action_scale_xy_m: float
+    approach_height_m: float
+    grasp_height_m: float
+    transport_height_m: float
+    place_height_m: float
+    xy_tolerance_m: float
+    z_tolerance_m: float
+    goal_center_xy_m: tuple = (0.390, 0.000)
+    yaw_tolerance_rad: float = 0.10
+    phase_timeout_s: float = 10.0
+    time_limit_s: float = 30.0
+    hold_time_s: float = 2.0
+
+    def __post_init__(self):
+        for name in self.__dataclass_fields__:
+            if name == 'goal_center_xy_m':
+                object.__setattr__(self, name, _vector(getattr(self, name), 2, name))
+            else:
+                object.__setattr__(self, name, _number(getattr(self, name), name))
+        for name in ('action_scale_xy_m', 'xy_tolerance_m', 'z_tolerance_m',
+                     'yaw_tolerance_rad', 'phase_timeout_s', 'time_limit_s', 'hold_time_s'):
+            if getattr(self, name) <= 0:
+                raise ValueError(f'{name} must be positive')
+        if self.yaw_tolerance_rad >= math.pi / 4:
+            raise ValueError('yaw_tolerance_rad must be smaller than pi/4')
+        if self.approach_height_m <= self.grasp_height_m + self.z_tolerance_m:
+            raise ValueError('approach height must be above grasp height')
+        if self.transport_height_m < self.approach_height_m:
+            raise ValueError('transport height must be at least approach height')
+        if self.transport_height_m <= self.place_height_m + self.z_tolerance_m:
+            raise ValueError('transport height must be above place height')
+        if self.hold_time_s > min(self.time_limit_s, self.phase_timeout_s):
+            raise ValueError('hold time must fit within both timeout limits')
+
+    @classmethod
+    def from_mapping(cls, config: Mapping):
+        """YAML를 읽은 전체 dict를 받는다. YAML/ROS/MuJoCo import는 하지 않는다."""
+        control, task = config['control'], config['task']
+        required = ('action_scale_xy_m', 'approach_height_m', 'grasp_height_m',
+                    'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
+        values = {key: control[key] for key in required}
+        for key in ('yaw_tolerance_rad', 'phase_timeout_s'):
+            if key in control:
+                values[key] = control[key]
+        for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
+            if key in task:
+                values[key] = task[key]
+        configured_order = config.get('observation', {}).get('stage_order', PHASE_NAMES)
+        if tuple(configured_order) != PHASE_NAMES:
+            raise ValueError('observation.stage_order does not match Phase order')
+        if control.get('action_size', 2) != 2:
+            raise ValueError('PhaseController requires two XY actions')
+        return cls(**values)
+
+
+@dataclass(frozen=True)
+class ControllerState:
+    """어댑터가 관측으로 만든 상태. 명령을 보냈다는 이유로 True로 만들지 않는다.
+
+    lifted: 현재 잡힌 큐브 밑면이 실제 작업면에서 분리되었는지.
+    bottom_inside: 회전된 밑면 네 꼭짓점 전체가 목표 영역 안에 있는지.
+    supported/released: 작업면 안착/그리퍼와 완전히 분리되었는지.
+    valid/ik_valid: 최신 유효 관측/직전 목표 IK의 성공 여부.
+    """
+
+    eef_position_m: tuple
+    cube_position_m: tuple
+    cube_yaw_rad: float
+    gripper_yaw_rad: float
+    gripper_open: bool
+    grasped: bool = False
+    lifted: bool = False
+    released: bool = False
+    supported: bool = False
+    bottom_inside: bool = False
+    valid: bool = True
+    ik_valid: bool = True
+
+    def __post_init__(self):
+        for name in ('eef_position_m', 'cube_position_m'):
+            object.__setattr__(self, name, _vector(getattr(self, name), 3, name))
+        for name in ('cube_yaw_rad', 'gripper_yaw_rad'):
+            object.__setattr__(self, name, _number(getattr(self, name), name))
+        for name in ('gripper_open', 'grasped', 'lifted', 'released', 'supported',
+                     'bottom_inside', 'valid', 'ik_valid'):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f'{name} must be bool (convert numpy.bool_ explicitly)')
+
+
+@dataclass(frozen=True)
+class ControlCommand:
+    target_position_m: tuple
+    grasp_yaw_rad: float
+    gripper_open: bool
+    phase: Phase
+    applied_action_xy: tuple = (0.0, 0.0)
+    policy_used: bool = False
+    enabled: bool = True
+    done: bool = False
+    success: bool = False
+    reason: str = ''
+
+
+class PhaseController:
+    """reset() 후 update(state, action_xy, dt) -> (ControlCommand, Phase).
+
+    dt는 직전 상태에서 현재 상태까지 실제 진행한 물리/monotonic 시간이다.
+    첫 명령은 dt=0으로 얻는다. 입력 행동은 update 전 단계의 관측에서 나온다.
+    단계가 바뀌는 호출에서는 그 행동을 버리고 새 단계의 진입 명령을 만든다.
+    """
+
+    def __init__(self, config):
+        self.config = (config if isinstance(config, ControllerConfig)
+                       else ControllerConfig.from_mapping(config))
+        self.reset()
+
+    def reset(self):
+        self.phase = Phase.APPROACH
+        self.elapsed_s = 0.0
+        self.phase_elapsed_s = 0.0
+        self.hold_elapsed_s = 0.0
+        self.previous_action_xy = (0.0, 0.0)
+        self.done = False
+        self.success = False
+        self.reason = ''
+        self._lifted = False
+        self._stable_before = False
+        self._releasing = False
+        self._grasp_xy = None
+        self._grasp_yaw = None
+        self._last_command = None
+
+    @property
+    def stage(self):
+        return self.phase
+
+    @property
+    def policy_active(self):
+        return not self.done and self.phase in (Phase.APPROACH, Phase.TRANSPORT)
+
+    def goal_xy(self, state: ControllerState):
+        """현재 단계의 관측/보상용 목표. 전이 전후의 목표를 섞어 보상하지 않는다."""
+        if self.phase <= Phase.ALIGN_DESCEND:
+            return state.cube_position_m[:2]
+        if self.phase <= Phase.LIFT:
+            return self._grasp_xy
+        return self.config.goal_center_xy_m
+
+    def _at(self, state, xy, z):
+        return (math.dist(state.eef_position_m[:2], xy) <= self.config.xy_tolerance_m
+                and abs(state.eef_position_m[2] - z) <= self.config.z_tolerance_m)
+
+    def _aligned(self, state):
+        # A square cube has equivalent grasp directions every pi/2.
+        error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+        return abs(error) <= self.config.yaw_tolerance_rad
+
+    def _enter(self, phase):
+        self.phase = phase
+        self.phase_elapsed_s = 0.0
+        self.previous_action_xy = (0.0, 0.0)
+
+    def _finish(self, state, reason, success=False):
+        self.done, self.success, self.reason = True, success, reason
+        self.previous_action_xy = (0.0, 0.0)
+        self._last_command = ControlCommand(
+            state.eef_position_m, state.gripper_yaw_rad, state.gripper_open,
+            self.phase, enabled=False, done=True, success=success, reason=reason)
+        return self._last_command, self.phase
+
+    def update(self, state: ControllerState, action_xy: Sequence[float], dt: float):
+        if self.done:
+            return self._last_command, self.phase
+        if not isinstance(state, ControllerState):
+            raise TypeError('state must be ControllerState')
+        dt = _number(dt, 'dt')
+        if dt < 0:
+            raise ValueError('dt must be nonnegative')
+        action = _vector(action_xy, 2, 'action_xy')
+        action = tuple(max(-1.0, min(1.0, value)) for value in action)
+        self.elapsed_s += dt
+        self.phase_elapsed_s += dt
+        if not state.valid:
+            return self._finish(state, 'invalid_observation')
+        if not state.ik_valid:
+            return self._finish(state, 'ik_failure')
+        if self.elapsed_s > self.config.time_limit_s + _EPS:
+            return self._finish(state, 'time_limit')
+        if self.phase_elapsed_s > self.config.phase_timeout_s + _EPS:
+            return self._finish(state, 'phase_timeout:' + self.phase.name)
+
+        cfg, phase = self.config, self.phase
+        cube_xy = state.cube_position_m[:2]
+        if phase == Phase.APPROACH and state.grasped:
+            return self._finish(state, 'invalid_initial_grasp')
+        if phase in (Phase.LIFT, Phase.TRANSPORT) and not state.grasped:
+            return self._finish(state, 'grasp_lost')
+        if phase == Phase.LOWER_RELEASE and not self._releasing and not state.grasped:
+            return self._finish(state, 'grasp_lost')
+        if phase in (Phase.LIFT, Phase.TRANSPORT) and state.grasped and state.lifted:
+            self._lifted = True
+
+        stable = (phase in (Phase.RETREAT, Phase.HOLD) and self._lifted
+                  and state.released and state.gripper_open and not state.grasped
+                  and state.supported and state.bottom_inside)
+        if stable:
+            # Never credit the interval before the first qualifying observation.
+            if self._stable_before:
+                self.hold_elapsed_s += dt
+        else:
+            self.hold_elapsed_s = 0.0
+        self._stable_before = stable
+
+        if phase == Phase.APPROACH:
+            if self._at(state, cube_xy, cfg.approach_height_m) and self._aligned(state) and state.gripper_open:
+                self._enter(Phase.ALIGN_DESCEND)
+        elif phase == Phase.ALIGN_DESCEND:
+            if self._at(state, cube_xy, cfg.grasp_height_m) and self._aligned(state) and state.gripper_open:
+                self._grasp_xy = cube_xy
+                self._grasp_yaw = state.gripper_yaw_rad
+                self._enter(Phase.CLOSE)
+        elif phase == Phase.CLOSE:
+            if state.grasped and not state.gripper_open:
+                self._enter(Phase.LIFT)
+        elif phase == Phase.LIFT:
+            if self._lifted and self._at(state, self._grasp_xy, cfg.transport_height_m):
+                self._enter(Phase.TRANSPORT)
+        elif phase == Phase.TRANSPORT:
+            if self._at(state, cfg.goal_center_xy_m, cfg.transport_height_m):
+                self._enter(Phase.LOWER_RELEASE)
+        elif phase == Phase.LOWER_RELEASE:
+            if not self._releasing and self._at(state, cfg.goal_center_xy_m, cfg.place_height_m):
+                self._releasing = True
+            elif self._releasing and state.gripper_open and state.released and not state.grasped:
+                self._enter(Phase.RETREAT)
+        elif phase == Phase.RETREAT:
+            if self._at(state, cfg.goal_center_xy_m, cfg.transport_height_m):
+                self._enter(Phase.HOLD)
+
+        if self.phase == Phase.HOLD and stable and self.hold_elapsed_s + _EPS >= cfg.hold_time_s:
+            return self._finish(state, 'success', success=True)
+        if self.elapsed_s + _EPS >= cfg.time_limit_s:
+            return self._finish(state, 'time_limit')
+        if self.phase == phase and self.phase_elapsed_s + _EPS >= cfg.phase_timeout_s:
+            return self._finish(state, 'phase_timeout:' + self.phase.name)
+
+        use_policy = self.policy_active and self.phase == phase
+        applied = action if use_policy else (0.0, 0.0)
+        xy = self.goal_xy(state)
+        if self.policy_active:
+            xy = tuple(state.eef_position_m[i] + applied[i] * cfg.action_scale_xy_m for i in range(2))
+        height = {
+            Phase.APPROACH: cfg.approach_height_m,
+            Phase.ALIGN_DESCEND: cfg.grasp_height_m,
+            Phase.CLOSE: cfg.grasp_height_m,
+            Phase.LIFT: cfg.transport_height_m,
+            Phase.TRANSPORT: cfg.transport_height_m,
+            Phase.LOWER_RELEASE: cfg.place_height_m,
+            Phase.RETREAT: cfg.transport_height_m,
+            Phase.HOLD: cfg.transport_height_m,
+        }[self.phase]
+        yaw = self._grasp_yaw
+        if yaw is None:
+            yaw = state.gripper_yaw_rad + math.remainder(
+                state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+        open_gripper = (self.phase in (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.RETREAT, Phase.HOLD)
+                        or (self.phase == Phase.LOWER_RELEASE and self._releasing))
+        self.previous_action_xy = applied
+        self._last_command = ControlCommand(
+            (*xy, height), yaw, open_gripper, self.phase,
+            applied_action_xy=applied, policy_used=use_policy)
+        return self._last_command, self.phase
 
 
 def main():
