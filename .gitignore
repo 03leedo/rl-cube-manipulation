@@ -24,3 +24,15 @@ videos/
 .vscode/
 .idea/
 .DS_Store
+
+# Local course archives and submission copies
+imports/
+delivery/
+.env
+.env.*
+!.env.example
+*.pem
+
+# Generated training data under the copied vision tools
+vision/datasets/
+vision/runs/

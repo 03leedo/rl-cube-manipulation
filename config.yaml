@@ -1,0 +1,74 @@
+# 구현 시작 템플릿. null은 실측/설계 후 입력하고 실행 전에 검사한다.
+# 현재 프로그램은 --help 외에 미구현 상태다.
+task:  # 이도헌: 공식 과제 조건
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m: [0.270, 0.330]
+  spawn_y_m: [-0.060, 0.060]
+  spawn_yaw_rad: [-3.141592653589793, 3.141592653589793]
+  goal_center_xy_m: [0.390, 0.000]
+  goal_side_m: 0.050
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+model:
+  scene: models/pickplace_scene.xml
+observation:  # 이도헌: 실물과 동일한 순서·정규화
+  version: g15_xy_phase8_prev2_v1
+  size: 12
+  stage_order: [APPROACH, ALIGN_DESCEND, CLOSE, LIFT, TRANSPORT, LOWER_RELEASE, RETREAT, HOLD]
+  error_scale_m: null
+control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
+  action_size: 2
+  policy_period_s: 0.05
+  real_publish_hz: 25.0
+  action_scale_xy_m: null
+  approach_height_m: null
+  grasp_height_m: null
+  transport_height_m: null
+  place_height_m: null
+  xy_tolerance_m: null
+  z_tolerance_m: null
+  gripper_open_rad: null
+  gripper_closed_rad: null
+training:  # 이도헌: 두 variant에 동일 적용할 시작안
+  algorithm: SAC
+  policy: MlpPolicy
+  net_arch: [128, 128]
+  learning_rate: 0.0003
+  learning_starts: 5000
+  buffer_size: 60000
+  batch_size: 256
+  gamma: 0.99
+  tau: 0.005
+  ent_coef: auto_0.1
+  total_timesteps: 60000
+  seed: 12
+  device: cpu
+  threads: 1
+reward:
+  progress_weight: null
+  success_bonus: null
+  failure_penalty: null
+  baseline_action_change_weight: 0.0
+  smooth_action_change_weight: null
+vision:  # 박한별: Jetson 모델·보정·검출 설정
+  calibration_path: calibration.yaml
+  model_path: null
+  image_width: 640
+  image_height: 480
+  confidence_threshold: null
+  observation_topic: /g15/cube_observation
+real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
+  model_path: policies/policy_final.zip
+  policy_config_path: policies/config_resolved.yaml
+  observation_timeout_s: null
+  ready_joint_positions_rad: null
+  gripper_frame_to_grasp_center: null
+  wrist_yaw_mapping: null
+  joint_states_topic: /joint_states
+  ee_pose_topic: /ee_pose
+  target_pose_topic: /target_pose
+  gripper_open_topic: /gripper_open
+  wrist_roll_topic: /g15/wrist_roll_target
+  start_service: /g15/start
+  status_topic: /g15/status
