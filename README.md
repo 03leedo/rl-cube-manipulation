@@ -8,19 +8,30 @@ MuJoCo 시뮬레이션에서 강화학습(RL)으로 로봇팔의 큐브 조작 �
 |---|---|
 | OS | Windows 11 + WSL2 Ubuntu 22.04 |
 | ROS 2 | Humble |
-| 시뮬레이터 | MuJoCo (Python bindings) |
-| RL | Gymnasium + Stable-Baselines3 (PyTorch CPU) |
+| Python | 3.10 (시스템) + `.venv` (`--system-site-packages`) |
+| 시뮬레이터 | MuJoCo 3.11.0 |
+| RL | Gymnasium 1.3.0, Stable-Baselines3 2.9.2, PyTorch 2.9.1+cpu |
+
+버전은 수업 11·12주차 SAC 실습의 검증 버전에 맞춤 (`requirements.txt`).
 
 ## 설치 (WSL Ubuntu 22.04)
 
 ```bash
-git clone <this-repo> ~/term_project
+git clone https://github.com/03leedo/rl-cube-manipulation.git ~/term_project
 cd ~/term_project
 bash scripts/setup_wsl.sh
-source ~/.bashrc
 ```
 
-Python 의존성은 `requirements.txt` 참고. ROS 2 노드(`rclpy`)에서 같이 import해야 하므로 venv 대신 시스템 `python3`에 `--user`로 설치함.
+## 새 터미널마다
+
+```bash
+cd ~/term_project
+source /opt/ros/humble/setup.bash
+source .venv/bin/activate
+export PYTHONDONTWRITEBYTECODE=1
+```
+
+venv는 9주차 실습처럼 `--system-site-packages`로 만들어서 `rclpy`(ROS 2)와 MuJoCo/RL 패키지를 같은 Python에서 import할 수 있음.
 
 ## 디렉터리 구조
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # WSL Ubuntu 22.04 setup: ROS 2 Humble + MuJoCo + RL tools
-# Usage: bash scripts/setup_wsl.sh
+# Usage (from repo root): bash scripts/setup_wsl.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VENV="$REPO_ROOT/.venv"
 
 echo "==> [1/4] Base packages"
 sudo apt-get update
 sudo apt-get install -y software-properties-common curl git build-essential \
-  python3-pip python3-venv ffmpeg \
-  libgl1-mesa-glx libglfw3 libosmesa6 mesa-utils
+  python3-pip python3.10-venv ffmpeg \
+  libgl1 libglfw3 libosmesa6 mesa-utils
 sudo add-apt-repository -y universe
 
 echo "==> [2/4] ROS 2 apt repository"
@@ -29,13 +31,29 @@ rosdep update
 
 grep -qxF 'source /opt/ros/humble/setup.bash' ~/.bashrc || \
   echo 'source /opt/ros/humble/setup.bash' >> ~/.bashrc
-grep -qF '$HOME/.local/bin' ~/.bashrc || \
-  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
-echo "==> [4/4] Python packages (MuJoCo, RL) - installed for system python3 so rclpy can import them"
-python3 -m pip install --user --upgrade pip
-# CPU build of torch: small MLP policies (SB3) train fine on CPU, and the wheel is much smaller than CUDA
-python3 -m pip install --user torch --index-url https://download.pytorch.org/whl/cpu
-python3 -m pip install --user -r "$(dirname "$0")/../requirements.txt"
+echo "==> [4/4] Python venv ($VENV)"
+# Same layout as the week 9 lab: system python3.10 + --system-site-packages,
+# so rclpy (from /opt/ros/humble) and the pinned MuJoCo/RL stack both import.
+set +u  # ROS setup.bash reads unset variables
+source /opt/ros/humble/setup.bash
+set -u
+if [ ! -f "$VENV/pyvenv.cfg" ]; then
+  /usr/bin/python3.10 -m venv --system-site-packages "$VENV"
+fi
+touch "$VENV/COLCON_IGNORE"
+# shellcheck disable=SC1091
+source "$VENV/bin/activate"
+python3 -m pip install --upgrade pip
+python3 -m pip install --no-cache-dir torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+python3 -m pip install --no-cache-dir -r "$REPO_ROOT/requirements.txt"
+# system python3-nacl (pulled in by ROS) is visible via system-site-packages and needs cffi for pip check
+python3 -m pip install --no-cache-dir cffi
+python3 -m pip check
 
-echo "==> Done. Open a new terminal (or: source ~/.bashrc)"
+cat <<EOF
+==> Done. In each new terminal:
+  source /opt/ros/humble/setup.bash
+  source $VENV/bin/activate
+  export PYTHONDONTWRITEBYTECODE=1
+EOF
