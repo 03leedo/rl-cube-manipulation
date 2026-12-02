@@ -213,3 +213,24 @@ def test_compare_mismatch_exits_2(two_evaluations, tmp_path, tamper):
         raise SystemExit(compare(two_evaluations, tmp_path / "cmp"))
     assert error.value.code == 2
     assert not (tmp_path / "cmp" / "comparison.csv").exists()
+
+
+# --- video ----------------------------------------------------------------------
+
+def test_video_has_one_frame_per_tick_plus_cards(tmp_path, runs_dir, capsys):
+    make_run(tmp_path, "base")
+    out = tmp_path / "video.mp4"
+    assert evaluate.main(["--mode", "video", "--run", "base", "--seeds", "0", "1", "--output", str(out)],
+                         env_factory=make_fake_env, load_policy=oracle_loader()) == 0
+
+    # 같은 seed를 다시 실행해 틱 수를 얻는다 (가짜 환경은 결정적)
+    env = FakePickPlaceEnv(str(tmp_path / "config_small.yaml"))
+    policy = oracle_loader()(None)
+    ticks = [evaluate.run_trial(env, policy, seed)[0]["ticks"] for seed in (0, 1)]
+    fps = 20
+    expected = sum(t + 1 for t in ticks) + 2 * fps * 1 + fps * 3   # 회차 프레임 + 제목 카드 2장 + 결과 카드
+    reader = imageio.get_reader(str(out))
+    assert reader.count_frames() == expected
+    assert reader.get_meta_data()["fps"] == fps
+    reader.close()
+    assert "2/2 성공" in capsys.readouterr().out

@@ -564,6 +564,190 @@ def comparison_markdown(rows, stats, chosen, reason, warnings, seeds) -> str:
 
 
 # =====================================================================================
+# 5. video
+# =====================================================================================
+# 물리 틱(0.05 s)마다 프레임 한 장 → fps = 1 / policy_period_s (기본 20)이면 재생 시간 = 물리 시간.
+# 회차 안에서는 자르거나 배속하지 않는다. 회차 사이에는 1초 제목 카드, 마지막에 결과 카드.
+
+TITLE_SECONDS = 1.0
+SUMMARY_SECONDS = 3.0
+
+
+def draw_lines(image: np.ndarray, lines: list[str], top_left=(8, 8)) -> np.ndarray:
+    """검은 테두리 흰 글자로 여러 줄을 쓴다 (OpenCV 글꼴은 영문만 지원)."""
+    import cv2
+
+    scale = max(0.3, image.shape[1] / 1000)
+    thickness = max(1, int(round(scale * 2)))
+    step = int(30 * scale) + 4
+    x, y = top_left
+    for k, text in enumerate(lines):
+        position = (x, y + step * (k + 1))
+        cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thickness + 2, cv2.LINE_AA)
+        cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thickness, cv2.LINE_AA)
+    return image
+
+
+def result_text(success: bool, reason) -> str:
+    return "SUCCESS" if success else f"FAIL ({reason})"
+
+
+class VideoRecorder:
+    """add_tick_callback에 넣는다. 틱마다 env.render() 한 장에 글자를 얹어 바로 영상에 쓴다."""
+
+    def __init__(self, env, output: Path, fps: int, trial_count: int):
+        self.env, self.output, self.fps, self.trial_count = env, output, fps, trial_count
+        self.writer = None
+        self.frame_shape = None
+        self.trial = self.seed = None
+        self.pending_title = None
+        self.trial_frames = 0
+        self.total_frames = 0
+
+    def start_trial(self, trial: int, seed: int, previous: str | None) -> None:
+        self.trial, self.seed, self.trial_frames = trial, seed, 0
+        self.pending_title = [f"Trial {trial}/{self.trial_count}", f"seed {seed}"]
+        if previous:
+            self.pending_title.append(f"(previous: {previous})")
+
+    def __call__(self, record: dict) -> None:
+        frame = np.ascontiguousarray(self.env.render(), dtype=np.uint8)
+        if self.writer is None:
+            import imageio.v2 as imageio
+
+            self.frame_shape = frame.shape
+            self.writer = imageio.get_writer(self.output, fps=self.fps, codec="libx264", quality=8)
+        if self.pending_title:                    # 회차 첫 프레임(reset 틱 0) 직전에 제목 카드
+            self.card(self.pending_title, TITLE_SECONDS)
+            self.pending_title = None
+        reason = record.get("termination_reason")
+        status = result_text(bool(record.get("success")), reason) if reason else "running"
+        draw_lines(frame, [
+            f"Trial {self.trial}/{self.trial_count}  seed {self.seed}",
+            f"t = {float(record.get('elapsed_s', 0.0)):6.2f} s",
+            f"stage: {record.get('stage', '?')}",
+            f"result: {status}",
+        ])
+        self.writer.append_data(frame)
+        self.trial_frames += 1
+        self.total_frames += 1
+
+    def card(self, lines: list[str], seconds: float) -> None:
+        image = np.full(self.frame_shape, 30, dtype=np.uint8)
+        draw_lines(image, lines, top_left=(16, 16))
+        for _ in range(int(round(seconds * self.fps))):
+            self.writer.append_data(image)
+            self.total_frames += 1
+
+    def close(self) -> None:
+        if self.writer is not None:
+            self.writer.close()
+
+
+def record_video(policy, env, seeds: list[int], output: Path, fps: int) -> dict:
+    recorder = VideoRecorder(env, output, fps, len(seeds))
+    env.add_tick_callback(recorder)
+    results, frames_per_trial, previous = [], [], None
+    try:
+        for trial, seed in enumerate(seeds, start=1):
+            recorder.start_trial(trial, seed, previous)
+            info, _ = run_trial(env, policy, seed)
+            # 회차 안에서 빠진 프레임이 없는지: reset 틱 0 + 매 틱 한 장
+            if recorder.trial_frames != info["ticks"] + 1:
+                raise RuntimeError(f"trial {trial}: 프레임 {recorder.trial_frames}장, 틱 {info['ticks']}+1과 다름")
+            frames_per_trial.append(recorder.trial_frames)
+            previous = f"trial {trial} {result_text(info['success'], info['termination_reason'])}"
+            results.append((trial, seed, bool(info["success"]), info["termination_reason"], float(info["elapsed_s"])))
+            print(f"[video] trial {trial} seed {seed}: {previous} ({info['elapsed_s']:.2f} s)", flush=True)
+        successes = sum(r[2] for r in results)
+        lines = [f"T{t} seed {s}: {'SUCCESS' if ok else 'FAIL'} {elapsed:.2f}s"
+                 for t, s, ok, _, elapsed in results]
+        lines.append(f"success rate {successes}/{len(results)} = {100 * successes / len(results):.0f}%")
+        recorder.card(lines, SUMMARY_SECONDS)
+    finally:
+        recorder.close()
+    return {"fps": fps, "frames_per_trial": frames_per_trial, "total_frames": recorder.total_frames,
+            "successes": sum(r[2] for r in results), "trials": len(results)}
+
+
+def run_video(args, env_factory, load_policy) -> int:
+    policy_path, config = load_run(args.run)
+    output = resolve_path(args.output)
+    if output.suffix != ".mp4":
+        raise SystemExit("[video] --output은 .mp4 파일이어야 한다")
+    if output.exists():
+        raise SystemExit(f"[video] {output} 이(가) 이미 있다. 다른 이름을 쓴다.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fps = int(round(1.0 / float(config["control"]["policy_period_s"])))
+
+    policy = load_policy(policy_path)
+    env = env_factory(config, config["effective"]["variant"], "rgb_array")
+    try:
+        info = record_video(policy, env, list(args.seeds), output, fps)
+    finally:
+        env.close()
+    print(f"[video] {info['successes']}/{info['trials']} 성공, {info['total_frames']} frames @ {fps} fps → {output}")
+    return 0
+
+
+# =====================================================================================
+# 6. view (수동 확인)
+# =====================================================================================
+
+def show_viewer(config: dict, seed: int, env_factory) -> int:
+    """초기 장면을 띄운다. MuJoCo model/data가 있으면 passive viewer, 없으면 OpenCV 창."""
+    env = env_factory(config, "baseline", "rgb_array")
+    try:
+        _, info = env.reset(seed=seed)
+        lines = [f"seed {seed}  x={info['initial_x_m']:.3f} y={info['initial_y_m']:.3f} "
+                 f"yaw={info['initial_yaw_rad']:.2f}",
+                 "cube   " + " ".join(f"{v:.3f}" for v in info["cube_position_m"]),
+                 "grasp  " + " ".join(f"{v:.3f}" for v in info["eef_position_m"]),
+                 "Q / close window: quit"]
+        print("\n".join(lines))
+        base = getattr(env, "unwrapped", env)
+        if hasattr(base, "model") and hasattr(base, "data"):
+            show_mujoco_viewer(base.model, base.data)
+        else:
+            show_opencv_window(env, lines)
+    finally:
+        env.close()
+    return 0
+
+
+def show_mujoco_viewer(model, data) -> None:
+    import mujoco
+    import mujoco.viewer
+
+    quit_requested = []
+
+    def on_key(keycode: int) -> None:
+        if keycode in (ord("Q"), ord("q")):
+            quit_requested.append(True)
+
+    with mujoco.viewer.launch_passive(model, data, key_callback=on_key) as viewer:
+        viewer.opt.frame = mujoco.mjtFrame.mjFRAME_SITE      # gripperframe(제어점) 축 표시
+        viewer.opt.label = mujoco.mjtLabel.mjLABEL_SITE      # site 이름 표시
+        while viewer.is_running() and not quit_requested:
+            viewer.sync()
+            time.sleep(0.05)
+
+
+def show_opencv_window(env, lines) -> None:
+    import cv2
+
+    window = "pickplace view"
+    cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    while True:
+        frame = draw_lines(np.ascontiguousarray(env.render(), dtype=np.uint8), lines)
+        cv2.imshow(window, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+        key = cv2.waitKey(50) & 0xFF
+        if key in (ord("q"), ord("Q")) or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+            break
+    cv2.destroyAllWindows()
+
+
+# =====================================================================================
 # 7. main
 # =====================================================================================
 
@@ -607,11 +791,13 @@ def main(argv=None, env_factory=None, load_policy=None) -> int:
     if args.mode == "check":
         config = load_config(args.config)
         return check_success(config) if args.check_success else check_environment(config, env_factory)
+    if args.mode == "view":
+        return show_viewer(load_config(args.config), args.seed, env_factory)
     if args.mode == "evaluate":
         return run_evaluate(args, env_factory, load_policy)
     if args.mode == "compare":
         return compare_results(resolve_path(args.baseline), resolve_path(args.improved), args.output)
-    raise SystemExit(f"미구현: --mode {args.mode}")
+    return run_video(args, env_factory, load_policy)
 
 
 if __name__ == "__main__":
