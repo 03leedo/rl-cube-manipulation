@@ -29,6 +29,8 @@ rosdep update
 
 grep -qxF 'source /opt/ros/humble/setup.bash' ~/.bashrc || \
   echo 'source /opt/ros/humble/setup.bash' >> ~/.bashrc
+grep -qF '$HOME/.local/bin' ~/.bashrc || \
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 echo "==> [4/4] Python packages (MuJoCo, RL) - installed for system python3 so rclpy can import them"
 python3 -m pip install --user --upgrade pip
