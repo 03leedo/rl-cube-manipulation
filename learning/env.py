@@ -39,6 +39,7 @@ REQUIRED_KEYS = (
     "task.goal_center_xy_m", "task.goal_side_m", "task.time_limit_s", "task.hold_time_s",
     "task.lift_min_height_m", "task.resting_tolerance_m", "task.max_resting_tilt_rad",
     "model.scene", "model.surface_z_m", "model.initial_qpos", "model.max_joint_delta_rad",
+    "model.max_eef_step_m",
     "observation.version", "observation.size", "observation.error_scale_m",
     "control.policy_period_s", "control.action_scale_xy_m", "control.approach_height_m",
     "control.grasp_height_m", "control.transport_height_m", "control.place_height_m",
@@ -349,13 +350,12 @@ def wrap_angle(angle: float, period: float = 2.0 * np.pi) -> float:
 
 @dataclass(frozen=True)
 class IKConfig:
-    iterations: int = 40              # pitch 후보 하나당 반복
+    iterations: int = 40              # 1단계(위치 + 수직) 반복
+    position_iterations: int = 15     # 2단계(위치만) 반복
     damping: float = 0.01
-    orientation_weight: float = 0.05  # pitch 1 rad 오차를 위치 몇 m로 볼지
-    pitch_step_rad: float = 0.0873    # 5도 간격 탐색
-    max_pitch_rad: float = 0.70       # 40도
+    orientation_weight: float = 0.05  # 수직에서 1 rad 기울기를 위치 몇 m로 볼지
+    max_pitch_rad: float = 0.70       # 이보다 기울면 실패 (40도)
     max_position_error_m: float = 0.002
-    max_pitch_error_rad: float = 0.02
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "IKConfig":
@@ -366,7 +366,7 @@ class IKConfig:
 class IKResult:
     joints: np.ndarray       # pan, lift, elbow, wrist_flex
     position_error: float    # m
-    pitch: float             # rad, 수직 아래에서 팔 바깥쪽(radial)으로 기운 각도
+    pitch: float             # rad, 접근축이 수직 아래에서 기운 각도
     ok: bool
 
 
@@ -441,54 +441,33 @@ class SimRobot:
         self.data.ctrl[self.actuators] = joints
 
     # --- IK ------------------------------------------------------------------------------
-    def solve_ik(self, target_base_xyz: np.ndarray, roll: float, seed: np.ndarray | None = None,
-                 pitch_hint: float | None = None) -> IKResult:
-        """pan/lift/elbow/wrist_flex 4관절로 위치 XYZ + 접근축 pitch를 푼다.
+    def solve_ik(self, target_base_xyz: np.ndarray, roll: float,
+                 seed: np.ndarray | None = None) -> IKResult:
+        """pan/lift/elbow/wrist_flex 4관절로 gripperframe 위치 XYZ를 푼다.
 
-        접근축 = cos(p)*아래 + sin(p)*radial (radial은 shoulder_pan 축에서 목표로 향하는 수평
-        방향). 위치 3개 + pitch 1개 = 식 4개, 관절 4개라 가능한 pitch면 정확히 풀린다.
-        pitch_hint(직전 pitch) 근처에서 시작해 가능한 가장 작은 pitch를 찾는다.
+        관절 4개에 위치 식 3개라 자유도가 하나 남는다. 남는 자유도로 접근축을 가능하면
+        수직 아래로 둔다. 1단계는 위치 + 수직(약한 가중치)을 함께 풀고, 2단계는 위치만 다시
+        맞춘다. 관절 한계에 걸리는 곳(목표 X=0.39 등)에서는 접근축이 그만큼 기울어지는데,
+        직전 해에서 이어서 풀기 때문에 기울기가 연속으로 변한다 (5도 단위로 끊어 고르면
+        틱마다 관절이 0.15 rad씩 튀어 팔이 흔들렸다, #5).
         wrist_roll은 `roll`로 고정한다 (접근축을 중심으로 jaw를 돌린다).
         """
         cfg = self.ik_config
         target = self.base_to_world(target_base_xyz)
-        rot = self._base_rotation()
-        pan_axis_xy = self.world_to_base(self.data.xanchor[self.pan_joint])[:2]
-        radial = np.zeros(3)
-        radial[:2] = np.asarray(target_base_xyz, dtype=np.float64)[:2] - pan_axis_xy
-        radial /= max(float(np.linalg.norm(radial)), 1e-9)
-
-        def solve(pitch: float, start: np.ndarray) -> IKResult:
-            approach = rot @ (np.cos(pitch) * DOWN + np.sin(pitch) * radial)
-            joints, pos_err, ang_err = self._solve_pose(target, approach, roll, start)
-            ok = pos_err <= cfg.max_position_error_m and ang_err <= cfg.max_pitch_error_rad
-            return IKResult(joints, pos_err, pitch, ok)
-
+        down = self._base_rotation() @ DOWN
         start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
-        pitches = np.arange(0.0, cfg.max_pitch_rad + 1e-9, cfg.pitch_step_rad)
-        k = int(np.argmin(np.abs(pitches - (pitch_hint or 0.0))))
-        result = solve(pitches[k], start)
-        if result.ok:                                   # 가능한 동안 pitch를 줄인다
-            while k > 0:
-                lower = solve(pitches[k - 1], result.joints)
-                if not lower.ok:
-                    break
-                result, k = lower, k - 1
-            return result
-        best = result
-        for j in range(k + 1, len(pitches)):           # 가능해질 때까지 pitch를 키운다
-            result = solve(pitches[j], best.joints)
-            if result.ok:
-                return result
-            if result.position_error < best.position_error:
-                best = result
-        return best
+        joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
+        joints = self._solve_pose(target, down, roll, joints, 0.0, cfg.position_iterations)
+        pos_err, pitch = self._pose_error(target, down)
+        ok = pos_err <= cfg.max_position_error_m and pitch <= cfg.max_pitch_rad
+        return IKResult(joints, pos_err, pitch, ok)
 
-    def _solve_pose(self, target_world: np.ndarray, approach_world: np.ndarray, roll: float,
-                    start: np.ndarray) -> tuple[np.ndarray, float, float]:
-        """gripperframe 위치 + 접근 방향에 대한 감쇠 최소제곱 IK.
+    def _solve_pose(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
+                    start: np.ndarray, weight: float, iterations: int) -> np.ndarray:
+        """gripperframe 위치(+ weight만큼 접근축 수직)에 대한 감쇠 최소제곱 IK.
 
         기구학만 필요하므로 mj_kinematics + mj_comPos를 쓴다 (충돌 계산 생략).
+        결과 자세는 self._ik_data에 남는다.
         """
         mj, cfg = self._mj, self.ik_config
         m, d = self.model, self._ik_data
@@ -498,25 +477,36 @@ class SimRobot:
         dofs = self.dof_adr[:4]
         jacp = np.zeros((3, m.nv))
         jacr = np.zeros((3, m.nv))
-        w = cfg.orientation_weight
-        for _ in range(cfg.iterations):
+        for _ in range(iterations):
             mj.mj_kinematics(m, d)
             mj.mj_comPos(m, d)
             e_pos = target_world - d.site_xpos[self.grip_site]
-            e_rot = np.cross(d.site_xmat[self.grip_site].reshape(3, 3)[:, 0], approach_world)
-            if np.linalg.norm(e_pos) < 2e-4 and np.linalg.norm(e_rot) < 2e-3:
+            if weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
                 break
             mj.mj_jacSite(m, d, jacp, jacr, self.grip_site)
-            jac = np.vstack((jacp[:, dofs], w * jacr[:, dofs]))
-            err = np.concatenate((e_pos, w * e_rot))
-            dq = jac.T @ np.linalg.solve(jac @ jac.T + cfg.damping ** 2 * np.eye(6), err)
-            q = d.qpos[self.qpos_adr[:4]] + np.clip(dq, -0.12, 0.12)
-            d.qpos[self.qpos_adr[:4]] = np.clip(q, self.ranges[:4, 0], self.ranges[:4, 1])
-        mj.mj_kinematics(m, d)
+            if weight > 0.0:
+                a = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
+                b = down_world                                   # np.cross보다 빠른 직접 계산
+                e_rot = np.array((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]))
+                jac = np.vstack((jacp[:, dofs], weight * jacr[:, dofs]))
+                err = np.concatenate((e_pos, weight * e_rot))
+            else:
+                jac, err = jacp[:, dofs], e_pos
+            dq = jac.T @ np.linalg.solve(jac @ jac.T + cfg.damping ** 2 * np.eye(len(err)), err)
+            before = d.qpos[self.qpos_adr[:4]].copy()
+            q = np.clip(before + np.clip(dq, -0.12, 0.12), self.ranges[:4, 0], self.ranges[:4, 1])
+            d.qpos[self.qpos_adr[:4]] = q
+            if np.max(np.abs(q - before)) < 1e-5:          # 더 움직이지 않으면 수렴
+                break
+        return d.qpos[self.qpos_adr[:4]].copy()
+
+    def _pose_error(self, target_world: np.ndarray, down_world: np.ndarray) -> tuple[float, float]:
+        """_solve_pose 결과의 위치 오차(m)와 접근축 기울기(rad, 수직 아래 기준)."""
+        d = self._ik_data
+        self._mj.mj_kinematics(self.model, d)
         pos_err = float(np.linalg.norm(target_world - d.site_xpos[self.grip_site]))
         approach = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
-        ang_err = float(np.arccos(np.clip(approach @ approach_world, -1.0, 1.0)))
-        return d.qpos[self.qpos_adr[:4]].copy(), pos_err, ang_err
+        return pos_err, float(np.arccos(np.clip(approach @ down_world, -1.0, 1.0)))
 
     # --- 손목 정렬 ------------------------------------------------------------------------
     def roll_to_align(self, desired_jaw_yaw: float, period: float = 0.5 * np.pi) -> float:
@@ -654,6 +644,7 @@ class PickPlaceEnv(gym.Env):
         ctrl = cfg["control"]
         self.initial_qpos = np.asarray(cfg["model"]["initial_qpos"], dtype=np.float64)
         self.max_joint_delta = float(cfg["model"]["max_joint_delta_rad"])
+        self.max_eef_step = float(cfg["model"]["max_eef_step_m"])
         self.grasp_center_offset = np.asarray(cfg["model"].get("grasp_center_offset_m", (0.0, 0.0, 0.0)))
         self.gripper_open_rad = float(ctrl["gripper_open_rad"])
         self.gripper_closed_rad = float(ctrl["gripper_closed_rad"])
@@ -752,7 +743,6 @@ class PickPlaceEnv(gym.Env):
         self.controller = PhaseController(self.config)
         self._ik_reject_streak = 0
         self._ik_reject_count = 0
-        self._last_pitch = 0.0
         self._last_update_time = 0.0
         self._action_changes: list[float] = []
         self._stage_entry = {"APPROACH": 0.0}
@@ -817,8 +807,13 @@ class PickPlaceEnv(gym.Env):
 
         destination = np.asarray(self.controller.goal_xy(state), dtype=np.float64)
         d_before = float(np.linalg.norm(destination - m["eef"][:2]))
+        before = self.data.ctrl[self.robot.actuators].copy()
         self._apply_command(command, m)
-        for _ in range(self.frame_skip):
+        target = self.data.ctrl[self.robot.actuators].copy()
+        # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
+        # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
+        for i in range(1, self.frame_skip + 1):
+            self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
             self._mj.mj_step(self.model, self.data)
         self._ticks += 1
         after = self._measure()
@@ -870,24 +865,32 @@ class PickPlaceEnv(gym.Env):
     def _apply_command(self, command, m: dict) -> None:
         """ControlCommand(잡는 중심 목표·잡는 방향·개방 여부) → 6관절 위치 목표."""
         q = self.robot.qpos()
+        # 관절 목표는 직전 목표에서 이어서 만든다. 측정 관절은 중력·관성으로 목표보다 늦게
+        # 따라오므로, 측정값에서 IK를 풀면 목표가 틱마다 흔들린다 (#5 운반 중 진동).
+        previous = self.data.ctrl[self.robot.actuators[:4]].copy()
         offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
         grip = self.robot.grip_position()
         target = np.asarray(command.target_position_m, dtype=np.float64) - offset
+        # 한 주기에 잡는 중심이 움직이는 거리를 제한한다. 제한이 없으면 LIFT·내려놓기에서
+        # 50 mm를 0.05 s에 내려가 큐브를 작업면에 박는다 (#5).
+        step = target - grip
+        length = float(np.linalg.norm(step))
+        if length > self.max_eef_step:
+            target = grip + step * (self.max_eef_step / length)
         roll = self.robot.roll_to_align(float(command.grasp_yaw_rad), 0.5 * np.pi)
         roll = q[ROLL] + np.clip(roll - q[ROLL], -self.max_joint_delta, self.max_joint_delta)
 
         joints = None
         for scale in (1.0, 0.5, 0.25, 0.125):                    # 11주차 IK 재시도 방식
-            result = self.robot.solve_ik(grip + scale * (target - grip), roll, pitch_hint=self._last_pitch)
+            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous)
             if result.ok:
-                joints = q[:4] + np.clip(result.joints - q[:4], -self.max_joint_delta, self.max_joint_delta)
-                self._last_pitch = result.pitch
+                joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
                 break
         self._last_ik_rejected = joints is None
         if joints is None:
             self._ik_reject_streak += 1
             self._ik_reject_count += 1
-            joints = self.data.ctrl[self.robot.actuators[:4]].copy()   # 직전 목표 유지
+            joints = previous                                          # 직전 목표 유지
         else:
             self._ik_reject_streak = 0
         gripper = self.gripper_open_rad if command.gripper_open else self.gripper_closed_rad
