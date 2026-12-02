@@ -10,28 +10,46 @@ task:  # 이도헌: 공식 과제 조건
   goal_side_m: 0.050
   time_limit_s: 30.0
   hold_time_s: 2.0
-model:
+  # 성공 판정 세부 기준 (이도헌)
+  lift_min_height_m: 0.010          # 큐브 밑면이 작업면 위 이 높이 이상 올라가면 들어 올림 이력
+  resting_tolerance_m: 0.003        # 밑면이 작업면 ± 이 범위면 안착
+  max_resting_tilt_rad: 0.1745      # 10도 이상 기울면 안착 아님
+model:  # 이도헌: 시뮬레이션 모델
   scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945        # MuJoCo 모델의 작업면 높이 (base_link)
+  initial_qpos: [-5.21229e-05, -0.767110505, 1.51528516, 0.0, 0.0, 0.2]  # 빈 그리퍼 준비 자세 (11주차 초기 자세)
+  max_joint_delta_rad: 0.22         # 제어 주기당 관절 목표 변화 제한 (11주차 값)
+  ik:                               # 시뮬 IK: XYZ + 접근축 pitch, 가능한 최소 pitch 탐색
+    iterations: 40
+    damping: 0.01
+    orientation_weight: 0.05
+    pitch_step_rad: 0.0873          # 5도
+    max_pitch_rad: 0.70             # SO-101은 목표 X=0.39에서 수직 하강 불가 (약 30도 필요)
+    max_position_error_m: 0.002
+    max_pitch_error_rad: 0.02
 observation:  # 이도헌: 실물과 동일한 순서·정규화
   version: g15_xy_phase8_prev2_v1
   size: 12
   stage_order: [APPROACH, ALIGN_DESCEND, CLOSE, LIFT, TRANSPORT, LOWER_RELEASE, RETREAT, HOLD]
-  error_scale_m: null
+  error_scale_m: 0.15               # 과제 내 최대 수평 거리 수준 (시뮬 잠정값)
 control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
+  # [시뮬 잠정값] null이던 칸은 시뮬레이션을 돌리기 위해 이도헌이 시뮬에서 정한 값으로 채움
+  # (2026-12-02). 12/5 실물 점검(practice.md 8절) 후 곽동헌이 실측값으로 확정한다.
+  # 높이는 모두 그리퍼 제어점(gripperframe)의 base_link z이며 큐브 밑면 높이가 아니다.
   action_size: 2
   policy_period_s: 0.05
   real_publish_hz: 25.0
-  action_scale_xy_m: null
-  approach_height_m: null
-  grasp_height_m: null
-  transport_height_m: null
-  place_height_m: null
-  xy_tolerance_m: null
-  z_tolerance_m: null
+  action_scale_xy_m: 0.008          # 시뮬 잠정값 (11주차 예제 값)
+  approach_height_m: 0.060          # 시뮬 잠정값
+  grasp_height_m: 0.010             # 시뮬 잠정값
+  transport_height_m: 0.060         # 시뮬 잠정값
+  place_height_m: 0.012             # 시뮬 잠정값
+  xy_tolerance_m: 0.004             # 시뮬 잠정값
+  z_tolerance_m: 0.004              # 시뮬 잠정값
   yaw_tolerance_rad: 0.10  # 개발 시작안; 실물 검증 후 확정
   phase_timeout_s: 10.0   # 단계별 최대 체류 시간; 전체 제한은 task.time_limit_s
-  gripper_open_rad: null
-  gripper_closed_rad: null
+  gripper_open_rad: 0.6             # 시뮬 잠정값
+  gripper_closed_rad: -0.1          # 시뮬 잠정값 (명령값; 큐브가 jaw를 멈춤)
 training:  # 이도헌: 두 variant에 동일 적용할 시작안
   algorithm: SAC
   policy: MlpPolicy
@@ -48,11 +66,11 @@ training:  # 이도헌: 두 variant에 동일 적용할 시작안
   device: cpu
   threads: 1
 reward:
-  progress_weight: null
-  success_bonus: null
-  failure_penalty: null
+  progress_weight: 10.0              # 목적지에 1 m 가까워질 때 +10
+  success_bonus: 10.0               # 2초 유지까지 완료한 전체 성공에 한 번
+  failure_penalty: 5.0              # 물체 이탈·복구 불가 실패. 시간 초과에는 적용하지 않음
   baseline_action_change_weight: 0.0
-  smooth_action_change_weight: null
+  smooth_action_change_weight: 0.05 # 개발 seed로 조정, 최종 비교 전에 고정
 vision:  # 박한별: Jetson 모델·보정·검출 설정
   calibration_path: calibration.yaml
   model_path: null

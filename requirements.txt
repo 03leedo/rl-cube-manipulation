@@ -12,3 +12,6 @@ opencv-python==4.11.0.86
 # extra: simulation video recording for submission
 imageio[ffmpeg]==2.37.0
 matplotlib>=3.5,<4
+# dev: tests (pytest) and pip check (pynacl needs cffi in the venv)
+pytest==8.3.4
+cffi
