@@ -6,7 +6,6 @@ observation.py, reward.py, config.yaml. 주차는 ZIP 파일명과 다를 수 �
 
 TODO:
 - load_config: 필수값/null·경로·관측/행동 계약 검사.
-- build_observation: 단계 one-hot 8개 + XY 오차 2개 + 직전 행동 2개.
 - compute_reward: 기본형과 이동 구간 행동 급변 패널티.
 - SuccessTracker: 실제 집기·들림 이력, 해제·안착·밑면 전체·연속 2초.
 - PickPlaceEnv: Gymnasium reset/step/render/close, XY action 2개,
@@ -17,6 +16,29 @@ TODO:
 """
 
 from robot.control import ControllerState, PhaseController
+
+
+def build_observation(stage, goal_error_xy, previous_action_xy, config):
+    """시뮬레이션과 실물에서 공유하는 g15_xy_phase8_prev2_v1 관측."""
+    import numpy as np
+    from robot.control import PHASE_NAMES, Phase
+
+    obs = config['observation']
+    if (obs['version'] != 'g15_xy_phase8_prev2_v1' or obs['size'] != 12
+            or tuple(obs['stage_order']) != PHASE_NAMES):
+        raise ValueError('unsupported observation contract')
+    scale = np.asarray(obs['error_scale_m'], dtype=float)
+    error = np.asarray(goal_error_xy, dtype=float)
+    previous = np.asarray(previous_action_xy, dtype=float)
+    if scale.shape not in ((), (2,)) or not np.isfinite(scale).all() or np.any(scale <= 0):
+        raise ValueError('error_scale_m must be a positive scalar or XY pair')
+    if error.shape != (2,) or previous.shape != (2,) or not np.isfinite([error, previous]).all():
+        raise ValueError('expected finite XY error and previous action')
+    result = np.zeros(12, dtype=np.float32)
+    result[Phase(stage)] = 1
+    result[8:10] = np.clip(error / scale, -1, 1)
+    result[10:12] = np.clip(previous, -1, 1)
+    return result
 
 
 class PickPlaceEnv:
