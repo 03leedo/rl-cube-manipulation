@@ -234,3 +234,22 @@ def test_video_has_one_frame_per_tick_plus_cards(tmp_path, runs_dir, capsys):
     assert reader.get_meta_data()["fps"] == fps
     reader.close()
     assert "2/2 성공" in capsys.readouterr().out
+
+
+def test_video_replaces_duplicate_final_tick(tmp_path):
+    """제어기가 물리 없이 끝내면 같은 틱 기록이 한 번 더 온다 → 프레임을 늘리지 않고 바꿔 쓴다."""
+    class StubEnv:
+        def render(self):
+            return np.zeros((48, 64, 3), dtype=np.uint8)
+
+    out = tmp_path / "dup.mp4"
+    recorder = evaluate.VideoRecorder(StubEnv(), out, fps=20, trial_count=1)
+    recorder.start_trial(1, 0, None)
+    for tick, reason in ((0, ""), (1, ""), (2, ""), (2, "phase_timeout:APPROACH")):
+        recorder({"tick": tick, "elapsed_s": tick * 0.05, "stage": "APPROACH",
+                  "termination_reason": reason, "success": False})
+    assert recorder.trial_frames == 3                       # 틱 0·1·2
+    recorder.close()
+    reader = imageio.get_reader(str(out))
+    assert reader.count_frames() == 20 * 1 + 3              # 제목 카드 1초 + 틱 3장
+    reader.close()

@@ -601,6 +601,7 @@ class VideoRecorder:
         self.frame_shape = None
         self.trial = self.seed = None
         self.pending_title = None
+        self.pending = self.pending_tick = None   # 같은 틱 기록이 또 오면 바꿔 쓰려고 한 장 보류
         self.trial_frames = 0
         self.total_frames = 0
 
@@ -628,11 +629,25 @@ class VideoRecorder:
             f"stage: {record.get('stage', '?')}",
             f"result: {status}",
         ])
-        self.writer.append_data(frame)
+        # 제어기가 물리 진행 없이 회차를 끝내면(단계 시간 초과 등) 같은 틱의 기록이 한 번 더 온다.
+        # 그 경우 새 프레임을 붙이지 않고 마지막 프레임의 글자만 바꾼다 → 프레임 수 = 틱 + 1 유지.
+        tick = record.get("tick")
+        if self.pending is not None and tick is not None and tick == self.pending_tick:
+            self.pending = frame
+            return
+        self.flush()
+        self.pending, self.pending_tick = frame, tick
         self.trial_frames += 1
-        self.total_frames += 1
+
+    def flush(self) -> None:
+        """보류 중인 마지막 프레임을 영상에 쓴다."""
+        if self.pending is not None:
+            self.writer.append_data(self.pending)
+            self.total_frames += 1
+            self.pending = self.pending_tick = None
 
     def card(self, lines: list[str], seconds: float) -> None:
+        self.flush()
         image = np.full(self.frame_shape, 30, dtype=np.uint8)
         draw_lines(image, lines, top_left=(16, 16))
         for _ in range(int(round(seconds * self.fps))):
@@ -641,6 +656,7 @@ class VideoRecorder:
 
     def close(self) -> None:
         if self.writer is not None:
+            self.flush()
             self.writer.close()
 
 
