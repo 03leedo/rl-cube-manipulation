@@ -1,0 +1,11 @@
+# numpy<2 keeps ROS 2 Humble's apt-installed python packages (cv_bridge etc.) working
+numpy<2
+mujoco>=3.1
+gymnasium>=0.29
+stable-baselines3>=2.3
+torch
+tensorboard
+imageio[ffmpeg]
+matplotlib
+pyyaml
+tqdm

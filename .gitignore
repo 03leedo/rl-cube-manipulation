@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# colcon
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+build/
+install/
+log/
+
+# RL outputs (commit only final policies under policies/)
+runs/
+tb_logs/
+checkpoints/
+videos/
+*.mp4
+
+# misc
+.vscode/
+.idea/
+.DS_Store
