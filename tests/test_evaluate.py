@@ -1,0 +1,133 @@
+"""learning/evaluate.py 검사 (가짜 환경으로 빠르게)."""
+
+import csv
+import json
+import imageio.v2 as imageio
+import numpy as np
+import pytest
+import yaml
+
+from learning import evaluate, train
+from tests.fake_env import FakePickPlaceEnv, make_fake_env, write_small_config
+
+LEADING = ["trial", "seed", "initial_x_m", "initial_y_m", "initial_yaw_rad", "success",
+           "termination_reason", "elapsed_s", "last_stage", "mean_action_change", "ik_reject_count"]
+
+
+@pytest.fixture
+def runs_dir(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(train, "RUNS_DIR", runs)
+    monkeypatch.setattr(evaluate, "RUNS_DIR", runs)
+    return runs
+
+
+def oracle_loader():
+    """SAC.load 대신 쓰는 함수: 목표 방향으로 움직이는 규칙 정책 (가짜 환경에서 항상 성공)."""
+    class Oracle:
+        def predict(self, obs, deterministic=True):
+            error_m = obs[8:10] * 0.15                      # observation.error_scale_m
+            return np.clip(error_m / 0.008, -1, 1).astype(np.float32), None   # action_scale_xy_m
+    return lambda path: Oracle()
+
+
+def make_run(tmp_path, name, variant="baseline", time_limit_s=30.0):
+    config_path = write_small_config(tmp_path, time_limit_s=time_limit_s)
+    return train.main(["--config", config_path, "--variant", variant, "--run-name", name,
+                       "--steps", "60", "--seed", "1"], env_factory=make_fake_env)
+
+
+def read_rows(path):
+    with open(path, newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+# --- check ----------------------------------------------------------------------
+
+def test_check_success_prints_eight_pass(capsys):
+    assert evaluate.main(["--mode", "check", "--config", "config.yaml", "--check-success"]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(("PASS", "FAIL"))]
+    assert len(lines) == 8 and all(line.startswith("PASS") for line in lines)
+
+
+def test_check_environment_with_fake_env(tmp_path, capsys):
+    config_path = write_small_config(tmp_path)
+    assert evaluate.main(["--mode", "check", "--config", config_path], env_factory=make_fake_env) == 0
+    assert "API and shape OK" in capsys.readouterr().out
+
+
+def test_check_environment_reports_unfinished_env(capsys):
+    def broken(config, variant, render_mode):
+        raise NotImplementedError("PickPlaceEnv 미구현")
+    assert evaluate.main(["--mode", "check", "--config", "config.yaml"], env_factory=broken) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [
+    ["--mode", "evaluate", "--seeds", "0", "--output", "x"],          # --run 없음
+    ["--mode", "video", "--run", "r", "--output", "x.mp4"],           # --seeds 없음
+    ["--mode", "compare", "--baseline", "a.csv", "--output", "x"],    # --improved 없음
+    ["--mode", "evaluate", "--run", "r", "--seeds", "1", "1", "--output", "x"],  # seed 중복
+])
+def test_each_mode_checks_only_its_arguments(argv):
+    with pytest.raises(SystemExit) as error:
+        evaluate.parse_args(argv)
+    assert error.value.code == 2
+
+
+# --- evaluate -------------------------------------------------------------------
+
+def test_evaluate_writes_trials_summary_and_step_logs(tmp_path, runs_dir):
+    make_run(tmp_path, "base")
+    out = tmp_path / "eval"
+    code = evaluate.main(["--mode", "evaluate", "--run", "base", "--seeds", "0", "1", "2",
+                          "--output", str(out)], env_factory=make_fake_env, load_policy=oracle_loader())
+    assert code == 0
+
+    rows = read_rows(out / "trials.csv")
+    assert list(rows[0])[:11] == LEADING
+    assert "success_time_s" in rows[0] and "t_enter_TRANSPORT" in rows[0] and "return" in rows[0]
+    assert [row["seed"] for row in rows] == ["0", "1", "2"]
+    assert all(row["success"] == "1" for row in rows)
+
+    # 초기 배치는 같은 seed로 만든 환경과 같아야 한다
+    fresh = FakePickPlaceEnv(str(tmp_path / "config_small.yaml")).reset(seed=1)[1]
+    assert float(rows[1]["initial_x_m"]) == pytest.approx(fresh["initial_x_m"], abs=1e-12)
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["successes"] == 3 and summary["success_rate"] == 1.0
+    assert summary["stage_reach_rate"]["HOLD"] == 1.0
+    assert summary["termination_reasons"] == {"success": 3}
+    assert (out / "config_resolved.yaml").exists()
+
+    steps = read_rows(out / "steps" / "seed_2.csv")
+    assert len(steps) == int(rows[2]["ticks"]) + 1          # reset 틱 0 포함 매 틱 한 줄
+    assert steps[0]["tick"] == "0"
+
+
+def test_evaluate_loads_real_sac_policy(tmp_path, runs_dir):
+    make_run(tmp_path, "base", time_limit_s=1.0)
+    out = tmp_path / "eval"
+    assert evaluate.main(["--mode", "evaluate", "--run", "base", "--seeds", "0", "1",
+                          "--output", str(out)], env_factory=make_fake_env) == 0
+    assert len(read_rows(out / "trials.csv")) == 2
+
+
+def test_evaluate_edge_cases_use_fixed_placements(tmp_path, runs_dir):
+    make_run(tmp_path, "base")
+    out = tmp_path / "edge"
+    evaluate.main(["--mode", "evaluate", "--run", "base", "--edge-cases", "--output", str(out)],
+                  env_factory=make_fake_env, load_policy=oracle_loader())
+    rows = read_rows(out / "trials.csv")
+    assert len(rows) == 8
+    placed = {(float(r["initial_x_m"]), float(r["initial_y_m"]), round(float(r["initial_yaw_rad"]), 6)) for r in rows}
+    assert (0.27, -0.06, 0.0) in placed and (0.33, 0.06, round(3.141592653589793 / 4, 6)) in placed
+
+
+def test_evaluate_refuses_to_overwrite(tmp_path, runs_dir):
+    make_run(tmp_path, "base")
+    out = tmp_path / "eval"
+    args = ["--mode", "evaluate", "--run", "base", "--seeds", "0", "--output", str(out)]
+    evaluate.main(args, env_factory=make_fake_env, load_policy=oracle_loader())
+    with pytest.raises(SystemExit, match="이미 있다"):
+        evaluate.main(args, env_factory=make_fake_env, load_policy=oracle_loader())
