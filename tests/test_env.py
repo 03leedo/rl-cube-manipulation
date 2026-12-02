@@ -1,0 +1,102 @@
+"""PickPlaceEnv의 API·배치 재현·시간·보상 계약 검사 (practice.md 11.1, 10.2, 10.5, 12.2)."""
+
+import numpy as np
+import pytest
+
+from learning.env import PickPlaceEnv, build_observation, load_config
+
+CFG = load_config("config.yaml")
+
+
+@pytest.fixture(scope="module")
+def env():
+    e = PickPlaceEnv(config_path="config.yaml")
+    yield e
+    e.close()
+
+
+def test_build_observation_layout():
+    obs = build_observation(4, (0.30, -0.03), (0.5, -2.0), CFG)
+    assert obs.dtype == np.float32 and obs.shape == (12,)
+    assert obs[:8].tolist() == [0, 0, 0, 0, 1, 0, 0, 0]
+    assert obs[8:10] == pytest.approx([1.0, -0.2])        # 0.30 / 0.15 → 1로 자름
+    assert obs[10:12] == pytest.approx([0.5, -1.0])
+
+
+def test_gym_api_and_shapes(env):
+    from stable_baselines3.common.env_checker import check_env
+    check_env(env, warn=True)
+    obs, info = env.reset(seed=0)
+    assert obs.shape == (12,) and obs.dtype == np.float32
+    assert env.observation_space.contains(obs)
+    assert env.action_space.shape == (2,)
+    assert len(env.step(np.zeros(2, dtype=np.float32))) == 5
+
+
+def test_same_seed_same_placement_for_both_variants():
+    smooth = PickPlaceEnv(config_path="config.yaml", variant="smooth")
+    base = PickPlaceEnv(config_path="config.yaml", variant="baseline")
+    try:
+        for seed in range(10):
+            _, a = base.reset(seed=seed)
+            _, b = smooth.reset(seed=seed)
+            assert (a["initial_x_m"], a["initial_y_m"], a["initial_yaw_rad"]) == \
+                   (b["initial_x_m"], b["initial_y_m"], b["initial_yaw_rad"])
+    finally:
+        smooth.close()
+        base.close()
+
+
+def test_placements_are_inside_official_range(env):
+    for seed in range(50):
+        _, info = env.reset(seed=seed)
+        assert 0.270 <= info["initial_x_m"] <= 0.330
+        assert -0.060 <= info["initial_y_m"] <= 0.060
+        assert -np.pi <= info["initial_yaw_rad"] <= np.pi
+        assert info["elapsed_s"] == 0.0
+
+
+@pytest.mark.parametrize("x", [0.270, 0.330])
+@pytest.mark.parametrize("y", [-0.060, 0.060])
+@pytest.mark.parametrize("yaw", [0.0, np.pi / 4])
+def test_edge_placements_reset_without_penetration(env, x, y, yaw):
+    _, info = env.reset(options={"placement": {"x_m": x, "y_m": y, "yaw_rad": yaw}})
+    assert info["initial_x_m"] == x
+    assert info["cube_position_m"][0] == pytest.approx(x, abs=1e-3)
+
+
+def test_info_keys(env):
+    _, info = env.reset(seed=3)
+    required = ("stage elapsed_s success termination_reason initial_x_m initial_y_m initial_yaw_rad "
+                "cube_position_m cube_yaw_rad eef_position_m lifted released bottom_inside supported "
+                "hold_elapsed_s action_xy previous_action_xy reward_terms ik_rejected").split()
+    assert set(required) <= set(info)
+
+
+def test_time_reward_and_callbacks(env):
+    ticks = []
+    env.add_tick_callback(ticks.append)
+    try:
+        env.reset(seed=5)
+        for _ in range(5):
+            obs, reward, terminated, truncated, info = env.step(np.array([0.3, -0.2], dtype=np.float32))
+            assert reward == pytest.approx(sum(info["reward_terms"].values()))
+            # 물리 시간은 항상 제어 주기(0.05 s)의 정수배로 진행한다
+            assert info["elapsed_s"] / 0.05 == pytest.approx(round(info["elapsed_s"] / 0.05), abs=1e-6)
+            if terminated or truncated:
+                break
+        assert len(ticks) == info["ticks"] + 1             # reset 1회 + 틱마다 1회
+    finally:
+        env.remove_tick_callback(ticks.append)
+
+
+@pytest.mark.slow
+def test_idle_policy_ends_by_phase_timeout(env):
+    env.reset(seed=1)
+    while True:
+        _, _, terminated, truncated, info = env.step(np.zeros(2, dtype=np.float32))
+        if terminated or truncated:
+            break
+    assert info["termination_reason"] == "phase_timeout:APPROACH"
+    assert terminated and not truncated and not info["success"]
+    assert info["elapsed_s"] == pytest.approx(10.0, abs=0.051)
