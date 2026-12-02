@@ -1,5 +1,5 @@
 # 구현 시작 템플릿. null은 실측/설계 후 입력하고 실행 전에 검사한다.
-# PhaseController는 구현됨. 실물 어댑터·환경·학습은 별도 구현이 필요하다.
+# 미측정 상태에서도 manual dry-run으로 센서 수신을 점검할 수 있다.
 task:  # 이도헌: 공식 과제 조건
   frame_id: base_link
   cube_size_m: 0.025
@@ -65,8 +65,15 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   policy_config_path: policies/config_resolved.yaml
   observation_timeout_s: null
   ready_joint_positions_rad: null
-  gripper_frame_to_grasp_center: null
-  wrist_yaw_mapping: null
+  gripper_frame_to_grasp_center: null  # gripperframe 기준 잡는 중심 [x,y,z] m
+  wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]
+  tool_pitch_rad: null  # 6주차 shoulder_lift + elbow_flex + wrist_flex
+  joint_tolerance_rad: null  # 준비 자세와 그리퍼 개방 판정 오차
+  grasp_gripper_range_rad: null  # 큐브를 실제 잡았을 때의 관측 각도 범위
+  surface_z_m: null  # base_link 기준 작업면
+  top_face_height_calibration: null  # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}
+  manual_step_limit_m: null  # 한 번의 수동 이동 허용 거리
+  manual_roll_limit_rad: null  # 한 번의 수동 손목 회전 허용각
   joint_states_topic: /joint_states
   ee_pose_topic: /ee_pose
   target_pose_topic: /target_pose

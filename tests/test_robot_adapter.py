@@ -1,0 +1,155 @@
+"""Offline integration with synthetic measurements. No ROS or motor access."""
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from learning.env import build_observation
+from robot.adapter import Arm, bottom_inside, cube_packet, read_yaml
+from robot.control import Phase
+from robot.runner import Trial
+from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import (
+    check_workspace, heading, solve,
+)
+from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
+
+CONFIG = Path(__file__).resolve().parents[1] / 'config.yaml'
+
+
+class RobotAdapterTests(unittest.TestCase):
+    def setUp(self):
+        # Sensor freshness uses simulated time so host load cannot expire a sample.
+        clock = patch('robot.runner.time', monotonic=lambda: 100.0)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.cfg = read_yaml(CONFIG)
+        # Synthetic fixtures only. Deliberately use a goal inside the course FK limits.
+        self.q = np.array([0., -.5, .9, .6, 0., .8])
+        self.frame = forward_matrix(self.q)
+        self.xyz = self.frame[:3, 3]
+        self.cfg['real'].update(ready_joint_positions_rad=self.q.tolist(), joint_tolerance_rad=.01,
+                                observation_timeout_s=.2, manual_step_limit_m=.005,
+                                manual_roll_limit_rad=.05, gripper_frame_to_grasp_center=[0, 0, 0],
+                                wrist_yaw_mapping=[1, 0, 0], surface_z_m=0., tool_pitch_rad=1.,
+                                grasp_gripper_range_rad=[.15, .25])
+        self.cfg['control'].update(action_scale_xy_m=.002, approach_height_m=.045,
+                                   grasp_height_m=.025, transport_height_m=.055, place_height_m=.025,
+                                   xy_tolerance_m=.002, z_tolerance_m=.001, gripper_open_rad=.8,
+                                   gripper_closed_rad=0.)
+        self.cfg['observation']['error_scale_m'] = .05
+        self.cube = dict(seq=1, capture_stamp_sec=100., valid=True, frame_id='base_link',
+                         x_m=self.xyz[0]+.01, y_m=self.xyz[1], yaw_rad=heading(self.frame[:3, :3], [1, 0, 0]),
+                         confidence=.9, bottom_z_m=0.)
+        self.args = SimpleNamespace(config=str(CONFIG), mode='manual', delta=[.002, 0, 0],
+                                    roll_delta=0., grip='hold', real=True, model='example.zip')
+        self.events = []
+
+    def trial(self):
+        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)))
+        trial.receive('joints', lambda: self.q)
+        trial.receive('fk', lambda: self.xyz)
+        trial.receive('cube', lambda: self.cube)
+        return trial
+
+    def test_manual_holds_before_ack_and_latches_ik_failure(self):
+        trial = self.trial()
+        self.assertIsNone(trial.output())
+        trial.start()
+        trial.step()
+        np.testing.assert_allclose(trial.output().frame_xyz, self.xyz)
+        trial.sent(10)
+        trial.feedback(dict(stamp_ns=3, ok=True))
+        self.assertIsNone(trial.ack_at)
+        trial.feedback(dict(stamp_ns=10, ok=True))
+        trial.step()
+        np.testing.assert_allclose(trial.output().frame_xyz, self.xyz + self.args.delta)
+        trial.sent(11)
+        trial.feedback(dict(stamp_ns=11, ok=False, reason='unreachable'))
+        self.assertIsNone(trial.output())
+        self.assertIn('unreachable', self.events[-1][1]['reason'])
+
+    def test_start_gates_and_invalid_frame(self):
+        trial = self.trial()
+        self.args.delta = [.1, 0, 0]
+        with self.assertRaisesRegex(ValueError, 'step limit'):
+            trial.start()
+        self.args.delta = [0, 0, 0]
+        trial.start()
+        trial.receive('cube', lambda: cube_packet('{"valid":false}', 1, 100.))
+        self.assertIsNone(trial.output())
+        with self.assertRaisesRegex(ValueError, 'cube'):
+            trial.start()
+
+    def test_no_ack_or_new_observation_cannot_extend_trial(self):
+        trial = self.trial()
+        trial.start()
+        trial.sent(1)
+        trial.first_sent -= 1
+        with self.assertRaisesRegex(ValueError, 'feedback timeout'):
+            trial.output()
+        trial.samples['fk'] = (self.xyz, trial.started-1)
+        trial.receive('fk', lambda: self.xyz)
+        self.assertIsNone(trial.output())
+        self.assertEqual(self.events[-1][1]['reason'], 'stale fk')
+
+    def test_cube_schema_and_footprint(self):
+        raw = json.dumps(self.cube)
+        self.assertEqual(cube_packet(raw, 0, 99.)['seq'], 1)
+        for bad in (dict(x_m=float('nan')), dict(seq=True), dict(capture_stamp_sec=98),
+                    dict(frame_id='camera'), dict(confidence=2), dict(valid=False)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cube_packet(json.dumps(dict(self.cube, **bad)), 0, 99.)
+        task = self.cfg['task']
+        self.assertTrue(bottom_inside((.4, 0), 0., task))
+        self.assertFalse(bottom_inside((.4, 0), math.pi/4, task))
+
+    def test_shared_observation_and_board_limit(self):
+        obs = build_observation(Phase.TRANSPORT, (.1, -.025), (.5, -.5), self.cfg)
+        self.assertEqual(obs.dtype, np.float32)
+        np.testing.assert_array_equal(obs, [0,0,0,0,1,0,0,0,1,-.5,.5,-.5])
+        arm = Arm(self.cfg)
+        with self.assertRaisesRegex(ValueError, 'X_LIMIT'):
+            check_workspace((.39, 0, .05), 1., arm.hardware['pose_range_limit'])
+
+    def test_calibrated_tool_solve_and_jetson_frame_roundtrip(self):
+        offset, axis = np.array([.01, -.004, .015]), np.array([1., 0., 0.])
+        next_q = self.q[:5] + [.02, .03, -.02, -.01, .08]
+        expected = forward_matrix(next_q)
+        centre = expected[:3, 3] + expected[:3, :3] @ offset
+        yaw = heading(expected[:3, :3], axis)
+        q = solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=yaw)
+        target = forward_matrix(q)
+        result = solve(self.q[:5], target[:3, 3], 1., roll=q[4])
+        actual = forward_matrix(result)
+        self.assertLess(np.linalg.norm(actual[:3, 3] + actual[:3, :3] @ offset - centre), .002)
+        self.assertLess(abs(heading(actual[:3, :3], axis)-yaw), .025)
+        with self.assertRaisesRegex(ValueError, 'unreachable'):
+            solve(self.q[:5], [5, 5, 5], 1., roll=0)
+
+    def test_missing_depth_does_not_establish_lift_or_support(self):
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        cube = dict(self.cube, bottom_z_m=None)
+        state = arm.state(self.xyz, self.q, cube)
+        self.assertFalse(state.lifted or state.supported or state.released)
+        self.cfg['real']['top_face_height_calibration'] = dict(
+            table_area_px2=100, raised_area_px2=144, raise_m=.04)
+        arm.configure_policy()
+        self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=144)), .04)
+        self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=100)), 0)
+
+    def test_policy_action_reaches_solved_frame_target(self):
+        self.args.mode = 'policy'
+        with patch('robot.runner.load_policy', return_value=lambda ctl, state: (.75, -.25)):
+            trial = self.trial()
+        trial.start()
+        trial.step()
+        target = trial.output()
+        expected_xy = self.xyz[:2] + [.0015, -.0005]
+        np.testing.assert_allclose(target.frame_xyz[:2], expected_xy, atol=.001)
+        self.assertTrue(target.opened)
+        self.assertEqual(self.events[-1][1]['action_xy'], (.75, -.25))
