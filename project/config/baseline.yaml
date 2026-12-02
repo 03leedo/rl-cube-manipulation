@@ -1,0 +1,21 @@
+# Baseline SAC: progress + success - failure reward (practice.md 12.1, 12.3).
+extends: task.yaml
+reward:
+  kind: baseline
+  w_progress: 10.0
+  success_bonus: 10.0
+  failure_penalty: 5.0
+  smooth_lambda: 0.0
+training:
+  algorithm: SAC
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  learning_starts: 5000
+  buffer_size: 60000
+  batch_size: 256
+  gamma: 0.99
+  tau: 0.005
+  ent_coef: auto_0.1
+  net_arch: [128, 128]
+  total_timesteps: 60000
+  threads: 1

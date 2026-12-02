@@ -1,0 +1,6 @@
+# Improved SAC: baseline reward - lambda * ||a_t - a_prev||^2 (practice.md 12.2).
+# Everything except the reward kind and lambda must stay identical to baseline.yaml.
+extends: baseline.yaml
+reward:
+  kind: smooth
+  smooth_lambda: 0.05               # tune on dev seeds, freeze before the final comparison

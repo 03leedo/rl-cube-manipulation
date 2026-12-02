@@ -50,12 +50,21 @@ class SuccessConfig:
     time_limit: float = 30.0
 
     @classmethod
-    def from_dict(cls, data: dict) -> "SuccessConfig":
-        values = dict(data)
-        for key in ("goal_x", "goal_y"):
-            if key in values:
-                values[key] = tuple(values[key])
-        return cls(**values)
+    def from_task(cls, config: dict) -> "SuccessConfig":
+        """Build from a loaded config (the `task:` section of task.yaml)."""
+        task = config["task"]
+        cx, cy = task["goal_center_xy_m"]
+        half_side = 0.5 * float(task["goal_side_m"])
+        return cls(
+            goal_x=(cx - half_side, cx + half_side),
+            goal_y=(cy - half_side, cy + half_side),
+            cube_half_size=0.5 * float(task["cube_size_m"]),
+            surface_z=float(task["surface_z_m"]),
+            lift_min_height=float(task["lift_min_height_m"]),
+            resting_tolerance=float(task["resting_tolerance_m"]),
+            hold_seconds=float(task["hold_time_s"]),
+            time_limit=float(task["time_limit_s"]),
+        )
 
 
 @dataclass

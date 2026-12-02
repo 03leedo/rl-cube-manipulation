@@ -1,0 +1,47 @@
+# Common task settings (practice.md 9.2). Units: m, rad, s. Frame: base_link.
+# Heights are for the grasp control point (gripperframe), NOT the cube bottom.
+#
+# Values tagged "sim-provisional" were chosen in simulation so the environment can
+# run before the real-robot check (practice.md section 8). Replace them with the
+# measured values after 12/5 and record date + reason in the commit message.
+task:
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m: [0.270, 0.330]
+  spawn_y_m: [-0.060, 0.060]
+  spawn_yaw_rad: [-3.141592653589793, 3.141592653589793]
+  goal_center_xy_m: [0.390, 0.000]
+  goal_side_m: 0.050
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+  surface_z_m: -0.0048495945        # work surface height in the MuJoCo model
+  lift_min_height_m: 0.010          # cube bottom above surface to count as lifted
+  resting_tolerance_m: 0.003        # cube bottom within this of the surface = resting
+model:
+  scene: models/pickplace_scene.xml
+  # Ready pose (empty gripper, away from the cube): week 11/12 initial pose.
+  initial_qpos: [-5.21229e-05, -0.767110505, 1.51528516, 0.0, 0.0, 0.2]
+control:
+  policy_period_s: 0.05             # dev start value, not measured yet
+  real_publish_hz: 25.0
+  action_scale_xy_m: 0.008          # sim-provisional (week 11 example value)
+  approach_height_m: 0.060          # sim-provisional
+  grasp_height_m: 0.010             # sim-provisional
+  transport_height_m: 0.060         # sim-provisional
+  place_height_m: 0.012             # sim-provisional
+  xy_tolerance_m: 0.004             # sim-provisional
+  z_tolerance_m: 0.004              # sim-provisional
+  gripper_open_rad: 0.6             # sim-provisional
+  gripper_closed_rad: -0.1          # sim-provisional (commanded; the cube stops the jaw)
+  max_joint_delta_rad: 0.22
+  ik:                               # XYZ + pitch IK; smallest feasible pitch is searched
+    iterations: 40
+    damping: 0.01
+    orientation_weight: 0.05
+    pitch_step_rad: 0.0873          # 5 deg
+    max_pitch_rad: 0.70             # SO-101 cannot point straight down at X~0.39 (needs ~30 deg)
+    max_position_error_m: 0.002
+    max_pitch_error_rad: 0.02
+observation:
+  error_scale_m: 0.15               # sim-provisional: ~max horizontal distance in the task
+  version: g15_xy_phase8_prev2_v1

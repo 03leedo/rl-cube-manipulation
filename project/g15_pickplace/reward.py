@@ -1,7 +1,7 @@
 """Rewards for the policy-controlled phases (approach, transport).
 
-r_base     = w_progress * (d_before - d_after) + b_success * I_success - b_failure * I_failure
-r_improved = r_base - lam * ||a_t - a_prev||^2
+r_base     = w_progress * (d_before - d_after) + success_bonus * I_success - failure_penalty * I_failure
+r_smooth   = r_base - lam * ||a_t - a_prev||^2
 
 d is the horizontal distance from the gripper control point to the destination
 of the *current* policy phase (cube centre while approaching, goal centre while
@@ -18,16 +18,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-REWARD_TYPES = ("base", "improved")
+REWARD_TYPES = ("baseline", "smooth")
 
 
 @dataclass
 class RewardConfig:
-    kind: str = "base"           # "base" or "improved"
+    kind: str = "baseline"       # "baseline" or "smooth"
     w_progress: float = 10.0     # per metre of horizontal progress
-    b_success: float = 10.0
-    b_failure: float = 5.0
-    smooth_lambda: float = 0.05  # only used by "improved"
+    success_bonus: float = 10.0
+    failure_penalty: float = 5.0
+    smooth_lambda: float = 0.05  # only used by "smooth"
 
     def __post_init__(self) -> None:
         if self.kind not in REWARD_TYPES:
@@ -56,10 +56,10 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     progress = (step.d_before - step.d_after) if step.same_destination else 0.0
     terms = {
         "progress": config.w_progress * float(progress),
-        "success": config.b_success * float(step.success),
-        "failure": -config.b_failure * float(step.failure),
+        "success": config.success_bonus * float(step.success),
+        "failure": -config.failure_penalty * float(step.failure),
     }
     delta = np.asarray(step.action, dtype=np.float64) - np.asarray(step.previous_action, dtype=np.float64)
     action_change = float(np.dot(delta, delta))
-    terms["smoothness"] = -config.smooth_lambda * action_change if config.kind == "improved" else 0.0
+    terms["smoothness"] = -config.smooth_lambda * action_change if config.kind == "smooth" else 0.0
     return float(sum(terms.values())), terms

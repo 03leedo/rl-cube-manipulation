@@ -31,16 +31,16 @@ def test_success_and_failure_terms():
 
 
 def test_base_has_no_smoothness_penalty():
-    _, terms = compute_reward(step(), RewardConfig(kind="base"))
+    _, terms = compute_reward(step(), RewardConfig(kind="baseline"))
     assert terms["smoothness"] == 0.0
 
 
-def test_improved_differs_only_by_smoothness_penalty():
+def test_smooth_differs_only_by_smoothness_penalty():
     s = step(action=np.array([1.0, -1.0]), previous_action=np.array([-1.0, 1.0]))
-    base, _ = compute_reward(s, RewardConfig(kind="base"))
-    improved, terms = compute_reward(s, RewardConfig(kind="improved", smooth_lambda=0.05))
+    base, _ = compute_reward(s, RewardConfig(kind="baseline"))
+    smooth, terms = compute_reward(s, RewardConfig(kind="smooth", smooth_lambda=0.05))
     assert terms["smoothness"] == pytest.approx(-0.05 * 8.0)
-    assert improved == pytest.approx(base - 0.4)
+    assert smooth == pytest.approx(base - 0.4)
 
 
 def test_unknown_kind_rejected():
