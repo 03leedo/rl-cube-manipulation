@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # WSL Ubuntu 22.04 setup: ROS 2 Humble + MuJoCo + RL tools
-# Usage (from repo root): bash scripts/setup_wsl.sh
+# Usage: git clone <repo> ~/term_project_g15 && cd ~/term_project_g15 && bash scripts/setup_wsl.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VENV="$REPO_ROOT/.venv"
+VENV="$REPO_ROOT/.venv_pc"
 
 echo "==> [1/4] Base packages"
 sudo apt-get update
@@ -46,7 +46,7 @@ touch "$VENV/COLCON_IGNORE"
 source "$VENV/bin/activate"
 python3 -m pip install --upgrade pip
 python3 -m pip install --no-cache-dir torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
-python3 -m pip install --no-cache-dir -r "$REPO_ROOT/requirements.txt"
+python3 -m pip install --no-cache-dir -r "$REPO_ROOT/project/requirements-pc.txt"
 # system python3-nacl (pulled in by ROS) is visible via system-site-packages and needs cffi for pip check
 python3 -m pip install --no-cache-dir cffi
 python3 -m pip check
