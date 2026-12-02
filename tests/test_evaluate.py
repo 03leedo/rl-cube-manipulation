@@ -131,3 +131,85 @@ def test_evaluate_refuses_to_overwrite(tmp_path, runs_dir):
     evaluate.main(args, env_factory=make_fake_env, load_policy=oracle_loader())
     with pytest.raises(SystemExit, match="이미 있다"):
         evaluate.main(args, env_factory=make_fake_env, load_policy=oracle_loader())
+
+
+# --- compare --------------------------------------------------------------------
+
+@pytest.fixture
+def two_evaluations(tmp_path, runs_dir):
+    make_run(tmp_path, "base", "baseline")
+    make_run(tmp_path, "smooth", "smooth")
+    outputs = {}
+    for run in ("base", "smooth"):
+        out = tmp_path / f"eval_{run}"
+        evaluate.main(["--mode", "evaluate", "--run", run, "--seeds", "0", "1", "2", "3",
+                       "--output", str(out)], env_factory=make_fake_env, load_policy=oracle_loader())
+        outputs[run] = out
+    return outputs
+
+
+def rewrite_trials(directory, change):
+    """trials.csv 각 줄에 change(row)를 적용해 다시 쓴다 (비교 규칙 시험용 조작)."""
+    path = directory / "trials.csv"
+    rows = read_rows(path)
+    for row in rows:
+        change(row)
+    with open(path, "w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def compare(outputs, out):
+    return evaluate.main(["--mode", "compare", "--baseline", str(outputs["base"] / "trials.csv"),
+                          "--improved", str(outputs["smooth"] / "trials.csv"), "--output", str(out)])
+
+
+def test_compare_writes_outputs_and_full_tie_keeps_baseline(two_evaluations, tmp_path):
+    out = tmp_path / "cmp"
+    assert compare(two_evaluations, out) == 0
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["selected"] == "baseline" and "동률" in summary["reason"]
+    assert len(read_rows(out / "comparison.csv")) == 4
+    assert "기본형 vs 개선형" in (out / "comparison.md").read_text()
+
+
+def test_compare_tie_on_successes_prefers_lower_action_change(two_evaluations, tmp_path):
+    rewrite_trials(two_evaluations["smooth"], lambda row: row.update(mean_action_change="0.001"))
+    rewrite_trials(two_evaluations["base"], lambda row: row.update(mean_action_change="0.5"))
+    assert compare(two_evaluations, tmp_path / "cmp") == 0
+    summary = json.loads((tmp_path / "cmp" / "summary.json").read_text())
+    assert summary["selected"] == "improved" and summary["warnings"] == []
+
+
+def test_compare_flags_lower_change_with_fewer_successes(two_evaluations, tmp_path):
+    def early_stop(row):
+        if row["seed"] == "0":
+            row.update(success="0", termination_reason="time_limit", last_stage="APPROACH")
+        row.update(mean_action_change="0.001")
+    rewrite_trials(two_evaluations["smooth"], early_stop)
+    assert compare(two_evaluations, tmp_path / "cmp") == 0
+    summary = json.loads((tmp_path / "cmp" / "summary.json").read_text())
+    assert summary["selected"] == "baseline"
+    assert len(summary["warnings"]) == 2          # 성공이 적음 + 조기 실패가 많음
+
+
+@pytest.mark.parametrize("tamper", ["initial_x", "seed_set", "config_task", "missing_config"])
+def test_compare_mismatch_exits_2(two_evaluations, tmp_path, tamper):
+    smooth = two_evaluations["smooth"]
+    if tamper == "initial_x":
+        rewrite_trials(smooth, lambda row: row.update(initial_x_m=str(float(row["initial_x_m"]) + 1e-6))
+                       if row["seed"] == "2" else None)
+    elif tamper == "seed_set":
+        rewrite_trials(smooth, lambda row: row.update(seed="9") if row["seed"] == "3" else None)
+    elif tamper == "config_task":
+        path = smooth / "config_resolved.yaml"
+        config = yaml.safe_load(path.read_text())
+        config["task"]["goal_side_m"] = 0.06
+        path.write_text(yaml.safe_dump(config))
+    else:
+        (smooth / "config_resolved.yaml").unlink()
+    with pytest.raises(SystemExit) as error:
+        raise SystemExit(compare(two_evaluations, tmp_path / "cmp"))
+    assert error.value.code == 2
+    assert not (tmp_path / "cmp" / "comparison.csv").exists()

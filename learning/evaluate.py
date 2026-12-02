@@ -58,6 +58,11 @@ EDGE_CASE_PLACEMENTS = [
     for x in (0.270, 0.330) for y in (-0.060, 0.060) for yaw in (0.0, np.pi / 4)
 ]
 
+# compare에서 두 실행이 같아야 하는 설정. reward는 variant 차이라 제외한다.
+SAME_SECTIONS = ("task", "control", "observation", "training")
+SAME_EFFECTIVE_KEYS = ("steps", "seed", "environment_version", "observation_version",
+                       "action_scale_xy_m", "policy_period_s")
+
 
 # =====================================================================================
 # 1. 공통
@@ -397,6 +402,168 @@ def run_evaluate(args, env_factory, load_policy) -> int:
 
 
 # =====================================================================================
+# 4. compare
+# =====================================================================================
+
+def read_trials(path: Path) -> dict[int, dict]:
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    by_seed = {}
+    for row in rows:
+        seed = int(row["seed"])
+        if seed in by_seed:
+            raise SystemExit(f"[compare] {path}에 seed {seed}가 두 번 있다.")
+        by_seed[seed] = row
+    return by_seed
+
+
+def condition_problems(baseline: dict, improved: dict, baseline_config: dict | None,
+                       improved_config: dict | None) -> list[str]:
+    """두 결과가 같은 조건에서 나왔는지. 문제가 없으면 빈 목록."""
+    problems = []
+    if set(baseline) != set(improved):
+        problems.append(f"seed 집합이 다르다: baseline {sorted(baseline)} / improved {sorted(improved)}")
+    for seed in sorted(set(baseline) & set(improved)):
+        for key in ("initial_x_m", "initial_y_m", "initial_yaw_rad"):
+            a, b = float(baseline[seed][key]), float(improved[seed][key])
+            if not np.isclose(a, b, rtol=0.0, atol=1e-9):
+                problems.append(f"seed {seed}의 {key}가 다르다: {a} / {b}")
+    if baseline_config is None or improved_config is None:
+        problems.append("trials.csv 옆에 config_resolved.yaml이 없다 (evaluate 모드가 만든 폴더를 쓴다)")
+        return problems
+    for section in SAME_SECTIONS:
+        if baseline_config.get(section) != improved_config.get(section):
+            problems.append(f"config_resolved의 {section} 설정이 다르다")
+    for key in SAME_EFFECTIVE_KEYS:
+        a = baseline_config.get("effective", {}).get(key)
+        b = improved_config.get("effective", {}).get(key)
+        if a != b:
+            problems.append(f"학습 조건 effective.{key}가 다르다: {a} / {b}")
+    return problems
+
+
+def variant_stats(rows: list[dict]) -> dict:
+    successes = [row for row in rows if int(row["success"])]
+    transport = STAGES.index("TRANSPORT")
+    return {
+        "trials": len(rows),
+        "successes": len(successes),
+        "success_rate": len(successes) / len(rows) if rows else None,
+        "mean_action_change": mean_or_none(float(row["mean_action_change"]) for row in rows),
+        "mean_elapsed_success_s": mean_or_none(float(row["elapsed_s"]) for row in successes),
+        # 운반 단계에 가 보지도 못하고 끝난 회차: 행동 변화량이 작게 나오는 원인이 될 수 있다
+        "early_failures": sum(not int(row["success"]) and STAGES.index(row["last_stage"]) < transport
+                              for row in rows),
+        "termination_reasons": dict(Counter(row["termination_reason"] for row in rows)),
+    }
+
+
+def select_model(stats: dict) -> tuple[str, str, list[str]]:
+    """(선택, 이유, 경고). 성공 횟수 우선, 같으면 평균 행동 변화량이 작은 쪽 (README 1.3)."""
+    b, i = stats["baseline"], stats["improved"]
+    if b["successes"] != i["successes"]:
+        chosen = "baseline" if b["successes"] > i["successes"] else "improved"
+        reason = f"성공 횟수 {b['successes']} 대 {i['successes']}"
+    elif b["mean_action_change"] != i["mean_action_change"]:
+        chosen = "baseline" if b["mean_action_change"] < i["mean_action_change"] else "improved"
+        reason = (f"성공 횟수 동률({b['successes']}), 평균 행동 변화량 "
+                  f"{b['mean_action_change']:.6f} 대 {i['mean_action_change']:.6f}")
+    else:
+        chosen, reason = "baseline", "성공 횟수·평균 행동 변화량 모두 동률 → 기본형 유지"
+
+    warnings = []
+    if b["mean_action_change"] != i["mean_action_change"]:
+        smoother = "baseline" if b["mean_action_change"] < i["mean_action_change"] else "improved"
+        other = "improved" if smoother == "baseline" else "baseline"
+        if stats[smoother]["successes"] < stats[other]["successes"]:
+            warnings.append(f"{smoother}는 행동 변화량이 작지만 성공이 더 적다 → 개선으로 해석하지 않는다.")
+        if stats[smoother]["early_failures"] > stats[other]["early_failures"]:
+            warnings.append(f"{smoother}는 운반 전 조기 실패·정지가 더 많다 "
+                            f"({stats[smoother]['early_failures']} 대 {stats[other]['early_failures']}) "
+                            "→ 행동 변화량 감소가 조기 종료 때문일 수 있다.")
+    return chosen, reason, warnings
+
+
+def compare_results(baseline_csv: Path, improved_csv: Path, output_dir_arg: str) -> int:
+    baseline, improved = read_trials(baseline_csv), read_trials(improved_csv)
+
+    def config_next_to(csv_path: Path):
+        path = csv_path.parent / "config_resolved.yaml"
+        return load_config(path) if path.exists() else None
+
+    problems = condition_problems(baseline, improved, config_next_to(baseline_csv), config_next_to(improved_csv))
+    if problems:
+        print("[compare] 같은 조건의 결과가 아니라서 비교하지 않는다:")
+        for problem in problems:
+            print(f"  - {problem}")
+        return 2
+
+    output_dir = new_output_dir(output_dir_arg, "comparison.csv")
+    seeds = sorted(baseline)
+    fields = ("success", "termination_reason", "elapsed_s", "last_stage", "mean_action_change", "ik_reject_count")
+    rows = []
+    for seed in seeds:
+        row = {"seed": seed, **{k: baseline[seed][k] for k in ("initial_x_m", "initial_y_m", "initial_yaw_rad")}}
+        for field in fields:
+            row[f"baseline_{field}"] = baseline[seed][field]
+            row[f"improved_{field}"] = improved[seed][field]
+        rows.append(row)
+    write_csv(output_dir / "comparison.csv", rows)
+
+    stats = {"baseline": variant_stats([baseline[s] for s in seeds]),
+             "improved": variant_stats([improved[s] for s in seeds])}
+    chosen, reason, warnings = select_model(stats)
+    summary = {"baseline_trials": str(baseline_csv), "improved_trials": str(improved_csv), "seeds": seeds,
+               **stats, "selected": chosen, "reason": reason, "warnings": warnings}
+    write_json(output_dir / "summary.json", summary)
+    (output_dir / "comparison.md").write_text(comparison_markdown(rows, stats, chosen, reason, warnings, seeds),
+                                               encoding="utf-8")
+    print(f"[compare] 선택: {chosen} ({reason})")
+    for warning in warnings:
+        print(f"[compare] 주의: {warning}")
+    return 0
+
+
+def comparison_markdown(rows, stats, chosen, reason, warnings, seeds) -> str:
+    def ok(value):
+        return "성공" if int(value) else "실패"
+
+    def number(value, digits=4):
+        return "-" if value is None else f"{value:.{digits}f}"
+
+    lines = [
+        "# 기본형 vs 개선형 비교",
+        "",
+        f"- Seed: {', '.join(map(str, seeds))} (seed별 초기 X·Y·yaw와 task/control/observation/training 설정 일치 확인)",
+        "- 선택 규칙: 성공 횟수 우선, 같으면 평균 행동 변화량이 작은 모델 (README 1.3)",
+        "",
+        "| Seed | x (m) | y (m) | yaw (rad) | 기본형 | 개선형 | 기본형 시간 (s) | 개선형 시간 (s) "
+        "| 기본형 행동 변화 | 개선형 행동 변화 |",
+        "|---:|---:|---:|---:|---|---|---:|---:|---:|---:|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['seed']} | {float(row['initial_x_m']):.4f} | {float(row['initial_y_m']):.4f} "
+            f"| {float(row['initial_yaw_rad']):.3f} "
+            f"| {ok(row['baseline_success'])} ({row['baseline_termination_reason']}) "
+            f"| {ok(row['improved_success'])} ({row['improved_termination_reason']}) "
+            f"| {float(row['baseline_elapsed_s']):.2f} | {float(row['improved_elapsed_s']):.2f} "
+            f"| {float(row['baseline_mean_action_change']):.6f} | {float(row['improved_mean_action_change']):.6f} |")
+    lines += ["", "| | 기본형 | 개선형 |", "|---|---:|---:|"]
+    for label, key, digits in (("성공 횟수", "successes", None), ("평균 행동 변화량", "mean_action_change", 6),
+                               ("성공 회차 평균 시간 (s)", "mean_elapsed_success_s", 2),
+                               ("운반 전 조기 실패", "early_failures", None)):
+        b, i = stats["baseline"][key], stats["improved"][key]
+        if digits is not None:
+            b, i = number(b, digits), number(i, digits)
+        lines.append(f"| {label} | {b} | {i} |")
+    lines += ["", f"**선택: {chosen}** — {reason}", ""]
+    lines += [f"- 주의: {warning}" for warning in warnings]
+    lines += ["- 이 seed로 모델을 선택했다면 보고서에 그 사실을 쓴다. 미관측 배치 일반화 성능으로 확대하지 않는다.", ""]
+    return "\n".join(lines)
+
+
+# =====================================================================================
 # 7. main
 # =====================================================================================
 
@@ -442,6 +609,8 @@ def main(argv=None, env_factory=None, load_policy=None) -> int:
         return check_success(config) if args.check_success else check_environment(config, env_factory)
     if args.mode == "evaluate":
         return run_evaluate(args, env_factory, load_policy)
+    if args.mode == "compare":
+        return compare_results(resolve_path(args.baseline), resolve_path(args.improved), args.output)
     raise SystemExit(f"미구현: --mode {args.mode}")
 
 
