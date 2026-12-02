@@ -149,12 +149,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--variant", choices=list(VARIANTS), required=True)
     parser.add_argument("--run-name", required=True)
-    parser.add_argument("--steps", type=int, default=60000)
-    parser.add_argument("--seed", type=int, default=12)
+    # 생략하면 config.training.total_timesteps / seed (두 variant에 같은 값을 쓰기 위해 한 곳에서 관리)
+    parser.add_argument("--steps", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args(argv)
-    if args.steps <= 0 or args.threads <= 0:
+    if (args.steps is not None and args.steps <= 0) or args.threads <= 0:
         parser.error("--steps와 --threads는 양수여야 한다")
     if Path(args.run_name).name != args.run_name:
         parser.error("--run-name은 폴더 이름 하나여야 한다 (경로 구분자 금지)")
@@ -171,6 +172,10 @@ def main(argv=None, env_factory=None) -> Path:
 
     config = load_config(args.config)
     training = config["training"]
+    if args.steps is None:
+        args.steps = int(training["total_timesteps"])
+    if args.seed is None:
+        args.seed = int(training["seed"])
 
     torch.set_num_threads(args.threads)
 
