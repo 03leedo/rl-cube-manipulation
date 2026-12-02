@@ -1,4 +1,4 @@
-# Lets `pytest sim/tests` import the pickplace_sac package without installation.
+# Lets `pytest sim/tests` import the g15_pickplace package without installation.
 import sys
 from pathlib import Path
 

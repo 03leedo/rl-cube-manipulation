@@ -6,9 +6,9 @@ venv/
 *.egg-info/
 
 # colcon
-ros2_ws/build/
-ros2_ws/install/
-ros2_ws/log/
+ros_ws/build/
+ros_ws/install/
+ros_ws/log/
 build/
 install/
 log/
@@ -24,3 +24,11 @@ videos/
 .vscode/
 .idea/
 .DS_Store
+
+# team layout (practice.md 1.3)
+.venv_pc/
+imports/
+project/runs/*
+!project/runs/.gitkeep
+delivery/*
+!delivery/.gitkeep

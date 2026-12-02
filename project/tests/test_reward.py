@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pickplace_sac.reward import RewardConfig, RewardStep, compute_reward
+from g15_pickplace.reward import RewardConfig, RewardStep, compute_reward
 
 
 def step(**overrides):

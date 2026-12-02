@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pickplace_sac.success import (
+from g15_pickplace.success import (
     CubeState,
     SuccessConfig,
     SuccessTracker,
