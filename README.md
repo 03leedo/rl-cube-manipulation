@@ -4,7 +4,7 @@
 
 무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·운반 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
 
-**현재 상태: 공통 8단계 `PhaseController`를 구현했다.** `robot/control.py`에서 ROS 없이 import해 환경에 연결할 수 있으며, 상태·명령 자료형과 합성 관측 테스트가 있다. `learning/env.py`에도 공통 제어기 import를 연결했다. Gymnasium 환경·학습·인식·ROS 실물 실행기는 아직 골격 단계다. 학습된 모델, 실측 보정값, MuJoCo 자산은 아직 포함하지 않으며 실제 학습·로봇 구동은 검증하지 않았다.
+**현재 상태: 공통 8단계 `PhaseController`를 구현했다.** `robot/control.py`에서 ROS 없이 import해 환경에 연결할 수 있으며, 상태·명령 자료형과 합성 관측 테스트가 있다. `learning/env.py`에도 공통 제어기 import를 연결했다. Jetson 인식 코드와 평면 좌표 보정 도구는 [실습서 7절](docs/practice.md#7-좌표-보정과-방향-추정-구현)에 있다. Gymnasium 환경·학습·ROS 실물 실행기는 아직 골격 단계다. 학습된 모델, 실측 보정값, MuJoCo 자산은 아직 포함하지 않으며 실제 학습·로봇 구동은 검증하지 않았다.
 
 먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
 
@@ -278,7 +278,9 @@ rl-cube-manipulation/
 ├── docs/practice.md             단계별 실습서
 ├── perception/                  박한별 · Jetson 인식
 │   ├── __init__.py
-│   └── vision.py
+│   ├── calibration.py           보정과 독립 검증점 오차
+│   ├── observation.py           윗면 모서리·중심·방향
+│   └── vision.py                Jetson 관측 발행·정지 영상 검사
 ├── learning/                    이도헌 · WSL 환경·학습·평가
 │   ├── __init__.py
 │   ├── env.py
@@ -300,7 +302,7 @@ rl-cube-manipulation/
 └── .gitignore                   환경·학습 중간 결과 등 제외 규칙
 ```
 
-`models/`, `policies/`, `ros2_ws/src/`, `vision/`, `records/`는 현재 `.gitkeep`으로 위치만 마련했다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성되며 Git에 기본 포함하지 않는다. `__init__.py`는 빈 패키지 표시 파일이다.
+`records/calibration_points.csv`는 실측점 입력 양식이다. `models/`, `policies/`, `ros2_ws/src/`, `vision/`은 현재 `.gitkeep`으로 위치만 마련했다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성되며 Git에 기본 포함하지 않는다. `__init__.py`는 빈 패키지 표시 파일이다.
 
 | 파일 | 내용·담당 | 구현 후 입력 → 출력 |
 |---|---|---|
@@ -377,7 +379,7 @@ rl-cube-manipulation/
 6. 전원: 정책 dry-run → 실물 4회 예행 → 최종 설정 고정.
 7. 전원: 최종 10회 영상·보고서·코드 ZIP, 다른 팀원 재실행 확인.
 
-**공통 제어기 import·단위 테스트와 CLI 도움말 확인이 가능하다.** Python 표준 라이브러리만으로 다음 검사를 실행할 수 있다. 제어기 입력·출력과 연결 예제는 [실습서 9.4절](docs/practice.md#94-phasecontroller-환경-연결-계약)을 따른다.
+**공통 제어기 import·단위 테스트와 CLI 도움말 확인이 가능하다.** 아래 명령은 제어 테스트와 합성 이미지·보정 테스트를 실행한다. 인식 테스트에는 NumPy, OpenCV, PyYAML이 필요하다. 제어기 입력·출력과 연결 예제는 [실습서 9.4절](docs/practice.md#94-phasecontroller-환경-연결-계약)을 따른다.
 
 ```bash
 python3 -m unittest discover -s tests -v
