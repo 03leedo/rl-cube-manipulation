@@ -55,3 +55,12 @@ def test_no_penalty_outside_policy_stages():
     s = step(action=np.zeros(2), previous_action=np.array([1.0, 1.0]), policy_active=False)
     _, terms = compute_reward(s, SMOOTH)
     assert terms["action_change"] == 0.0
+
+
+def test_phase_bonus_only_when_policy_phase_done():
+    config = RewardConfig(variant="baseline", phase_bonus=2.0)
+    total, terms = compute_reward(step(phase_done=True), config)
+    assert terms["phase"] == 2.0
+    assert total == pytest.approx(sum(terms.values()))
+    assert compute_reward(step(), config)[1]["phase"] == 0.0
+    assert compute_reward(step(phase_done=True), BASE)[1]["phase"] == 0.0

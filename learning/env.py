@@ -102,8 +102,8 @@ def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = 
 # =====================================================================================
 # 2. 보상
 # =====================================================================================
-# r = progress_weight * (d_before - d_after) + success_bonus * I_success
-#     - failure_penalty * I_failure - w_change * ||a_t - a_prev||^2
+# r = progress_weight * (d_before - d_after) + phase_bonus * I_phase_done
+#     + success_bonus * I_success - failure_penalty * I_failure - w_change * ||a_t - a_prev||^2
 # 기본형은 w_change = baseline_action_change_weight (0.0), 개선형은
 # smooth_action_change_weight. 두 모델의 차이는 이 계수 하나뿐이다.
 #
@@ -111,6 +111,10 @@ def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = 
 # 성공 보너스는 2초 유지까지 끝난 전체 성공에만 한 번 준다. 시간 초과(truncated)에는
 # 실패 페널티를 주지 않는다. 급변 패널티는 정책 단계(APPROACH, TRANSPORT)에서만 계산하고,
 # 각 정책 구간이 시작될 때 직전 행동은 0이다.
+#
+# phase_bonus는 정책 단계(APPROACH, TRANSPORT)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
+# 목표 근처에서는 거리 진행 보상이 수 mm × 10 = 0.0x로 작아서, 허용 오차 안으로 들어가는
+# 마지막 몇 mm를 줄일 동기가 약했다. 단계 완료 보너스가 그 동기를 준다. 두 변형에 같다.
 
 VARIANTS = ("baseline", "smooth")
 
@@ -122,6 +126,7 @@ class RewardConfig:
     success_bonus: float = 10.0
     failure_penalty: float = 5.0
     action_change_weight: float = 0.0
+    phase_bonus: float = 0.0
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -134,6 +139,7 @@ class RewardConfig:
             success_bonus=float(reward["success_bonus"]),
             failure_penalty=float(reward["failure_penalty"]),
             action_change_weight=float(reward[f"{variant}_action_change_weight"]),
+            phase_bonus=float(reward.get("phase_bonus") or 0.0),
         )
 
 
@@ -147,6 +153,7 @@ class RewardStep:
     policy_active: bool          # APPROACH/TRANSPORT 틱인지
     success: bool
     failure: bool
+    phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -160,6 +167,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     change = action_change(step.action, step.previous_action) if step.policy_active else 0.0
     terms = {
         "progress": config.progress_weight * float(progress),
+        "phase": config.phase_bonus * float(step.phase_done),
         "success": config.success_bonus * float(step.success),
         "failure": -config.failure_penalty * float(step.failure),
         "action_change": -config.action_change_weight * change,
@@ -752,7 +760,7 @@ class PickPlaceEnv(gym.Env):
         self._success = False
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
-        self._last_terms = {k: 0.0 for k in ("progress", "success", "failure", "action_change")}
+        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -829,6 +837,7 @@ class PickPlaceEnv(gym.Env):
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
+        step.phase_done = int(phase_before) in POLICY_PHASES and int(phase) not in POLICY_PHASES
         reward, terms = compute_reward(step, self.reward_config)
         self._record(applied, previous_action, terms)
         return reward, terms
