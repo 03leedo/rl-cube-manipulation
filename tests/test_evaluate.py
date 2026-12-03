@@ -253,3 +253,14 @@ def test_video_replaces_duplicate_final_tick(tmp_path):
     reader = imageio.get_reader(str(out))
     assert reader.count_frames() == 20 * 1 + 3              # 제목 카드 1초 + 틱 3장
     reader.close()
+
+
+def test_render_modes_default_to_osmesa():
+    env = {"MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl"}
+    assert evaluate.select_gl_backend("video", None, env) == "osmesa"
+    assert env == {"MUJOCO_GL": "osmesa", "PYOPENGL_PLATFORM": "osmesa"}
+    assert evaluate.select_gl_backend("view", "egl", env) == "egl"
+    assert env["MUJOCO_GL"] == "egl"
+    untouched = {"MUJOCO_GL": "egl"}
+    assert evaluate.select_gl_backend("evaluate", None, untouched) is None
+    assert untouched == {"MUJOCO_GL": "egl"}

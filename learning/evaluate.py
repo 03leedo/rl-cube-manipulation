@@ -30,7 +30,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import shutil
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -67,6 +69,27 @@ SAME_EFFECTIVE_KEYS = ("steps", "seed", "environment_version", "observation_vers
 # =====================================================================================
 # 1. 공통
 # =====================================================================================
+
+# 렌더링 백엔드. WSL의 GPU 경로(EGL → D3D12)는 프레임을 이어 그리면 지나간 팔 위치가 검은
+# 잔상으로 남는다. 그래서 video·view는 CPU 렌더러(OSMesa, libosmesa6)를 기본으로 쓴다.
+# 느리지만(10회차 약 14분) 결과 그림이 정확하다. 학습·평가는 렌더링하지 않아 영향이 없다.
+RENDER_MODES = ("video", "view")
+DEFAULT_GL = "osmesa"
+
+
+def select_gl_backend(mode: str, gl: str | None, environ=os.environ) -> str | None:
+    """렌더링 모드면 MUJOCO_GL·PYOPENGL_PLATFORM을 정한다. mujoco import 전에 불러야 한다."""
+    if mode not in RENDER_MODES:
+        return None
+    backend = gl or DEFAULT_GL
+    if "mujoco" in sys.modules and environ.get("MUJOCO_GL") != backend:
+        print(f"[{mode}] 경고: mujoco가 이미 import되어 렌더러 {backend}를 적용하지 못할 수 있다")
+    environ["MUJOCO_GL"] = backend
+    if backend in ("osmesa", "egl"):
+        environ["PYOPENGL_PLATFORM"] = backend
+    else:
+        environ.pop("PYOPENGL_PLATFORM", None)
+    return backend
 
 def make_env(config: dict, variant: str, render_mode: str | None = None):
     """실제 MuJoCo 환경. 테스트에서는 env_factory로 가짜 환경을 넣는다."""
@@ -780,6 +803,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--output")
     parser.add_argument("--edge-cases", action="store_true",
                         help="evaluate: 시작 영역 경계 배치 8개를 seed 대신 사용")
+    parser.add_argument("--gl", choices=["osmesa", "egl", "glfw"],
+                        help=f"video·view 렌더러 (기본 {DEFAULT_GL}: WSL GPU 경로의 검은 잔상 회피)")
     args = parser.parse_args(argv)
 
     needed = {
@@ -797,6 +822,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None, env_factory=None, load_policy=None) -> int:
     args = parse_args(argv)
+    select_gl_backend(args.mode, args.gl)
     env_factory = env_factory or make_env
     load_policy = load_policy or load_sac
 
