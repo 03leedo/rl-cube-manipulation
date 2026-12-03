@@ -6,7 +6,7 @@
 
 ## 0 이 문서를 사용하는 방법
 
-이 문서는 기존 강의 `practice.md`의 환경 확인·TODO·실행·검사 방식을 프로젝트에 맞게 확장한 구현 실습서다. **공통 `PhaseController`와 합성 관측 테스트는 구현되어 있다.** Gymnasium 환경·학습·인식·ROS 실물 실행기는 아직 골격 단계다. 공통 제어기는 9.4절의 계약으로 import해 사용하고, 나머지 단계의 `[구현 후]` 명령은 해당 TODO를 완성한 뒤 실행한다.
+이 문서는 기존 강의 `practice.md`의 환경 확인·TODO·실행·검사 방식을 프로젝트에 맞게 확장한 구현 실습서다. **공통 `PhaseController`와 합성 관측 테스트는 구현되어 있다.** 인식 모듈은 7절의 보정·정지 영상·ROS 실행을 지원한다. Gymnasium 환경·학습·ROS 실물 실행기는 아직 골격 단계다. 공통 제어기는 9.4절의 계약으로 import해 사용하고, 나머지 단계의 `[구현 후]` 명령은 해당 TODO를 완성한 뒤 실행한다.
 
 명령의 구분은 다음과 같다.
 
@@ -463,54 +463,34 @@ pixel의 z=0은 깊이 측정이 아니다. 큐브를 가리면 detected=false�
 
 ## 7 좌표 보정과 방향 추정 구현
 
-### 7.1 TODO V1 보정 데이터 수집
+### 7.1 카메라와 좌표 보정
 
-**기기: Jetson·카메라·작업판 / 담당: 박한별**
+Jetson에서 6절의 7주차 패키지를 준비한다. 카메라 위치·줌을 고정하고 640×480 원본 영상을 사용한다. 작업판 위 여러 위치에 25 mm 큐브를 놓고, **큐브 윗면 중심 픽셀**과 그 위치의 **로봇 베이스 기준 XY(m)**를 `records/calibration_points.csv`에 적는다. 영상 모서리와 실제 집기·놓기 위치도 포함한다. 위치마다 고유한 `point_id`를 쓰고 보정용은 `fit`, 다른 위치에서 측정한 검증용은 `validation`으로 표시한다. 보정용은 평면 변환을 결정할 수 있는 분산된 점 4개 이상, 검증용은 1개 이상이 필요하다.
 
-카메라 해상도는 출력 좌표 기준인 640×480으로 맞춘다. 보정 이후 카메라 위치·줌·해상도를 바꾸면 다시 보정한다.
-
-1. 작업판 기준점의 실제 `base_link` XY와 영상 픽셀을 대응시킨다.
-2. 적어도 4개의 한 직선 위에 있지 않은 점을 쓰고, 가능하면 영역에 고르게 분산한 추가 점을 사용한다.
-3. 평면 변환을 구하고, 별도 검증점에서 변환 오차를 측정한다.
-4. 실제 큐브 중심과 검출 Box 중심을 대조한다. 큐브 상단 높이로 생기는 편향은 작업판 평면 보정만으로 해결되었다고 가정하지 않는다.
-
-기록 파일 형식:
-
-```text
-records/calibration_points.csv
-point_id,u_px,v_px,x_base_m,y_base_m,split
-
-records/calibration_errors.csv
-point_id,x_true_m,y_true_m,x_est_m,y_est_m,error_mm
+```bash
+cd ~/term_project
+python3 -m perception.calibration --points records/calibration_points.csv \
+  --output calibration.yaml --errors records/calibration_errors.csv
 ```
 
-여기서 `split`은 fit 또는 validation이다. 높이·카메라 왜곡의 영향을 확인하여 실제 큐브 중심 추정에 맞는 보정을 적용한다. 시작 배치 허용 오차 ±5 mm를 그대로 인식 오차 허용값으로 사용하지 않는다.
+오차표에는 각 검증점의 실제·추정 좌표와 거리 오차(mm)가 기록된다. 보정 YAML에는 검증점 개수, 평균 및 최대 오차가 들어간다. 운용 가능 여부는 작업 영역에서 측정한 이 오차와 실제 큐브 영상으로 판단한다. 카메라가 움직이거나 해상도가 바뀌면 다시 측정한다. 이 변환은 큐브를 작업판에 놓았을 때의 윗면 높이에 맞는다. 다른 높이에서 XY에는 시차 오차가 생길 수 있다.
 
-### 7.2 TODO V2 큐브 yaw
+### 7.2 팀 모델과 정지 영상 검사
 
-검출 ROI의 큐브 모서리를 찾아 로봇 좌표계의 방향을 계산한다. 영상의 각도와 로봇의 yaw는 다를 수 있으므로 좌표 변환 후 방향으로 해석한다. 정사각형은 90도 회전 대칭이 있으므로 동등한 잡기 방향 중 가능한 손목 이동이 작은 쪽을 선택한다.
+`config.yaml`의 `vision.target_class`에 배정 큐브의 학습 클래스 이름을, `vision.model_path`에 팀의 Pose 모델 경로를 입력한다. 대응하는 `.vision.json`은 모델 옆에 둔다. `vision.detector_config`는 그 모델을 학습할 때의 7주차 YAML을 가리킨다. 프로젝트 상대 경로는 저장소 루트 기준이다. `confidence_threshold: null`은 7주차 추론 설정의 신뢰도 기준을 사용한다.
 
-낮은 신뢰도·심한 가림에서는 방향을 유효하지 않게 표시한다. 감지되지 않은 yaw를 0으로 대체해 정상 관측처럼 보내지 않는다.
-
-### 7.3 TODO V3 ROS 관측 패킷
-
-Jetson에서 실행할 `perception/vision.py`를 작성한다. 카메라 영상과 같은 프레임의 검출 결과로 좌표·방향을 묶는다. 필요하면 수업 detector의 결과 처리부를 확장하여 중심·ROI·시각을 같은 프레임에서 전달한다. 서로 다른 시각의 마지막 픽셀과 마지막 ROI를 무조건 합치지 않는다.
-
-이번 구현에서는 커스텀 메시지 빌드를 줄이기 위해 `/g15/cube_observation`에 `std_msgs/String`의 JSON 한 개로 결과를 보낸다. 소비자는 반드시 스키마·단위·유효성을 확인한다. 예시 패킷은 다음과 같다.
-
-```json
-{"seq":1,"capture_stamp_sec":0.0,"frame_id":"base_link","valid":true,"x_m":0.30,"y_m":0.02,"yaw_rad":0.0,"confidence":0.9}
+```bash
+source ~/term_project/vision/install/setup.bash
+source ~/week7/.venv/bin/activate
+cd ~/term_project
+python3 -m perception.vision --image records/cube.png
 ```
 
-숫자는 형식 설명용이다. 무효 관측은 valid=false와 null 좌표·방향을 전송한다. 정상 유효 패킷은 좌표가 유한하고 검출과 방향 추정이 모두 유효할 때만 만든다. 무효 패킷 수신 즉시 PC의 기존 관측을 무효화한다.
+`records/cube.png`에는 현장에서 저장한 640×480 원본 컬러 영상을 지정한다. 이 명령은 ROS 노드를 띄우지 않고 같은 검출·좌표 코드를 실행한다. YOLO가 선택한 영역에서 사각형 모서리를 찾고 보정 평면에서 실제 변 길이와 직각을 검사한다. 유효한 윗면의 네 꼭짓점으로 중심과 90도 대칭 yaw(rad)를 계산한다. 여러 배치에서 자로 측정한 위치와 방향을 비교하고, 가림·빈 작업판에서도 검사한다. `side_tolerance_ratio`는 현장 영상으로 조정할 값이다.
 
-PC의 로컬 수신 타이머도 함께 관리한다. 기기 시계가 동기화되지 않았다면 Jetson stamp와 PC wall clock을 바로 빼서 지연으로 쓰지 않는다. ROS 큐를 작게 유지하고, 캡처부터 송신까지 지연·seq 연속성·수신 간격을 점검한다.
+### 7.3 Jetson ROS 관측 발행
 
-**구현 후 실행 계약 — 새 ROS 패키지 등록 없이 Python 모듈로 실행:**
-
-`perception/vision.py`에 `--config`, `--calibration` 인자와 `main()`을 구현한다. `rclpy`로 노드를 만들며, 기존 카메라·detector와 같은 프레임의 데이터를 받는다. 중심·ROI·방향을 묶는 데 필요한 detector 수정도 박한별이 담당한다. 별도 검출을 추가하여 같은 카메라를 두 번 여는 구조로 만들지 않는다.
-
-**기기: Jetson / V1~V3 구현 후**
+6.3절의 검출 확인용 launch를 종료하고 카메라 발행기만 실행한다. 다음 명령은 7주차 패키지와 venv가 준비된 Jetson에서 실행한다. 두 터미널 모두 같은 ROS 설정과 도메인을 사용한다.
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -518,18 +498,24 @@ source ~/term_project/vision/install/setup.bash
 source ~/week7/.venv/bin/activate
 export ROS_DOMAIN_ID=15
 cd ~/term_project
+# 터미널 1
+python3 -m week07_vision_control.top_camera_publisher --ros-args \
+  -p config_path:="$PWD/vision/week07_vision_control/config/vision.yaml"
+# 터미널 2 (위 환경을 적용한 뒤)
 python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 ```
 
-`calibration.yaml`은 V1의 보정 결과다. 비전 환경의 NumPy·OpenCV·GPU 라이브러리를 유지한다. `perception`은 `learning`이나 PC용 MuJoCo·SAC를 import하지 않는다.
+발행기는 `/top_cam` 이미지를 받으면 해당 이미지에 7주차 YOLO 추론을 한 번 수행한다. 그 이미지의 ROI와 촬영 시각으로 `/g15/cube_observation`에 `std_msgs/String` JSON을 발행한다. 확인 명령은 `ros2 topic echo /g15/cube_observation`이다.
 
-**구현 후 확인:**
+| 필드 | 의미 |
+|---|---|
+| `seq`, `capture_stamp_sec` | 발행 순번과 Jetson의 원본 촬영 시각(초). 카메라 단절 알림은 마지막 촬영 시각 사용 |
+| `frame_id`, `valid` | `base_link`, 해당 관측의 유효성 |
+| `x_m`, `y_m`, `yaw_rad` | 큐브 중심과 윗면 모서리 방향. 무효 시 모두 `null` |
+| `confidence`, `top_face_area_px2` | 팀 모델 검출 신뢰도와 윗면 사각형의 영상 면적(px²). 무효 시 `null` |
+| `reason` | `ok`, `no_target`, `unreliable_face`, `camera_timeout` 등 판정 근거 |
 
-```bash
-ros2 topic echo /g15/cube_observation
-```
-
-**완료 기준:** 큐브를 옮기면 base_link XY가 올바르게 바뀌고, 방향·유효성·시각을 같은 관측으로 수신한다. 오차표와 가림 사례를 보관한다.
+미검출·신뢰도 부족·불완전한 윗면·촬영 시각 역전·추론 지연·카메라 단절 시 무효 관측을 발행한다. `max_frame_age_s`는 Jetson의 촬영부터 추론 완료까지 적용하며 실측 후 제어 담당과 조율한다. 수신 측은 무효 패킷에서 직전 좌표를 폐기하고 로컬 수신 만료 시간도 검사한다. 윗면 면적은 실측한 두 높이의 기준 면적과 함께 제어 담당자가 해석한다.
 
 ## 8 학습 전에 실물 제어부터 검증
 
@@ -717,7 +703,7 @@ success_tracker.update(cube_pose, contacts, gripper_state, sim_time) -> status
 단계 8개는 `APPROACH`, `ALIGN_DESCEND`, `CLOSE`, `LIFT`, `TRANSPORT`, `LOWER_RELEASE`, `RETREAT`, `HOLD`로 둔다. 준비·완료·실패는 실행 관리 상태로 구분하고, 종료 관측에는 마지막 유효 단계 표현을 유지한다.
 
 
-함수의 소유권도 파일 구조와 맞춘다. `PickPlaceEnv`, `build_observation`, `SuccessTracker`, 보상 함수는 이도헌의 `learning/env.py`; `PhaseController.update`와 실물 실행은 곽동헌의 `robot/control.py`; 인식 패킷 생성은 박한별의 `perception/vision.py`에 둔다.
+함수의 소유권도 파일 구조와 맞춘다. `PickPlaceEnv`, `build_observation`, `SuccessTracker`, 보상 함수는 이도헌의 `learning/env.py`; `PhaseController.update`와 실물 실행은 곽동헌의 `robot/control.py`; 인식 패킷은 박한별의 `perception/observation.py`가 구성하고 `perception/vision.py`가 발행한다.
 
 환경은 `robot.control.PhaseController`를 import해 사용한다. `control.py`의 ROS import·노드 생성은 실물 실행 함수 안으로 제한한다. 정책 실행 함수에서 `learning.env.build_observation`을 지연 import하고, 양쪽 모듈 import 시 환경이나 모터를 자동 시작하지 않는다. `PhaseController`는 ROS와 분리된 데이터 처리 클래스여야 한다. `__init__.py`도 비워 둔다. 이렇게 학습·실물의 단계 로직과 관측 순서를 공유한다.
 
