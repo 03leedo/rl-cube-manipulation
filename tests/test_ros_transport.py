@@ -83,6 +83,9 @@ class TransportTests(unittest.TestCase):
             cube = dict(seq=1, capture_stamp_sec=3., valid=True, frame_id='base_link',
                         x_m=.3, y_m=0., yaw_rad=0., confidence=.9)
             mkpub('/g15/cube_observation').publish(Msg(data=json.dumps(cube)))
+            self.assertFalse(services['/g15/start'](None, Msg()).success)
+            cube.update(seq=2, capture_stamp_sec=7.)
+            mkpub('/g15/cube_observation').publish(Msg(data=json.dumps(cube)))
             step, publish, monitor = timers[node.name]
             publish()
             self.assertFalse(messages['/target_pose'])

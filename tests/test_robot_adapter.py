@@ -49,7 +49,8 @@ class RobotAdapterTests(unittest.TestCase):
         self.events = []
 
     def trial(self):
-        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)))
+        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)),
+                      ros_now_s=lambda: 100.)
         trial.receive('joints', lambda: self.q)
         trial.receive('fk', lambda: self.xyz)
         trial.receive('cube', lambda: self.cube)
@@ -95,6 +96,27 @@ class RobotAdapterTests(unittest.TestCase):
         trial.receive('fk', lambda: self.xyz)
         self.assertIsNone(trial.output())
         self.assertEqual(self.events[-1][1]['reason'], 'stale fk')
+
+    def test_delayed_cube_expires_from_capture(self):
+        trial = self.trial()
+        trial.ros_now_s = lambda: 100.16
+        trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=100.01))
+        trial.start()
+        trial.snapshot(100.04)
+        with self.assertRaisesRegex(ValueError, 'stale cube'):
+            trial.snapshot(100.06)
+        trial.ros_now_s = lambda: 100.4
+        trial.receive('cube', lambda: dict(self.cube, seq=3, capture_stamp_sec=100.05))
+        self.assertIsNone(trial.output())
+        self.assertNotIn('cube', trial.samples)
+
+    def test_future_cube_does_not_advance_sequence(self):
+        trial = self.trial()
+        trial.start()
+        trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=101.))
+        self.assertIsNone(trial.output())
+        self.assertNotIn('cube', trial.samples)
+        self.assertEqual((trial.seq, trial.capture), (1, 100.))
 
     def test_cube_schema_and_footprint(self):
         raw = json.dumps(self.cube)

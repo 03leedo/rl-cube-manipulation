@@ -13,10 +13,11 @@ from robot.control import Phase
 
 
 class Trial:
-    def __init__(self, args, config, report):
+    def __init__(self, args, config, report, ros_now_s):
         self.args = args
         self.cfg = config
         self.report = report
+        self.ros_now_s = ros_now_s
         self.arm = Arm(config)
         self.period = positive(config['control']['policy_period_s'], 'policy_period_s')
         self.limit = positive(config['task']['time_limit_s'], 'time_limit_s')
@@ -50,9 +51,18 @@ class Trial:
                     raise ValueError('repeated or out-of-order sensor stamp')
                 self.stamps[key] = ns
             value = reader()
+            measured_at = now
             if key == 'cube':
+                # Camera and PC share ROS time. Carry the age at reception into
+                # the steady clock so inference and DDS delay count toward expiry.
+                age = self.ros_now_s() - value['capture_stamp_sec']
+                if not math.isfinite(age) or age < 0:
+                    raise ValueError('invalid cube capture time: check clock synchronization')
+                if self.started is not None and age > self.timeout:
+                    raise ValueError('stale cube capture')
+                measured_at -= age
                 self.seq, self.capture = value['seq'], value['capture_stamp_sec']
-            self.samples[key] = (value, now)
+            self.samples[key] = (value, measured_at)
             if (self.started is not None and self.predict is not None
                     and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
                 q, fk, cube = self.snapshot(now)
@@ -206,7 +216,7 @@ def run(args):
             if event in ('started', 'finished', 'monitor'):
                 node.get_logger().info(line)
 
-        trial = Trial(args, config, report)
+        trial = Trial(args, config, report, lambda: node.get_clock().now().nanoseconds / 1e9)
 
         # FK echoes the driver's original stamp. Pair by measurement time
         # even when DDS delivers the derived pose before the raw joints.

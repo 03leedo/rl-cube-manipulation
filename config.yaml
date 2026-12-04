@@ -63,7 +63,7 @@ vision:  # 박한별: Jetson 모델·보정·검출 설정
 real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   model_path: policies/policy_final.zip
   policy_config_path: policies/config_resolved.yaml
-  observation_timeout_s: null
+  observation_timeout_s: null  # 큐브는 촬영부터 PC 사용까지의 한도(초). PC·Jetson 시계 동기화 후 실측해 설정한다.
   ready_joint_positions_rad: null
   gripper_frame_to_grasp_center: null  # gripperframe 기준 잡는 중심 [x,y,z] m
   wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]
