@@ -4,7 +4,7 @@
 
 무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·운반 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
 
-**공통 8단계 제어기, PC 수동·정책 실행기, Jetson용 FK·IK 패키지를 구현했다.** 로컬 합성 입력으로 명령 변환과 중단 처리를 검사했다. Gymnasium 환경·학습·인식은 골격 단계이며, 실물 통신·도달성·집기 성능은 장비 검증이 필요하다. 담당자가 나중에 확인할 값은 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 모았다.
+**MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.
 
 먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
 
@@ -379,10 +379,10 @@ rl-cube-manipulation/
 6. 전원: 정책 dry-run → 실물 4회 예행 → 최종 설정 고정.
 7. 전원: 최종 10회 영상·보고서·코드 ZIP, 다른 팀원 재실행 확인.
 
-**로컬 검사**는 프로젝트 루트에서 NumPy·PyYAML이 설치된 Python으로 실행한다. ROS와 모터 연결 없이 공통 제어기와 실물 어댑터를 검사한다.
+프로젝트 의존성을 설치한 Python으로 루트에서 시뮬레이션·학습·실물 어댑터 테스트를 실행한다. ROS 노드와 모터 연결은 필요하지 않다.
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m pytest -q tests
 ```
 
 아래 명령은 나머지 실행기의 옵션을 확인한다.
@@ -394,7 +394,7 @@ python3 -m learning.evaluate --help
 python3 -m robot.control --help
 ```
 
-아래 학습·평가 명령은 해당 모듈 구현 후 사용한다. 제어 실행기는 모델·보정값과 ROS 환경을 준비한 뒤 사용할 수 있다.
+아래 명령으로 시뮬 환경을 검사하고 두 정책을 학습·평가한다. 마지막 정책 dry-run에는 학습된 모델과 대응 설정, 실물 보정값, ROS 관측이 필요하다.
 
 ```bash
 python3 -m learning.evaluate --mode check --config config.yaml --check-success

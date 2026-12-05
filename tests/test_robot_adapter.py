@@ -137,6 +137,15 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'X_LIMIT'):
             check_workspace((.39, 0, .05), 1., arm.hardware['pose_range_limit'])
 
+    def test_shared_observation_rejects_incompatible_policy_inputs(self):
+        for override in ({'version': 'unknown'}, {'size': 13},
+                         {'stage_order': list(reversed(self.cfg['observation']['stage_order']))},
+                         {'error_scale_m': 0}):
+            with self.subTest(override=override):
+                config = {**self.cfg, 'observation': {**self.cfg['observation'], **override}}
+                with self.assertRaises(ValueError):
+                    build_observation(Phase.APPROACH, (0, 0), (0, 0), config)
+
     def test_calibrated_tool_solve_and_jetson_frame_roundtrip(self):
         offset, axis = np.array([.01, -.004, .015]), np.array([1., 0., 0.])
         next_q = self.q[:5] + [.02, .03, -.02, -.01, .08]
