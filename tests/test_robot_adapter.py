@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from learning.env import build_observation
+from learning.env import Contacts, CubePose, SuccessConfig, SuccessTracker, build_observation
 from robot.adapter import Arm, bottom_inside, cube_packet, read_yaml
 from robot.control import Phase
 from robot.runner import Trial
@@ -172,6 +172,69 @@ class RobotAdapterTests(unittest.TestCase):
         arm.configure_policy()
         self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=144)), .04)
         self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=100)), 0)
+        # A 2 mm table measurement error exceeds motion tolerance (1 mm) but
+        # is inside the cube's resting tolerance (3 mm).
+        inverse_sqrt_area = .1 + (-.002 / .04) * (1 / 12 - .1)
+        table_sample = dict(cube, top_face_area_px2=inverse_sqrt_area ** -2)
+        self.assertTrue(arm.state(self.xyz, self.q, table_sample).supported)
+
+    def test_table_height_boundaries_for_grasped_and_open_gripper(self):
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        held = self.q.copy()
+        held[5] = .20
+        for bottom, supported, lifted in [
+                (-.003001, False, False), (-.003, True, False), (.003, True, False),
+                (.003001, False, False), (.004, False, False), (.006, False, False),
+                (.009999, False, False), (.010, False, True), (.010001, False, True),
+                (None, False, False)]:
+            with self.subTest(bottom=bottom):
+                cube = dict(self.cube, x_m=self.xyz[0], bottom_z_m=bottom)
+                state = arm.state(self.xyz, held, cube)
+                self.assertEqual((state.grasped, state.supported, state.lifted, state.released),
+                                 (True, supported, lifted, False))
+                opened = arm.state(self.xyz, self.q, cube)
+                self.assertEqual((opened.lifted, opened.released), (False, supported))
+
+    def test_sim_and_real_height_criteria_follow_task_settings(self):
+        self.cfg['task'].update(resting_tolerance_m=.002, lift_min_height_m=.012)
+        self.cfg['real']['surface_z_m'] = .021
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        sim = SuccessConfig.from_config(self.cfg)
+        self.q[5] = .20
+        for height in (.0019, .0021, .004, .006, .010, .0119, .0121):
+            with self.subTest(height=height):
+                cube = dict(self.cube, x_m=self.xyz[0], bottom_z_m=arm.surface + height)
+                state = arm.state(self.xyz, self.q, cube)
+                pose = CubePose(np.array([.390, 0, sim.surface_z + sim.cube_half_size + height]), 0.)
+                # Hold the sim's contact and tilt conditions constant to isolate height.
+                status = SuccessTracker(sim).update(pose, Contacts(surface=True), False, 0.)
+                self.assertEqual((state.supported, state.lifted), (status.supported, status.lifted))
+
+    def test_grasp_distance_is_independent_of_approach_and_requires_jaw_contact_angle(self):
+        self.cfg['real']['grasp_xy_tolerance_m'] = .008
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        self.q[5] = .20
+        for offset, expected in [(.006, True), (.008, True), (.008001, False)]:
+            with self.subTest(offset=offset):
+                cube = dict(self.cube, x_m=self.xyz[0], y_m=self.xyz[1] + offset)
+                self.assertEqual(arm.state(self.xyz, self.q, cube).grasped, expected)
+        self.q[5] = 0.0
+        cube = dict(self.cube, x_m=self.xyz[0])
+        self.assertFalse(arm.state(self.xyz, self.q, cube).grasped)
+
+    def test_older_config_keeps_its_grasp_distance(self):
+        del self.cfg['real']['grasp_xy_tolerance_m']
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        self.assertEqual(arm.grasp_xy_tolerance, self.cfg['control']['xy_tolerance_m'])
+        for invalid in (0, None, float('nan')):
+            with self.subTest(invalid=invalid):
+                self.cfg['real']['grasp_xy_tolerance_m'] = invalid
+                with self.assertRaisesRegex(ValueError, 'grasp_xy_tolerance_m'):
+                    arm.configure_policy()
 
     def test_policy_action_reaches_solved_frame_target(self):
         self.args.mode = 'policy'
