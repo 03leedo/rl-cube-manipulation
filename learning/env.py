@@ -24,7 +24,7 @@ import gymnasium as gym
 import numpy as np
 import yaml
 
-from robot.control import ControllerState, PhaseController  # 곽동헌: 공통 8단계 제어기
+from robot.control import PHASE_NAMES, ControllerState, Phase, PhaseController
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -586,11 +586,20 @@ POLICY_PHASES = (0, 4)       # Phase.APPROACH, Phase.TRANSPORT
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) -> np.ndarray:
     obs_cfg = config["observation"]
-    observation = np.zeros(int(obs_cfg["size"]), dtype=np.float32)
-    observation[int(stage)] = 1.0
-    scale = float(obs_cfg["error_scale_m"])
-    observation[8:10] = np.clip(np.asarray(goal_error_xy, dtype=np.float64) / scale, -1.0, 1.0)
-    observation[10:12] = np.clip(np.asarray(previous_action_xy, dtype=np.float64), -1.0, 1.0)
+    if (obs_cfg["version"] != "g15_xy_phase8_prev2_v1" or obs_cfg["size"] != 12
+            or tuple(obs_cfg["stage_order"]) != PHASE_NAMES):
+        raise ValueError("unsupported observation contract")
+    scale = np.asarray(obs_cfg["error_scale_m"], dtype=np.float64)
+    if scale.shape not in ((), (2,)) or not np.isfinite(scale).all() or np.any(scale <= 0):
+        raise ValueError("error_scale_m must be a positive scalar or XY pair")
+    error = np.asarray(goal_error_xy, dtype=np.float64)
+    previous = np.asarray(previous_action_xy, dtype=np.float64)
+    if error.shape != (2,) or previous.shape != (2,) or not np.isfinite([error, previous]).all():
+        raise ValueError("expected finite XY error and previous action")
+    observation = np.zeros(12, dtype=np.float32)
+    observation[Phase(stage)] = 1.0
+    observation[8:10] = np.clip(error / scale, -1.0, 1.0)
+    observation[10:12] = np.clip(previous, -1.0, 1.0)
     return observation
 
 

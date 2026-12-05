@@ -4,7 +4,7 @@
 
 무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·운반 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
 
-**현재 상태: 공통 8단계 `PhaseController`를 구현했다.** `robot/control.py`에서 ROS 없이 import해 환경에 연결할 수 있으며, 상태·명령 자료형과 합성 관측 테스트가 있다. `learning/env.py`에도 공통 제어기 import를 연결했다. Gymnasium 환경·학습·인식·ROS 실물 실행기는 아직 골격 단계다. 학습된 모델, 실측 보정값, MuJoCo 자산은 아직 포함하지 않으며 실제 학습·로봇 구동은 검증하지 않았다.
+**MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.
 
 먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
 
@@ -286,21 +286,23 @@ rl-cube-manipulation/
 │   └── evaluate.py
 ├── robot/                       곽동헌 · WSL 단계 제어·실물 통합
 │   ├── __init__.py
-│   └── control.py
+│   ├── control.py               공통 단계 제어 및 CLI
+│   ├── adapter.py               측정값·정책·기구학 변환
+│   └── runner.py                ROS 수신·회차·발행·기록
 ├── config.yaml                  공통 설정 템플릿
 ├── calibration.yaml             미보정 상태의 보정 결과 템플릿
 ├── requirements.txt             기존 PC 의존성
 ├── scripts/setup_wsl.sh          기존 WSL 설치 스크립트
 ├── models/                      MuJoCo XML·mesh를 배치할 위치
 ├── policies/                    최종 정책·확정 설정을 배치할 위치
-├── ros2_ws/src/                  기존 6주차 ROS 패키지를 배치할 위치
+├── ros2_ws/src/week06_ee_control/  Jetson 드라이버·FK·IK 패키지
 ├── vision/                      기존 7주차 YOLO 도구·ROS 패키지 위치
 ├── records/                     검증·실물·비교 기록
 ├── tests/test_phase_controller.py 공통 제어기의 전환·시간·실패 검사
 └── .gitignore                   환경·학습 중간 결과 등 제외 규칙
 ```
 
-`models/`, `policies/`, `ros2_ws/src/`, `vision/`, `records/`는 현재 `.gitkeep`으로 위치만 마련했다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성되며 Git에 기본 포함하지 않는다. `__init__.py`는 빈 패키지 표시 파일이다.
+`models/`, `policies/`, `vision/`, `records/`는 자산과 기록을 배치할 위치다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성된다.
 
 | 파일 | 내용·담당 | 구현 후 입력 → 출력 |
 |---|---|---|
@@ -330,7 +332,7 @@ rl-cube-manipulation/
 | 관측 | 단계 one-hot 8개 + 정규화 XY 오차 2개 + 직전 XY 행동 2개 | float32[12], 순서·정규화 공유 |
 | 행동 | 접근·운반 단계의 XY 변위 명령 | float32[2], 각 값 [-1, 1] |
 | 행동 크기 | action × action_scale_xy_m | 실측 후 결정; 현재 null |
-| 나머지 동작 | 높이·잡는 방향·그리퍼는 PhaseController가 결정 | 공통 전환 구현됨; 잡는 방향→손목 IK와 물리 어댑터 연결 필요 |
+| 나머지 동작 | 높이·잡는 방향·그리퍼는 PhaseController가 결정 | 잡는 중심·손목 IK 연결 구현, 장비 보정과 도달성 확인 필요 |
 | 보상 비교 | 기본 접근/성공 보상 vs 같은 보상 + 행동 급변 패널티 | 계수 검증·동일 예산 학습 필요 |
 
 단계 순서는 `APPROACH`, `ALIGN_DESCEND`, `CLOSE`, `LIFT`, `TRANSPORT`, `LOWER_RELEASE`, `RETREAT`, `HOLD`다. 모델은 관측·행동 크기·제어·보상 설정과 한 세트로 보관한다. 원본 15차원 관측·XYZ 행동용 모델을 새 환경에 그대로 사용하지 않는다.
@@ -339,7 +341,7 @@ rl-cube-manipulation/
 
 **주차는 ZIP 파일명이 아니라 압축 내부의 강의 주차 기준이다.** 예를 들어 `12주차 수업 자료-20261202.zip`의 SAC 코드는 내부 `11주차 제공 파일.zip` 자료이므로 **11주차 소스코드**로 기록한다.
 
-아래는 참고·재사용 계획이다. 공통 단계 제어기는 이 문서의 계약을 기준으로 새로 구현했으며, 원본 ROS 드라이버·IK가 이미 이식되었다는 뜻은 아니다.
+제어 패키지는 6주차 드라이버·하드웨어 인터페이스·기구학·관절 설정을 재사용한다. FK는 관절 측정 시각을 유지한다. IK에는 보정된 잡는 중심·손목 방향, 동일 주기 명령 확인과 결과 회신을 추가했다.
 
 | 프로젝트 파일 | 내부 주차·참고 원본 | 가져올 부분 | 직접 추가·수정할 부분 |
 |---|---|---|---|
@@ -377,10 +379,10 @@ rl-cube-manipulation/
 6. 전원: 정책 dry-run → 실물 4회 예행 → 최종 설정 고정.
 7. 전원: 최종 10회 영상·보고서·코드 ZIP, 다른 팀원 재실행 확인.
 
-**공통 제어기 import·단위 테스트와 CLI 도움말 확인이 가능하다.** Python 표준 라이브러리만으로 다음 검사를 실행할 수 있다. 제어기 입력·출력과 연결 예제는 [실습서 9.4절](docs/practice.md#94-phasecontroller-환경-연결-계약)을 따른다.
+프로젝트 의존성을 설치한 Python으로 루트에서 시뮬레이션·학습·실물 어댑터 테스트를 실행한다. ROS 노드와 모터 연결은 필요하지 않다.
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m pytest -q tests
 ```
 
 아래 명령은 나머지 실행기의 옵션을 확인한다.
@@ -392,7 +394,7 @@ python3 -m learning.evaluate --help
 python3 -m robot.control --help
 ```
 
-아래는 **구현 후** 사용할 명령 계약이다. 현재 실행하면 미구현 안내로 종료한다.
+아래 명령으로 시뮬 환경을 검사하고 두 정책을 학습·평가한다. 마지막 정책 dry-run에는 학습된 모델과 대응 설정, 실물 보정값, ROS 관측이 필요하다.
 
 ```bash
 python3 -m learning.evaluate --mode check --config config.yaml --check-success

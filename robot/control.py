@@ -1,4 +1,4 @@
-"""ROS 없는 공통 8단계 제어기. 실제 ROS 실행 어댑터는 아직 미구현.
+"""공통 8단계 제어기 및 수동 점검·정책 실행 CLI.
 
 담당: 곽동헌. 참고: 내부 3~6주차 통신·FK·IK·관절 제어.
 좌표는 base_link의 실제 잡는 중심(m), yaw는 그리퍼 잡는 방향(rad)이다.
@@ -196,6 +196,11 @@ class PhaseController:
     def stage(self):
         return self.phase
 
+    def interrupt_hold(self):
+        """Reset continuous-hold evidence even between policy ticks."""
+        self._stable_before = False
+        self.hold_elapsed_s = 0.0
+
     @property
     def policy_active(self):
         return not self.done and self.phase in (Phase.APPROACH, Phase.TRANSPORT)
@@ -350,11 +355,24 @@ def main():
     parser.add_argument('--config', default='config.yaml')
     parser.add_argument('--model')
     parser.add_argument('--record')
+    parser.add_argument('--delta', type=float, nargs=3, default=(0, 0, 0),
+                        metavar=('DX', 'DY', 'DZ'), help='수동 목표 상대 이동량(m)')
+    parser.add_argument('--roll-delta', type=float, default=0, help='수동 손목 상대각(rad)')
+    parser.add_argument('--grip', choices=['hold', 'open', 'close'], default='hold')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
-    parser.parse_args()
-    raise SystemExit('미구현: 문서의 TODO를 완성한 뒤 실행하세요. 현재는 --help만 지원합니다.')
+    args = parser.parse_args()
+    if args.mode == 'policy':
+        if not args.model:
+            parser.error('--mode policy requires --model')
+        if any(args.delta) or args.roll_delta or args.grip != 'hold':
+            parser.error('--delta, --roll-delta and --grip are manual options')
+    try:
+        from robot.runner import run
+        run(args)
+    except (ImportError, ValueError, OSError, KeyError) as exc:
+        parser.exit(1, f'제어 실행 준비 실패: {exc}\n')
 
 
 if __name__ == '__main__':
