@@ -83,6 +83,11 @@ reward:
   smooth_action_change_weight: 0.05 # 개발 seed로 조정, 최종 비교 전에 고정
 vision:  # 박한별: Jetson 모델·보정·검출 설정
   calibration_path: calibration.yaml
+  image_topic: /top_cam
+  detector_config: vision/week07_vision_control/config/vision.yaml
+  target_class: null  # 현장의 배정 큐브 클래스
+  max_frame_age_s: 0.40  # 개발 기본값. Jetson 추론 지연과 제어 담당의 timeout을 함께 확인
+  side_tolerance_ratio: 0.22  # 큐브 윗면을 변환한 뒤 변 길이의 상대 오차 허용
   model_path: null
   image_width: 640
   image_height: 480

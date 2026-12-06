@@ -1,10 +1,10 @@
-# 박한별 담당: 실제 보정 후 채운다. 현재는 사용 불가 상태다.
+# 보정점·독립 검증점을 실측한 뒤 perception.calibration으로 생성한다.
 calibrated: false
 version: null
 frame_id: base_link
 image_size: [640, 480]
+plane: cube_top
 method: null
 pixel_to_base_transform: null
-yaw_correction: null
 validation_error_mm: null
 validation_records: null
