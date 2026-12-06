@@ -59,4 +59,4 @@
 - 실물이 이 규칙(또는 같은 결과를 내는 다른 규칙)을 쓰기로 하면, 시뮬 `joint_pitch_schedule`도 같은 값으로 두고 재학습한다.
   - 정책은 XY만 정하지만, 팔 동작과 놓는 위치가 바뀌기 때문이다.
 - 실물의 관절 0점과 손끝·작업판 간격은 시뮬과 다를 수 있다. 시작 영역 모서리 4곳과 목표에서 도달성, 집기 하강을 먼저 확인한다.
-- 스크립트: `records/pitch_sweep.py` (`PYTHONPATH=. python3 records/pitch_sweep.py `<기울기|var|s:r0,t0,r1,t1> <seed 수> [놓기 보정|-] [높이 deg/mm]`). 결과는 `runs/pitch*/`.
+- 스크립트: `PYTHONPATH=. python3 records/pitch_sweep.py <기울기|var|s:r0,t0,r1,t1> <seed 수> [놓기 보정|-] [높이 deg/mm]`. 결과는 `runs/pitch*/`.
