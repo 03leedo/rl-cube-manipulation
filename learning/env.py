@@ -1,26 +1,987 @@
-"""환경·관측·보상·성공 판정의 구현 골격.
+"""환경·관측·보상·성공 판정 (learning/env.py).
 
 담당: 이도헌
-참고: 내부 10주차 환경 구조, 11주차 week11_sac/env.py,
-observation.py, reward.py, config.yaml. 주차는 ZIP 파일명과 다를 수 있다.
+참고: 11주차 week11_sac/env.py·reward.py·config.yaml (12주차 수업 ZIP 내부 자료).
 
-TODO:
-- load_config: 필수값/null·경로·관측/행동 계약 검사.
-- build_observation: 단계 one-hot 8개 + XY 오차 2개 + 직전 행동 2개.
-- compute_reward: 기본형과 이동 구간 행동 급변 패널티.
-- SuccessTracker: 실제 집기·들림 이력, 해제·안착·밑면 전체·연속 2초.
-- PickPlaceEnv: Gymnasium reset/step/render/close, XY action 2개,
-  무작위 배치·물리 시간 30초·info 기록.
-- robot.control의 PhaseController를 재사용하며 import 시 ROS를 실행하지 않음.
+파일 구성 (위에서 아래 순서로 읽으면 된다)
+  1. 설정 로딩      load_config / resolve_path / save_resolved          (practice.md 9.2)
+  2. 보상           RewardConfig / RewardStep / compute_reward          (practice.md 12.1~12.2)
+  3. 성공 판정      SuccessTracker.update(cube_pose, contacts, gripper_open, sim_time)  (10.4)
+  4. 시뮬 로봇      SimRobot: XYZ+pitch IK, 손목 정렬, jaw 접촉         (10.3)
+  5. 환경           build_observation, PickPlaceEnv (매크로 스텝, PhaseController 연결)
 
-아직 Gymnasium 환경이나 학습 코드를 구현하지 않았다.
+단계 제어(PhaseController)는 곽동헌 담당 robot/control.py에 있고 환경이 import해서 쓴다.
 """
 
-from robot.control import ControllerState, PhaseController
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+import yaml
+
+from robot.control import PHASE_NAMES, ControllerState, Phase, PhaseController
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# =====================================================================================
+# 1. 설정 로딩
+# =====================================================================================
+# 저장소 루트 기준 상대 경로, `~`는 명시적으로 확장한다.
+# 필수 값이 null이면 0으로 바꾸지 않고 오류를 낸다 (practice.md 9.2).
+
+REQUIRED_KEYS = (
+    "task.cube_size_m", "task.spawn_x_m", "task.spawn_y_m", "task.spawn_yaw_rad",
+    "task.goal_center_xy_m", "task.goal_side_m", "task.time_limit_s", "task.hold_time_s",
+    "task.lift_min_height_m", "task.resting_tolerance_m", "task.max_resting_tilt_rad",
+    "model.scene", "model.surface_z_m", "model.initial_qpos", "model.max_joint_delta_rad",
+    "model.max_eef_step_m",
+    "observation.version", "observation.size", "observation.error_scale_m",
+    "control.policy_period_s", "control.action_scale_xy_m", "control.approach_height_m",
+    "control.grasp_height_m", "control.transport_height_m", "control.place_height_m",
+    "control.xy_tolerance_m", "control.z_tolerance_m", "control.gripper_open_rad",
+    "control.gripper_closed_rad",
+    "reward.progress_weight", "reward.success_bonus", "reward.failure_penalty",
+    "reward.baseline_action_change_weight", "reward.smooth_action_change_weight",
+)
 
 
-class PickPlaceEnv:
-    """Gymnasium 환경 구현 전 자리 표시자. 생성 시 미구현을 알린다."""
+class ConfigError(ValueError):
+    pass
 
-    def __init__(self, config_path='config.yaml', render_mode=None):
-        raise NotImplementedError('PickPlaceEnv 미구현: docs/practice.md 9~11절을 구현하세요.')
+
+def resolve_path(path: str | Path, root: Path = REPO_ROOT) -> Path:
+    path = Path(str(path)).expanduser()
+    return path if path.is_absolute() else (root / path).resolve()
+
+
+def get(config: dict, dotted: str) -> Any:
+    node: Any = config
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise ConfigError(f"missing config key: {dotted}")
+        node = node[part]
+    return node
+
+
+def _get_or_none(config: dict, dotted: str) -> Any:
+    try:
+        return get(config, dotted)
+    except ConfigError:
+        return None
+
+
+def load_config(path: str | Path = "config.yaml", required: tuple[str, ...] = REQUIRED_KEYS) -> dict:
+    config_path = resolve_path(path)
+    with config_path.open("r", encoding="utf-8") as stream:
+        config = yaml.safe_load(stream) or {}
+    missing = [key for key in required if _get_or_none(config, key) is None]
+    if missing:
+        raise ConfigError(
+            f"{config_path}: null 또는 누락된 필수 값: {', '.join(missing)} "
+            "(practice.md 8절 점검 결과로 채운다)"
+        )
+    config["_source"] = str(config_path)
+    return config
+
+
+def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = None) -> Path:
+    """실제 적용한 설정을 runs/<name>/config_resolved.yaml로 저장한다."""
+    resolved = copy.deepcopy(config)
+    if extra:
+        resolved["effective"] = extra
+    output = Path(run_directory) / "config_resolved.yaml"
+    output.write_text(yaml.safe_dump(resolved, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return output
+
+
+# =====================================================================================
+# 2. 보상
+# =====================================================================================
+# r = progress_weight * (d_before - d_after) + phase_bonus * I_phase_done
+#     + success_bonus * I_success - failure_penalty * I_failure - w_change * ||a_t - a_prev||^2
+# 기본형은 w_change = baseline_action_change_weight (0.0), 개선형은
+# smooth_action_change_weight. 두 모델의 차이는 이 계수 하나뿐이다.
+#
+# d는 같은 목적지까지의 수평 거리다. 단계가 바뀌어 목적지가 달라진 틱은 progress = 0.
+# 성공 보너스는 2초 유지까지 끝난 전체 성공에만 한 번 준다. 시간 초과(truncated)에는
+# 실패 페널티를 주지 않는다. 급변 패널티는 정책 단계(APPROACH, TRANSPORT)에서만 계산하고,
+# 각 정책 구간이 시작될 때 직전 행동은 0이다.
+#
+# phase_bonus는 정책 단계(APPROACH, TRANSPORT)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
+# 목표 근처에서는 거리 진행 보상이 수 mm × 10 = 0.0x로 작아서, 허용 오차 안으로 들어가는
+# 마지막 몇 mm를 줄일 동기가 약했다. 단계 완료 보너스가 그 동기를 준다. 두 변형에 같다.
+
+VARIANTS = ("baseline", "smooth")
+
+
+@dataclass(frozen=True)
+class RewardConfig:
+    variant: str = "baseline"
+    progress_weight: float = 10.0
+    success_bonus: float = 10.0
+    failure_penalty: float = 5.0
+    action_change_weight: float = 0.0
+    phase_bonus: float = 0.0
+
+    @classmethod
+    def from_config(cls, config: dict, variant: str) -> "RewardConfig":
+        if variant not in VARIANTS:
+            raise ConfigError(f"variant는 {VARIANTS} 중 하나여야 한다: {variant!r}")
+        reward = config["reward"]
+        return cls(
+            variant=variant,
+            progress_weight=float(reward["progress_weight"]),
+            success_bonus=float(reward["success_bonus"]),
+            failure_penalty=float(reward["failure_penalty"]),
+            action_change_weight=float(reward[f"{variant}_action_change_weight"]),
+            phase_bonus=float(reward.get("phase_bonus") or 0.0),
+        )
+
+
+@dataclass
+class RewardStep:
+    d_before: float              # m, 틱 시작 시 목적지까지 거리
+    d_after: float               # m, 같은 목적지까지 틱 종료 후 거리
+    same_destination: bool       # 틱 동안 목적지가 바뀌었으면 False
+    action: np.ndarray           # 이번 틱에 실제로 사용한 정규화 XY 행동 (정책 단계가 아니면 0)
+    previous_action: np.ndarray  # 직전 행동 (정책 구간 시작 시 0)
+    policy_active: bool          # APPROACH/TRANSPORT 틱인지
+    success: bool
+    failure: bool
+    phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
+
+
+def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
+    delta = np.asarray(action, dtype=np.float64) - np.asarray(previous_action, dtype=np.float64)
+    return float(np.dot(delta, delta))
+
+
+def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[str, float]]:
+    """(total_reward, reward_terms)를 반환한다. total은 항상 terms의 합이다."""
+    progress = (step.d_before - step.d_after) if step.same_destination else 0.0
+    change = action_change(step.action, step.previous_action) if step.policy_active else 0.0
+    terms = {
+        "progress": config.progress_weight * float(progress),
+        "phase": config.phase_bonus * float(step.phase_done),
+        "success": config.success_bonus * float(step.success),
+        "failure": -config.failure_penalty * float(step.failure),
+        "action_change": -config.action_change_weight * change,
+    }
+    return float(sum(terms.values())), terms
+
+
+# =====================================================================================
+# 3. 성공 판정
+# =====================================================================================
+# 아래 조건이 모두 연속 hold_time_s 동안 유지되고, 유지 완료 시각이 time_limit_s 이내면 성공.
+#   * lifted: 이전에 큐브 밑면이 작업면 위 lift_min_height_m 이상 올라간 이력
+#   * bottom_inside: 회전된 밑면 4꼭짓점이 모두 목표 사각형 안
+#   * supported: 밑면이 작업면 높이 ± resting_tolerance, 바닥 접촉, 기울기 < max_resting_tilt
+#   * released: 그리퍼 완전 개방, 어느 jaw도 큐브에 닿지 않음
+# 하나라도 깨지면 유지 시간은 0으로 돌아간다. 중심점 거리만으로 판정하지 않는다.
+
+
+def cube_bottom_corners(center_xy: np.ndarray, yaw: float, half_size: float) -> np.ndarray:
+    """yaw만큼 회전한 큐브 밑면 꼭짓점 4개의 XY. shape (4, 2)."""
+    c, s = np.cos(yaw), np.sin(yaw)
+    rotation = np.array([[c, -s], [s, c]])
+    local = half_size * np.array([[1, 1], [1, -1], [-1, -1], [-1, 1]], dtype=np.float64)
+    return np.asarray(center_xy, dtype=np.float64)[:2] + local @ rotation.T
+
+
+def corners_inside_square(corners: np.ndarray, x_range, y_range) -> bool:
+    corners = np.asarray(corners, dtype=np.float64)
+    return bool(
+        np.all(corners[:, 0] >= x_range[0]) and np.all(corners[:, 0] <= x_range[1])
+        and np.all(corners[:, 1] >= y_range[0]) and np.all(corners[:, 1] <= y_range[1])
+    )
+
+
+def yaw_from_quaternion(quat_wxyz: np.ndarray) -> float:
+    """MuJoCo wxyz quaternion의 +Z축 회전(yaw)."""
+    w, x, y, z = np.asarray(quat_wxyz, dtype=np.float64)
+    return float(np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
+
+
+def tilt_from_quaternion(quat_wxyz: np.ndarray) -> float:
+    """작업면 법선과 가장 가까운 큐브 면 법선 사이 각도 (큐브는 어느 면이 위여도 된다)."""
+    w, x, y, z = np.asarray(quat_wxyz, dtype=np.float64)
+    # 회전 행렬 3행 = 큐브 로컬 x, y, z축의 세계 z 성분
+    zs = np.array([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)])
+    return float(np.arccos(np.clip(np.max(np.abs(zs)), -1.0, 1.0)))
+
+
+@dataclass(frozen=True)
+class SuccessConfig:
+    goal_x: tuple[float, float] = (0.365, 0.415)
+    goal_y: tuple[float, float] = (-0.025, 0.025)
+    cube_half_size: float = 0.0125
+    surface_z: float = -0.0048495945
+    lift_min_height: float = 0.010
+    resting_tolerance: float = 0.003
+    max_resting_tilt: float = 0.1745
+    hold_seconds: float = 2.0
+    time_limit: float = 30.0
+
+    @classmethod
+    def from_config(cls, config: dict) -> "SuccessConfig":
+        task = config["task"]
+        cx, cy = task["goal_center_xy_m"]
+        half_side = 0.5 * float(task["goal_side_m"])
+        return cls(
+            goal_x=(cx - half_side, cx + half_side),
+            goal_y=(cy - half_side, cy + half_side),
+            cube_half_size=0.5 * float(task["cube_size_m"]),
+            surface_z=float(config["model"]["surface_z_m"]),
+            lift_min_height=float(task["lift_min_height_m"]),
+            resting_tolerance=float(task["resting_tolerance_m"]),
+            max_resting_tilt=float(task["max_resting_tilt_rad"]),
+            hold_seconds=float(task["hold_time_s"]),
+            time_limit=float(task["time_limit_s"]),
+        )
+
+
+@dataclass
+class CubePose:
+    center: np.ndarray       # base_link 기준 큐브 중심 XYZ (m)
+    yaw: float               # rad
+    tilt: float = 0.0        # rad, 작업면 법선 대비 기울기
+
+
+@dataclass
+class Contacts:
+    fixed_jaw: bool = False   # 고정 jaw가 큐브에 닿음
+    moving_jaw: bool = False  # 움직이는 jaw가 큐브에 닿음
+    surface: bool = True      # 큐브가 작업면에 닿음
+
+    @property
+    def any_jaw(self) -> bool:
+        return self.fixed_jaw or self.moving_jaw
+
+
+@dataclass
+class SuccessStatus:
+    lifted: bool
+    bottom_inside: bool
+    supported: bool
+    released: bool
+    hold_elapsed_s: float
+    success: bool
+    success_time_s: float | None
+    hold_after_time_limit: bool   # 유지 조건은 채웠지만 30초를 넘김 → 실패·시간 초과
+
+
+@dataclass
+class SuccessTracker:
+    config: SuccessConfig = field(default_factory=SuccessConfig)
+    lifted: bool = False
+    hold_elapsed_s: float = 0.0
+    succeeded: bool = False
+    success_time_s: float | None = None
+    _last_time: float = 0.0
+    _stable_before: bool = False
+
+    def reset(self) -> None:
+        self.lifted = False
+        self.hold_elapsed_s = 0.0
+        self.succeeded = False
+        self.success_time_s = None
+        self._last_time = 0.0
+        self._stable_before = False
+
+    def bottom_height(self, pose: CubePose) -> float:
+        """큐브 밑면의 작업면 위 높이 (m)."""
+        return float(pose.center[2] - self.config.cube_half_size - self.config.surface_z)
+
+    def update(self, cube_pose: CubePose, contacts: Contacts, gripper_open: bool,
+               sim_time: float) -> SuccessStatus:
+        """sim_time(물리 시간, 초)까지 진행한 상태로 판정을 갱신한다.
+
+        gripper_open은 명령과 실측이 모두 개방일 때만 True로 넘긴다.
+        """
+        cfg = self.config
+        dt = max(0.0, float(sim_time) - self._last_time)
+        self._last_time = float(sim_time)
+
+        if self.bottom_height(cube_pose) >= cfg.lift_min_height:
+            self.lifted = True
+        corners = cube_bottom_corners(cube_pose.center[:2], cube_pose.yaw, cfg.cube_half_size)
+        bottom_inside = corners_inside_square(corners, cfg.goal_x, cfg.goal_y)
+        supported = (abs(self.bottom_height(cube_pose)) <= cfg.resting_tolerance
+                     and contacts.surface and cube_pose.tilt < cfg.max_resting_tilt)
+        released = bool(gripper_open) and not contacts.any_jaw
+
+        # PhaseController와 같은 규칙: 조건을 처음 관찰한 샘플 이전 구간은 소급해 세지 않는다.
+        stable = self.lifted and bottom_inside and supported and released
+        if not self.succeeded:
+            if stable and self._stable_before:
+                self.hold_elapsed_s += dt
+            elif not stable:
+                self.hold_elapsed_s = 0.0
+        self._stable_before = stable
+        hold_done = self.hold_elapsed_s >= cfg.hold_seconds - 1e-9
+        within_limit = sim_time <= cfg.time_limit + 1e-9
+        if hold_done and within_limit and not self.succeeded:
+            self.succeeded = True
+            self.success_time_s = float(sim_time)
+        return SuccessStatus(
+            lifted=self.lifted, bottom_inside=bottom_inside, supported=supported, released=released,
+            hold_elapsed_s=self.hold_elapsed_s, success=self.succeeded,
+            success_time_s=self.success_time_s,
+            hold_after_time_limit=hold_done and not self.succeeded,
+        )
+
+
+# =====================================================================================
+# 4. 시뮬 로봇 (MuJoCo)
+# =====================================================================================
+# 제어점은 `gripperframe` site. +X = 접근 방향, +Z = jaw가 닫히는 방향이므로 "jaw yaw"는
+# gripperframe +Z를 base XY 평면에 투영한 각도다.
+# SO-101은 작업 영역 끝(목표 X=0.39)에서 수직으로 내려볼 수 없어서 IK는 위치 XYZ와
+# 접근축 pitch를 함께 풀고, 가능한 가장 작은 pitch를 찾는다 (시작 영역 대부분 0도,
+# 먼 모서리 10도, 목표 30도).
+
+JOINT_NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+ROLL, GRIPPER = 4, 5
+DOWN = np.array([0.0, 0.0, -1.0])
+
+
+def wrap_angle(angle: float, period: float = 2.0 * np.pi) -> float:
+    """[-period/2, period/2)로 감싼다."""
+    return float((angle + 0.5 * period) % period - 0.5 * period)
+
+
+@dataclass(frozen=True)
+class IKConfig:
+    iterations: int = 40              # 1단계(위치 + 수직) 반복
+    position_iterations: int = 15     # 2단계(위치만) 반복
+    damping: float = 0.01
+    orientation_weight: float = 0.05  # 수직에서 1 rad 기울기를 위치 몇 m로 볼지
+    max_pitch_rad: float = 0.70       # 이보다 기울면 실패 (40도)
+    max_position_error_m: float = 0.002
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "IKConfig":
+        return cls(**(data or {}))
+
+
+@dataclass
+class IKResult:
+    joints: np.ndarray       # pan, lift, elbow, wrist_flex
+    position_error: float    # m
+    pitch: float             # rad, 접근축이 수직 아래에서 기운 각도
+    ok: bool
+
+
+class SimRobot:
+    def __init__(self, model, data, ik: IKConfig | None = None) -> None:
+        import mujoco
+
+        self._mj = mujoco
+        self.model, self.data = model, data
+        self.ik_config = ik or IKConfig()
+        self._ik_data = mujoco.MjData(model)
+
+        def obj(kind, name):
+            index = int(mujoco.mj_name2id(model, kind, name))
+            if index < 0:
+                raise ValueError(f"model has no {name!r}")
+            return index
+
+        joints = [obj(mujoco.mjtObj.mjOBJ_JOINT, n) for n in JOINT_NAMES]
+        self.qpos_adr = np.array([model.jnt_qposadr[j] for j in joints])
+        self.dof_adr = np.array([model.jnt_dofadr[j] for j in joints])
+        self.ranges = model.jnt_range[joints].copy()
+        self.actuators = np.array([obj(mujoco.mjtObj.mjOBJ_ACTUATOR, n) for n in JOINT_NAMES])
+        self.pan_joint = joints[0]
+        self.grip_site = obj(mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+        self.base_site = obj(mujoco.mjtObj.mjOBJ_SITE, "baseframe")
+        prefixes = ("fixed_jaw_collision", "moving_jaw_collision")
+        self.jaw_geoms = {
+            prefix: {i for i in range(model.ngeom)
+                     if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, i) or "").startswith(prefix)}
+            for prefix in prefixes
+        }
+
+    # --- 좌표계 --------------------------------------------------------------------------
+    def _base_rotation(self) -> np.ndarray:
+        return self.data.site_xmat[self.base_site].reshape(3, 3)
+
+    def base_to_world(self, point: np.ndarray) -> np.ndarray:
+        return self.data.site_xpos[self.base_site] + self._base_rotation() @ np.asarray(point, dtype=np.float64)
+
+    def world_to_base(self, point: np.ndarray) -> np.ndarray:
+        return self._base_rotation().T @ (np.asarray(point, dtype=np.float64) - self.data.site_xpos[self.base_site])
+
+    # --- 상태 ----------------------------------------------------------------------------
+    def qpos(self) -> np.ndarray:
+        return self.data.qpos[self.qpos_adr].copy()
+
+    def grip_position(self) -> np.ndarray:
+        """gripperframe 위치 (base_link)."""
+        return self.world_to_base(self.data.site_xpos[self.grip_site])
+
+    def _grip_axes_base(self, data=None) -> np.ndarray:
+        data = data or self.data
+        return self._base_rotation().T @ data.site_xmat[self.grip_site].reshape(3, 3)
+
+    def jaw_yaw(self) -> float:
+        """jaw가 닫히는 축(gripperframe +Z)의 base 기준 yaw."""
+        axis = self._grip_axes_base()[:, 2]
+        return float(np.arctan2(axis[1], axis[0]))
+
+    def gripper_angle(self) -> float:
+        return float(self.data.qpos[self.qpos_adr[GRIPPER]])
+
+    def set_pose(self, qpos: np.ndarray) -> None:
+        """관절과 actuator 목표를 한 번에 맞춘다 (reset 전용)."""
+        self.data.qpos[self.qpos_adr] = qpos
+        self.data.qvel[self.dof_adr] = 0.0
+        self.data.ctrl[self.actuators] = qpos
+
+    def command(self, joints: np.ndarray) -> None:
+        """6개 actuator의 위치 목표."""
+        self.data.ctrl[self.actuators] = joints
+
+    # --- IK ------------------------------------------------------------------------------
+    def solve_ik(self, target_base_xyz: np.ndarray, roll: float,
+                 seed: np.ndarray | None = None) -> IKResult:
+        """pan/lift/elbow/wrist_flex 4관절로 gripperframe 위치 XYZ를 푼다.
+
+        관절 4개에 위치 식 3개라 자유도가 하나 남는다. 남는 자유도로 접근축을 가능하면
+        수직 아래로 둔다. 1단계는 위치 + 수직(약한 가중치)을 함께 풀고, 2단계는 위치만 다시
+        맞춘다. 관절 한계에 걸리는 곳(목표 X=0.39 등)에서는 접근축이 그만큼 기울어지는데,
+        직전 해에서 이어서 풀기 때문에 기울기가 연속으로 변한다 (5도 단위로 끊어 고르면
+        틱마다 관절이 0.15 rad씩 튀어 팔이 흔들렸다, #5).
+        wrist_roll은 `roll`로 고정한다 (접근축을 중심으로 jaw를 돌린다).
+        """
+        cfg = self.ik_config
+        target = self.base_to_world(target_base_xyz)
+        down = self._base_rotation() @ DOWN
+        start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
+        joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
+        joints = self._solve_pose(target, down, roll, joints, 0.0, cfg.position_iterations)
+        pos_err, pitch = self._pose_error(target, down)
+        ok = pos_err <= cfg.max_position_error_m and pitch <= cfg.max_pitch_rad
+        return IKResult(joints, pos_err, pitch, ok)
+
+    def _solve_pose(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
+                    start: np.ndarray, weight: float, iterations: int) -> np.ndarray:
+        """gripperframe 위치(+ weight만큼 접근축 수직)에 대한 감쇠 최소제곱 IK.
+
+        기구학만 필요하므로 mj_kinematics + mj_comPos를 쓴다 (충돌 계산 생략).
+        결과 자세는 self._ik_data에 남는다.
+        """
+        mj, cfg = self._mj, self.ik_config
+        m, d = self.model, self._ik_data
+        d.qpos[:] = self.data.qpos
+        d.qpos[self.qpos_adr[:4]] = start
+        d.qpos[self.qpos_adr[ROLL]] = roll
+        dofs = self.dof_adr[:4]
+        jacp = np.zeros((3, m.nv))
+        jacr = np.zeros((3, m.nv))
+        for _ in range(iterations):
+            mj.mj_kinematics(m, d)
+            mj.mj_comPos(m, d)
+            e_pos = target_world - d.site_xpos[self.grip_site]
+            if weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
+                break
+            mj.mj_jacSite(m, d, jacp, jacr, self.grip_site)
+            if weight > 0.0:
+                a = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
+                b = down_world                                   # np.cross보다 빠른 직접 계산
+                e_rot = np.array((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]))
+                jac = np.vstack((jacp[:, dofs], weight * jacr[:, dofs]))
+                err = np.concatenate((e_pos, weight * e_rot))
+            else:
+                jac, err = jacp[:, dofs], e_pos
+            dq = jac.T @ np.linalg.solve(jac @ jac.T + cfg.damping ** 2 * np.eye(len(err)), err)
+            before = d.qpos[self.qpos_adr[:4]].copy()
+            q = np.clip(before + np.clip(dq, -0.12, 0.12), self.ranges[:4, 0], self.ranges[:4, 1])
+            d.qpos[self.qpos_adr[:4]] = q
+            if np.max(np.abs(q - before)) < 1e-5:          # 더 움직이지 않으면 수렴
+                break
+        return d.qpos[self.qpos_adr[:4]].copy()
+
+    def _pose_error(self, target_world: np.ndarray, down_world: np.ndarray) -> tuple[float, float]:
+        """_solve_pose 결과의 위치 오차(m)와 접근축 기울기(rad, 수직 아래 기준)."""
+        d = self._ik_data
+        self._mj.mj_kinematics(self.model, d)
+        pos_err = float(np.linalg.norm(target_world - d.site_xpos[self.grip_site]))
+        approach = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
+        return pos_err, float(np.arccos(np.clip(approach @ down_world, -1.0, 1.0)))
+
+    # --- 손목 정렬 ------------------------------------------------------------------------
+    def roll_to_align(self, desired_jaw_yaw: float, period: float = 0.5 * np.pi) -> float:
+        """jaw 축을 `desired_jaw_yaw` (mod period)로 돌리는 wrist_roll 목표.
+
+        큐브는 90도마다 대칭이라 가장 작은 보정은 ±45도 안에 있다. 접근축이 기울어 있으면
+        roll과 jaw yaw가 1:1이 아니므로, 수치 미분으로 Newton 반복을 몇 번 한다(팔 관절은
+        현재 값 고정). 관절 범위를 벗어나면 다른 대칭 해를 쓴다.
+        """
+        roll0 = float(self.data.qpos[self.qpos_adr[ROLL]])
+        low, high = self.ranges[ROLL]
+        best_roll, best_err = roll0, float("inf")
+        for k in (0, -1, 1, -2, 2):
+            roll = roll0
+            target = None
+            for _ in range(8):
+                yaw = self._jaw_yaw_at(roll)
+                if target is None:
+                    target = yaw + wrap_angle(desired_jaw_yaw - yaw, period) + k * period
+                err = wrap_angle(target - yaw)
+                if abs(err) < 1e-4:
+                    break
+                slope = (self._jaw_yaw_at(roll + 1e-3) - yaw) / 1e-3
+                if abs(slope) < 0.2:             # 이 자세에서는 roll이 jaw를 거의 못 돌림
+                    break
+                roll += float(np.clip(wrap_angle(err) / slope, -0.5, 0.5))
+            err = abs(wrap_angle(desired_jaw_yaw - self._jaw_yaw_at(roll), period))
+            if low <= roll <= high and err < best_err - 1e-6:
+                best_roll, best_err = roll, err
+            if best_err < 1e-3:
+                break
+        return best_roll
+
+    def _jaw_yaw_at(self, roll: float) -> float:
+        d = self._ik_data
+        d.qpos[:] = self.data.qpos
+        d.qpos[self.qpos_adr[ROLL]] = roll
+        self._mj.mj_kinematics(self.model, d)
+        axis = self._grip_axes_base(d)[:, 2]
+        return float(np.arctan2(axis[1], axis[0]))
+
+    # --- 접촉 ----------------------------------------------------------------------------
+    def jaw_contacts(self, geom_id: int) -> tuple[bool, bool]:
+        """(고정 jaw 접촉, 움직이는 jaw 접촉) 여부."""
+        fixed = moving = False
+        for contact in self.data.contact[: self.data.ncon]:
+            pair = {int(contact.geom1), int(contact.geom2)}
+            if geom_id not in pair:
+                continue
+            other = (pair - {geom_id}).pop() if len(pair) == 2 else geom_id
+            fixed |= other in self.jaw_geoms["fixed_jaw_collision"]
+            moving |= other in self.jaw_geoms["moving_jaw_collision"]
+        return fixed, moving
+
+
+# =====================================================================================
+# 5. 환경
+# =====================================================================================
+
+
+# 5-1. 관측 (실물 정책 실행에서도 같은 함수를 쓴다)
+#   [0:8]  단계 one-hot (robot.control.Phase 순서)
+#   [8:10] (현재 단계 목적지 XY − 잡는 중심 XY) / error_scale_m, [-1, 1]로 자름
+#   [10:12] 직전에 실제로 채택된 XY 행동 (새 단계 진입 시 0)
+
+ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
+POLICY_PHASES = (0, 4)       # Phase.APPROACH, Phase.TRANSPORT
+
+
+def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) -> np.ndarray:
+    obs_cfg = config["observation"]
+    if (obs_cfg["version"] != "g15_xy_phase8_prev2_v1" or obs_cfg["size"] != 12
+            or tuple(obs_cfg["stage_order"]) != PHASE_NAMES):
+        raise ValueError("unsupported observation contract")
+    scale = np.asarray(obs_cfg["error_scale_m"], dtype=np.float64)
+    if scale.shape not in ((), (2,)) or not np.isfinite(scale).all() or np.any(scale <= 0):
+        raise ValueError("error_scale_m must be a positive scalar or XY pair")
+    error = np.asarray(goal_error_xy, dtype=np.float64)
+    previous = np.asarray(previous_action_xy, dtype=np.float64)
+    if error.shape != (2,) or previous.shape != (2,) or not np.isfinite([error, previous]).all():
+        raise ValueError("expected finite XY error and previous action")
+    observation = np.zeros(12, dtype=np.float32)
+    observation[Phase(stage)] = 1.0
+    observation[8:10] = np.clip(error / scale, -1.0, 1.0)
+    observation[10:12] = np.clip(previous, -1.0, 1.0)
+    return observation
+
+
+# 5-2. PickPlaceEnv
+#
+# step(action) = "매크로 스텝":
+#   1) 정책 행동으로 제어 1틱(policy_period_s = 0.05 s, 물리 25 step)을 진행한다.
+#   2) 그 뒤 단계가 정책 단계(APPROACH, TRANSPORT)가 아니면, 행동 0으로 다음 틱을 계속 진행한다.
+#      (정렬·하강·잡기·들기·놓기·후퇴·2초 유지는 PhaseController가 혼자 하는 구간)
+#   3) 정책 단계로 돌아오거나 회차가 끝나면 관측을 돌려준다. 그 사이 보상은 모두 더한다.
+# 이렇게 하면 SAC가 받는 모든 전이가 "정책이 실제로 영향을 준 순간"이 되고, 성공 보너스가
+# 마지막 운반 행동에 바로 연결된다. 물리 시간은 모든 틱에서 그대로 진행되므로 30초 규칙과
+# 영상(틱마다 콜백으로 프레임 기록, 20 fps 실시간)에는 영향이 없다.
+#
+# 매 틱의 순서 (practice.md 9.4):
+#   측정한 상태 → controller.update(state, action, dt) → 명령을 IK·관절 목표로 변환 →
+#   물리 25 step → 다시 측정. dt는 직전 update 이후 실제로 진행한 data.time 차이다.
+
+
+class PickPlaceEnv(gym.Env):
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 20}
+
+    def __init__(self, config_path: str | Path = "config.yaml", render_mode: str | None = None, *,
+                 variant: str = "baseline", config: dict | None = None) -> None:
+        import mujoco                     # 환경을 만들 때만 시뮬레이터를 불러온다
+
+        self._mj = mujoco
+        self.config = config if config is not None else load_config(config_path)
+        cfg = self.config
+        if render_mode not in (None, "rgb_array"):
+            raise ValueError(f"지원하지 않는 render_mode: {render_mode!r}")
+        self.render_mode = render_mode
+        self.variant = variant
+        self.reward_config = RewardConfig.from_config(cfg, variant)
+        self.success_config = SuccessConfig.from_config(cfg)
+        self.environment_version = ENVIRONMENT_VERSION
+        self.observation_version = cfg["observation"]["version"]
+
+        self.model = mujoco.MjModel.from_xml_path(str(resolve_path(cfg["model"]["scene"])))
+        self.data = mujoco.MjData(self.model)
+        self.robot = SimRobot(self.model, self.data, IKConfig.from_dict(cfg["model"].get("ik")))
+        self.frame_skip = int(round(float(cfg["control"]["policy_period_s"]) / self.model.opt.timestep))
+        self.dt = self.frame_skip * self.model.opt.timestep
+
+        name2id = lambda kind, name: int(mujoco.mj_name2id(self.model, kind, name))
+        self.cube_body = name2id(mujoco.mjtObj.mjOBJ_BODY, "object_cube")
+        self.cube_geom = name2id(mujoco.mjtObj.mjOBJ_GEOM, "object_cube_geom")
+        joint = name2id(mujoco.mjtObj.mjOBJ_JOINT, "object_cube_free")
+        self.cube_qpos = int(self.model.jnt_qposadr[joint])
+        self.cube_dof = int(self.model.jnt_dofadr[joint])
+        self.surface_geoms = {i for i in (name2id(mujoco.mjtObj.mjOBJ_GEOM, n) for n in ("floor", "checker_surface"))
+                              if i >= 0}
+
+        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
+        size = int(cfg["observation"]["size"])
+        low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
+        self.observation_space = gym.spaces.Box(low, np.ones(size, dtype=np.float32), dtype=np.float32)
+
+        ctrl = cfg["control"]
+        self.initial_qpos = np.asarray(cfg["model"]["initial_qpos"], dtype=np.float64)
+        self.max_joint_delta = float(cfg["model"]["max_joint_delta_rad"])
+        self.max_eef_step = float(cfg["model"]["max_eef_step_m"])
+        self.grasp_center_offset = np.asarray(cfg["model"].get("grasp_center_offset_m", (0.0, 0.0, 0.0)))
+        self.gripper_open_rad = float(ctrl["gripper_open_rad"])
+        self.gripper_closed_rad = float(ctrl["gripper_closed_rad"])
+        self.open_margin = 0.05                     # 이 범위 안이면 "실제로 열림"으로 측정
+        self.max_ik_rejects = 20                    # 연속 IK 실패 20틱(1초)이면 ik_valid=False
+
+        self._renderer = None
+        self._tick_callbacks: list = []
+
+    # ----------------------------------------------------------------------------- 측정
+    def _grasp_center(self) -> np.ndarray:
+        """잡는 중심(base_link). gripperframe에서 그리퍼 좌표계로 offset만큼 떨어진 점."""
+        axes = self.robot._grip_axes_base()
+        return self.robot.grip_position() + axes @ self.grasp_center_offset
+
+    def _cube_pose(self) -> CubePose:
+        center = self.robot.world_to_base(self.data.xpos[self.cube_body])
+        quat = self.data.qpos[self.cube_qpos + 3:self.cube_qpos + 7]
+        base_yaw = yaw_from_quaternion(quat) - float(np.arctan2(*self.robot._base_rotation()[1::-1, 0]))
+        return CubePose(center=center, yaw=wrap_angle(base_yaw), tilt=tilt_from_quaternion(quat))
+
+    def _contacts(self) -> Contacts:
+        fixed, moving = self.robot.jaw_contacts(self.cube_geom)
+        surface = False
+        for contact in self.data.contact[: self.data.ncon]:
+            pair = {int(contact.geom1), int(contact.geom2)}
+            if self.cube_geom in pair and pair & self.surface_geoms:
+                surface = True
+                break
+        return Contacts(fixed_jaw=bool(fixed), moving_jaw=bool(moving), surface=surface)
+
+    def _measure(self) -> dict:
+        """물리 상태에서 제어기·판정·info에 쓸 값을 한 번에 계산한다."""
+        pose = self._cube_pose()
+        contacts = self._contacts()
+        angle = self.robot.gripper_angle()
+        gripper_open = angle >= self.gripper_open_rad - self.open_margin
+        # 잡힘: 양쪽 jaw가 모두 큐브에 닿고 그리퍼가 열린 상태가 아님 (명령만으로 판정하지 않음)
+        grasped = contacts.fixed_jaw and contacts.moving_jaw and not gripper_open
+        bottom = self._tracker.bottom_height(pose)
+        status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
+        return {
+            "pose": pose, "contacts": contacts, "gripper_angle": angle,
+            "gripper_open": bool(gripper_open), "grasped": bool(grasped),
+            "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
+            "eef": self._grasp_center(), "jaw_yaw": self.robot.jaw_yaw(), "status": status,
+        }
+
+    def _controller_state(self, m: dict) -> ControllerState:
+        status = m["status"]
+        return ControllerState(
+            eef_position_m=tuple(float(v) for v in m["eef"]),
+            cube_position_m=tuple(float(v) for v in m["pose"].center),
+            cube_yaw_rad=float(m["pose"].yaw),
+            gripper_yaw_rad=float(m["jaw_yaw"]),
+            gripper_open=m["gripper_open"],
+            grasped=m["grasped"],
+            lifted=m["lifted_now"],
+            released=bool(status.released),
+            supported=bool(status.supported),
+            bottom_inside=bool(status.bottom_inside),
+            valid=True,
+            ik_valid=self._ik_reject_streak < self.max_ik_rejects,
+        )
+
+    # ----------------------------------------------------------------------------- reset
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        super().reset(seed=seed)          # seed가 있으면 self.np_random을 다시 만든다
+        options = options or {}
+        task = self.config["task"]
+        # 시작 배치는 이 3번의 추출로만 정한다 → 같은 seed면 기본형·개선형 배치가 같다.
+        x = float(self.np_random.uniform(*task["spawn_x_m"]))
+        y = float(self.np_random.uniform(*task["spawn_y_m"]))
+        yaw = float(self.np_random.uniform(*task["spawn_yaw_rad"]))
+        if "placement" in options:
+            placement = options["placement"]
+            x, y, yaw = float(placement["x_m"]), float(placement["y_m"]), float(placement["yaw_rad"])
+
+        mj = self._mj
+        mj.mj_resetData(self.model, self.data)
+        self.robot.set_pose(self.initial_qpos)
+        mj.mj_forward(self.model, self.data)
+        center_base = np.array([x, y, self.success_config.surface_z + self.success_config.cube_half_size + 2e-4])
+        center_world = self.robot.base_to_world(center_base)
+        base_yaw = float(np.arctan2(*self.robot._base_rotation()[1::-1, 0]))
+        world_yaw = yaw + base_yaw
+        self.data.qpos[self.cube_qpos:self.cube_qpos + 3] = center_world
+        self.data.qpos[self.cube_qpos + 3:self.cube_qpos + 7] = [np.cos(world_yaw / 2), 0, 0, np.sin(world_yaw / 2)]
+        self.data.qvel[self.cube_dof:self.cube_dof + 6] = 0.0
+        mj.mj_forward(self.model, self.data)
+        self._check_initial_penetration(x, y, yaw)
+        self.data.time = 0.0
+
+        self.initial_placement = (x, y, yaw)
+        self._tracker = SuccessTracker(self.success_config)
+        self.controller = PhaseController(self.config)
+        self._ik_reject_streak = 0
+        self._ik_reject_count = 0
+        self._last_update_time = 0.0
+        self._action_changes: list[float] = []
+        self._stage_entry = {"APPROACH": 0.0}
+        self._ticks = 0
+        self._done = False
+        self._termination_reason = ""
+        self._success = False
+        self._last_action = np.zeros(2)
+        self._last_previous_action = np.zeros(2)
+        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change")}
+        self._last_ik_rejected = False
+        self._measured = self._measure()
+        self._emit_tick()
+        return self._observation(), self._info()
+
+    def _check_initial_penetration(self, x: float, y: float, yaw: float) -> None:
+        """불가능한 초기 침투 상태면 오류. 어려운 공식 배치를 다시 뽑는 일은 하지 않는다."""
+        for contact in self.data.contact[: self.data.ncon]:
+            pair = {int(contact.geom1), int(contact.geom2)}
+            if self.cube_geom not in pair:
+                continue
+            other = (pair - {self.cube_geom}).pop() if len(pair) == 2 else self.cube_geom
+            if other not in self.surface_geoms or contact.dist < -5e-4:
+                name = self._mj.mj_id2name(self.model, self._mj.mjtObj.mjOBJ_GEOM, other)
+                raise RuntimeError(f"초기 배치 침투: cube vs {name} (x={x:.4f}, y={y:.4f}, yaw={yaw:.3f}, "
+                                   f"dist={contact.dist:.5f})")
+
+    # ----------------------------------------------------------------------------- step
+    def step(self, action):
+        if self._done:
+            raise RuntimeError("회차가 끝났다. reset()을 먼저 호출한다.")
+        action = np.clip(np.asarray(action, dtype=np.float64).reshape(2), -1.0, 1.0)
+        total = 0.0
+        terms_sum = {k: 0.0 for k in self._last_terms}
+        while True:
+            reward, terms = self._tick(action)
+            total += reward
+            for key, value in terms.items():
+                terms_sum[key] += value
+            if self._done or int(self.controller.phase) in POLICY_PHASES:
+                break
+            action = np.zeros(2)            # 규칙 단계: 정책 행동을 쓰지 않는다
+        self._last_terms = terms_sum
+        terminated = self._done and self._termination_reason != "time_limit"
+        truncated = self._done and self._termination_reason == "time_limit"
+        return self._observation(), float(total), bool(terminated), bool(truncated), self._info()
+
+    def _tick(self, action: np.ndarray) -> tuple[float, dict]:
+        m = self._measured
+        state = self._controller_state(m)
+        previous_action = np.asarray(self.controller.previous_action_xy, dtype=np.float64)
+        phase_before = self.controller.phase
+        dt = float(self.data.time) - self._last_update_time
+        self._last_update_time = float(self.data.time)
+        command, phase = self.controller.update(state, tuple(action), dt)
+        if phase != phase_before:
+            self._stage_entry.setdefault(phase.name, float(self.data.time))
+
+        if command.done:
+            # 종료 관측도 update로 처리한다. 종료 명령이면 물리를 더 진행하지 않는다.
+            return self._finish(command.reason, command.success, m, m, previous_action, command)
+
+        destination = np.asarray(self.controller.goal_xy(state), dtype=np.float64)
+        d_before = float(np.linalg.norm(destination - m["eef"][:2]))
+        before = self.data.ctrl[self.robot.actuators].copy()
+        self._apply_command(command, m)
+        target = self.data.ctrl[self.robot.actuators].copy()
+        # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
+        # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
+        for i in range(1, self.frame_skip + 1):
+            self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
+            self._mj.mj_step(self.model, self.data)
+        self._ticks += 1
+        after = self._measure()
+        self._measured = after
+
+        reason = self._physical_failure(after)
+        if reason:
+            return self._finish(reason, False, m, after, previous_action, command, destination, d_before)
+        applied = np.asarray(command.applied_action_xy, dtype=np.float64)
+        if command.policy_used:
+            self._action_changes.append(action_change(applied, previous_action))
+        step = RewardStep(d_before, float(np.linalg.norm(destination - after["eef"][:2])), True,
+                          applied, previous_action, bool(command.policy_used), False, False)
+        if not command.policy_used:
+            step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
+        step.phase_done = int(phase_before) in POLICY_PHASES and int(phase) not in POLICY_PHASES
+        reward, terms = compute_reward(step, self.reward_config)
+        self._record(applied, previous_action, terms)
+        return reward, terms
+
+    def _finish(self, reason, success, m_before, m_after, previous_action, command,
+                destination=None, d_before=0.0):
+        self._done = True
+        self._success = bool(success)
+        self._termination_reason = reason
+        failure = (not success) and reason != "time_limit"
+        d_after = d_before if destination is None else float(np.linalg.norm(destination - m_after["eef"][:2]))
+        step = RewardStep(d_before, d_after, destination is not None,
+                          np.asarray(command.applied_action_xy, dtype=np.float64), previous_action,
+                          bool(command.policy_used), bool(success), failure)
+        reward, terms = compute_reward(step, self.reward_config)
+        self._record(np.asarray(command.applied_action_xy, dtype=np.float64), previous_action, terms)
+        return reward, terms
+
+    def _record(self, applied, previous_action, terms) -> None:
+        self._last_action = applied
+        self._last_previous_action = previous_action
+        self._last_terms = terms
+        self._emit_tick()
+
+    def _physical_failure(self, m: dict) -> str:
+        """물체가 작업영역을 벗어나거나 떨어지면 복구 불가능한 실패로 종료한다."""
+        x, y, z = m["pose"].center
+        if not (0.10 <= x <= 0.55 and -0.25 <= y <= 0.25):
+            return "cube_out_of_workspace"
+        if z < self.success_config.surface_z - 0.02:
+            return "cube_fell"
+        return ""
+
+    def _apply_command(self, command, m: dict) -> None:
+        """ControlCommand(잡는 중심 목표·잡는 방향·개방 여부) → 6관절 위치 목표."""
+        q = self.robot.qpos()
+        # 관절 목표는 직전 목표에서 이어서 만든다. 측정 관절은 중력·관성으로 목표보다 늦게
+        # 따라오므로, 측정값에서 IK를 풀면 목표가 틱마다 흔들린다 (#5 운반 중 진동).
+        previous = self.data.ctrl[self.robot.actuators[:4]].copy()
+        offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
+        grip = self.robot.grip_position()
+        target = np.asarray(command.target_position_m, dtype=np.float64) - offset
+        # 한 주기에 잡는 중심이 움직이는 거리를 제한한다. 제한이 없으면 LIFT·내려놓기에서
+        # 50 mm를 0.05 s에 내려가 큐브를 작업면에 박는다 (#5).
+        step = target - grip
+        length = float(np.linalg.norm(step))
+        if length > self.max_eef_step:
+            target = grip + step * (self.max_eef_step / length)
+        roll = self.robot.roll_to_align(float(command.grasp_yaw_rad), 0.5 * np.pi)
+        roll = q[ROLL] + np.clip(roll - q[ROLL], -self.max_joint_delta, self.max_joint_delta)
+
+        joints = None
+        for scale in (1.0, 0.5, 0.25, 0.125):                    # 11주차 IK 재시도 방식
+            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous)
+            if result.ok:
+                joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
+                break
+        self._last_ik_rejected = joints is None
+        if joints is None:
+            self._ik_reject_streak += 1
+            self._ik_reject_count += 1
+            joints = previous                                          # 직전 목표 유지
+        else:
+            self._ik_reject_streak = 0
+        gripper = self.gripper_open_rad if command.gripper_open else self.gripper_closed_rad
+        self.robot.command(np.concatenate([joints, [roll, gripper]]))
+
+    # ----------------------------------------------------------------------------- 출력
+    def _observation(self) -> np.ndarray:
+        state = self._controller_state(self._measured)
+        goal = self.controller.goal_xy(state)
+        if goal is None:
+            goal = state.eef_position_m[:2]
+        error = np.asarray(goal, dtype=np.float64) - self._measured["eef"][:2]
+        return build_observation(self.controller.phase, error, self.controller.previous_action_xy, self.config)
+
+    def _info(self) -> dict:
+        m = self._measured
+        status = m["status"]
+        x, y, yaw = self.initial_placement
+        return {
+            "stage": self.controller.phase.name,
+            "elapsed_s": float(self.data.time),
+            "success": self._success,
+            "is_success": self._success,
+            "termination_reason": self._termination_reason,
+            "initial_x_m": x, "initial_y_m": y, "initial_yaw_rad": yaw,
+            "cube_position_m": m["pose"].center.tolist(),
+            "cube_yaw_rad": float(m["pose"].yaw),
+            "eef_position_m": m["eef"].tolist(),
+            "lifted": bool(status.lifted),
+            "released": bool(status.released),
+            "bottom_inside": bool(status.bottom_inside),
+            "supported": bool(status.supported),
+            "hold_elapsed_s": float(self.controller.hold_elapsed_s),
+            "action_xy": self._last_action.tolist(),
+            "previous_action_xy": self._last_previous_action.tolist(),
+            "reward_terms": dict(self._last_terms),
+            "ik_rejected": bool(self._last_ik_rejected),
+            "ik_reject_count": int(self._ik_reject_count),
+            "mean_action_change": float(np.mean(self._action_changes)) if self._action_changes else 0.0,
+            "stage_entry_times_s": dict(self._stage_entry),
+            "grasped": m["grasped"],
+            "gripper_angle_rad": float(m["gripper_angle"]),
+            "environment_version": self.environment_version,
+            "observation_version": self.observation_version,
+            "ticks": self._ticks,
+        }
+
+    def add_tick_callback(self, callback) -> None:
+        """틱(0.05 s)마다 호출할 함수. 영상·Step 로그용. reset 직후에도 한 번 호출된다."""
+        self._tick_callbacks.append(callback)
+
+    def remove_tick_callback(self, callback) -> None:
+        self._tick_callbacks.remove(callback)
+
+    def _emit_tick(self) -> None:
+        if not self._tick_callbacks:
+            return
+        record = self._info()
+        record["tick"] = self._ticks
+        for callback in list(self._tick_callbacks):
+            callback(record)
+
+    def render(self, camera: str = "top_view", width: int = 640, height: int = 480):
+        if self.render_mode != "rgb_array":
+            return None
+        if self._renderer is None or (self._renderer.width, self._renderer.height) != (width, height):
+            if self._renderer is not None:
+                self._renderer.close()
+            self._renderer = self._mj.Renderer(self.model, height=height, width=width)
+        self._renderer.update_scene(self.data, camera=camera)
+        return self._renderer.render()
+
+    def close(self) -> None:
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None

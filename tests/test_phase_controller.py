@@ -48,8 +48,10 @@ class PhaseControllerTests(unittest.TestCase):
         code = ('import sys; from robot.control import PhaseController; '
                 'from learning.env import PhaseController as EnvController; '
                 'assert EnvController is PhaseController; '
-                'assert not ({"rclpy", "mujoco", "torch", "numpy"} & set(sys.modules))')
-        result = subprocess.run([sys.executable, '-S', '-B', '-c', code], capture_output=True)
+                'assert not ({"rclpy", "mujoco", "torch"} & set(sys.modules))')
+        # learning.env는 PC venv의 numpy·yaml·gymnasium을 쓰므로 site-packages는 허용하고,
+        # import만으로 ROS·시뮬레이터·학습 프레임워크가 올라오지 않는지만 확인한다.
+        result = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_phase_order_matches_observation(self):

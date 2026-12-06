@@ -6,7 +6,7 @@
 
 ## 0 이 문서를 사용하는 방법
 
-이 문서는 기존 강의 `practice.md`의 환경 확인·TODO·실행·검사 방식을 프로젝트에 맞게 확장한 구현 실습서다. **공통 `PhaseController`와 합성 관측 테스트는 구현되어 있다.** 인식 모듈은 7절의 보정·정지 영상·ROS 실행을 지원한다. Gymnasium 환경·학습·ROS 실물 실행기는 아직 골격 단계다. 공통 제어기는 9.4절의 계약으로 import해 사용하고, 나머지 단계의 `[구현 후]` 명령은 해당 TODO를 완성한 뒤 실행한다.
+Jetson 제어 패키지는 5.4절, 카메라 보정·정지 영상 검사·ROS 관측 발행은 7절, PC 실물 제어기는 8.3절부터 사용한다. 장비 실측과 팀원 간 연동 점검은 8.6절을 따른다. Gymnasium 환경과 실물 실행기가 공유하는 8단계 제어기의 입력·출력은 9.4절에 정리했다.
 
 명령의 구분은 다음과 같다.
 
@@ -312,7 +312,7 @@ cp -n ~/term_project/imports/week06/source_code/joints.yaml \
   ~/term_project/ros2_ws/src/week06_ee_control/config/
 ```
 
-### 5.2 TODO C1 통신 연결
+### 5.2 C1 통신 연결
 
 `ik_solver.py`의 TODO를 완성한다.
 
@@ -490,6 +490,10 @@ python3 -m perception.vision --image records/cube.png
 
 ### 7.3 Jetson ROS 관측 발행
 
+PC와 Jetson의 ROS 시계를 동기화하고 카메라 메시지의 촬영 시각을 그대로 전달한다. PC는 관측이 도착했을 때 이미 경과한 촬영·추론·전송 시간을 계산하고, 이후에는 PC의 단조 시계로 경과 시간을 더한다. 촬영 시각이 미래이거나 촬영부터 제어에 쓰기까지 `real.observation_timeout_s`를 넘으면 해당 관측으로 시작하거나 계속 진행할 수 없다.
+
+비전의 `max_frame_age_s`는 촬영부터 추론 완료까지 발행을 허용하는 한도다. 초기값 0.40초와 PC의 만료 시간은 실물에서 별도로 정한다. 같은 순번의 촬영·추론 완료·PC 수신 시각 및 연속한 유효 관측의 도착 간격을 기록해 두 한도를 조율한다.
+
 6.3절의 검출 확인용 launch를 종료하고 카메라 발행기만 실행한다. 다음 명령은 7주차 패키지와 venv가 준비된 Jetson에서 실행한다. 두 터미널 모두 같은 ROS 설정과 도메인을 사용한다.
 
 ```bash
@@ -515,11 +519,11 @@ python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 | `confidence`, `top_face_area_px2` | 팀 모델 검출 신뢰도와 윗면 사각형의 영상 면적(px²). 무효 시 `null` |
 | `reason` | `ok`, `no_target`, `unreliable_face`, `camera_timeout` 등 판정 근거 |
 
-미검출·신뢰도 부족·불완전한 윗면·촬영 시각 역전·추론 지연·카메라 단절 시 무효 관측을 발행한다. `max_frame_age_s`는 Jetson의 촬영부터 추론 완료까지 적용하며 실측 후 제어 담당과 조율한다. 수신 측은 무효 패킷에서 직전 좌표를 폐기하고 로컬 수신 만료 시간도 검사한다. 윗면 면적은 실측한 두 높이의 기준 면적과 함께 제어 담당자가 해석한다.
+미검출·신뢰도 부족·불완전한 윗면·촬영 시각 역전·추론 지연·카메라 단절 시 무효 관측을 발행한다. PC는 무효 관측을 받으면 직전 좌표를 폐기한다. 윗면 면적은 실측한 두 높이의 기준 면적과 함께 제어 담당자가 해석한다.
 
 ## 8 학습 전에 실물 제어부터 검증
 
-### 8.1 TODO C2 손목 방향과 제어점
+### 8.1 C2 손목 방향과 제어점
 
 **기기: Jetson·로봇·카메라 / 담당: 곽동헌·박한별**
 
@@ -535,7 +539,7 @@ python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 
 시뮬레이션 및 낮은 속도의 실물 점검에서 시작 영역 중앙·모서리, 목표 영역 중심을 확인한다. 어려운 시작 위치를 학습 reset에서 빼는 대신 원인을 수정한다.
 
-### 8.3 TODO C3 수동 점검 실행기
+### 8.3 C3 수동 점검 실행기
 
 PC의 `robot/control.py`를 작성한다. 다음 기능만 먼저 구현한다.
 
@@ -560,6 +564,10 @@ python3 -m robot.control --mode manual --config config.yaml --dry-run
 ```
 
 dry-run은 실제 `/target_pose`, `/joint_targets`, gripper·손목 명령을 발행하지 않고, 계획한 값을 화면·로그에만 남긴다.
+
+기본 설정으로 실행하면 관절·FK·큐브 수신값과 수신 후 경과 시간이 표시된다. 보정 후 수동 목표는 `--delta DX DY DZ`(m), `--roll-delta RAD`, `--grip hold|open|close`로 지정한다. 생략하면 현재 자세와 그리퍼 각도를 유지한다. 각 회차는 `/g15/start`로 시작하고 `ros2 service call /g15/stop std_srvs/srv/Trigger "{}"`로 중단할 수 있다. 수동 실물 모드는 최초 유지 목표를 IK가 수락한 뒤 이동 목표를 적용한다. `--record records/실험이름`을 주면 해당 폴더에 새 `control.jsonl`을 만든다.
+
+PC는 목표 pose의 시각, Float32 손목값, 개폐 상태, 실측 그리퍼 목표각을 `/g15/command_cycle`(String JSON)로 묶는다. Jetson은 같은 시각의 pose와 같은 손목·개폐 입력이 도착하면 관절 6개의 목표를 한 번 발행한다. 결과는 `/g15/ik_status`에서 같은 시각으로 회신한다. 이 두 Topic은 패키지 내부 계약이다.
 
 ### 8.4 토크 ON 시험 절차
 
@@ -600,6 +608,16 @@ ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: false}"
 오래된 명령에 새 timestamp만 붙여 무한히 재발행하지 않는다. 상위 상태·관측이 무효하면 검증된 유지 동작으로 전환하거나 목표 발행을 중단한다. 목표 단절 시의 hold는 토크 OFF와 다르다.
 
 **완료 기준:** 학습 정책 없이도 구성 요소별로 물리적인 집기·놓기가 가능하고, 제어점·손목·높이·범위·주기 설정을 기록했다. 이는 기능 점검이며 최종 평가의 RL 정책을 대신하지 않는다.
+
+### 8.6 실물 시험 전에 한꺼번에 확인할 항목
+
+| 확인할 내용 | 코드에 반영할 곳 |
+|---|---|
+| 준비 자세의 관절 6개와 허용 오차, 빈 그리퍼 개방·닫힘각, 큐브를 잡았을 때 관절각 범위는 얼마인가? | `ready_joint_positions_rad`는 joints.yaml 순서. `joint_tolerance_rad`, `gripper_open_rad`, `gripper_closed_rad`, `grasp_gripper_range_rad` |
+| gripperframe에서 잡는 중심까지의 XYZ(m), 잡는 방향의 로컬 축, 사용할 pitch와 작업면 높이는 얼마인가? | `gripper_frame_to_grasp_center`, `wrist_yaw_mapping`(3성분 방향 벡터), `tool_pitch_rad`, `surface_z_m` |
+| 접근·집기·운반·놓기 높이, XYZ 허용 오차, 한 번의 수동 이동·회전량, 정책 XY 이동 크기, 관측 만료 시간은 얼마인가? | `control`·`real`의 해당 null 값. 공식 시작 영역 모서리와 목표 중심에서 **변환된 gripperframe**의 도달성을 확인한다. 강의 X 상한은 0.35 m다. |
+| 비전에서 큐브가 실제로 들리고 안착했다는 근거를 같은 영상 프레임으로 전달할 수 있는가? | 기본 JSON에 보정된 `bottom_z_m`(base_link 큐브 밑면 높이) 또는 `top_face_area_px2`를 추가한다. 후자는 수직 카메라에서 수평인 큐브 윗면의 가림 없는 면적이다. 테이블·기지 높이에서 잰 면적 두 개와 높이차를 `top_face_height_calibration`에 넣고 작업 범위에서 오차를 확인한다. 회전하는 bbox 면적은 쓸 수 없다. 가림·기울기·높이에 따른 XY 편향은 비전 담당자와 확인한다. |
+| 최종 SAC ZIP, 대응 `config_resolved.yaml`, XY 오차 정규화는 무엇인가? | 정책 파일과 설정 스냅샷을 같은 폴더에 둔다. 공통 관측 함수는 XY 오차를 `error_scale_m`(양의 수 또는 XY 쌍)로 나누고 [-1,1]로 제한한다. |
 
 ## 9 프로젝트 코드와 설정 작성
 
@@ -793,7 +811,7 @@ assert phase.name == 'APPROACH'
 
 종료 사유는 `success`, `time_limit`, `phase_timeout:<단계>`, `invalid_observation`, `ik_failure`, `grasp_lost`, `invalid_initial_grasp`다. 시작부터 큐브를 잡고 있으면 개방 명령을 내리지 않고 실패로 종료한다. 모든 종료는 새 회차 reset 전까지 유지된다. Gymnasium에서는 시간 제한 사유는 `truncated`, 성공·관측/IK/잡기 실패는 `terminated`로 연결하고 `info`에 사유·단계·시간을 기록한다.
 
-**지금 실행 가능한 검사:** 저장소 루트에서 `python3 -m unittest discover -s tests -v`. 합성 관측으로 API·전환·경계·실패를 검사하는 것이며, MuJoCo 접촉·실제 로봇 동작을 검증한 결과는 아니다. ROS manual/policy CLI는 계속 미구현 상태다.
+저장소 루트에서 NumPy·PyYAML 환경으로 `python3 -m unittest discover -s tests -v`를 실행한다. 합성 관측, FK·IK 왕복, 수동 시작·중단, 정책 출력과 실물 목표의 연결을 검사한다. ROS 통신·실물 검증은 5·8·14절을 따른다.
 
 ## 10 Advanced 시뮬레이션 환경 구현
 
@@ -1088,7 +1106,7 @@ Seed 0~9가 모델 선택에 사용되었다면 보고서에 그 사실을 쓴�
 
 ## 14 PC 정책과 실제 로봇 연결
 
-### 14.1 TODO D1 control의 policy 모드
+### 14.1 D1 control의 policy 모드
 
 **기기: WSL / 담당: 이도헌·곽동헌**
 

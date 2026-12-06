@@ -1,4 +1,4 @@
-"""ROS 없는 공통 8단계 제어기. 실제 ROS 실행 어댑터는 아직 미구현.
+"""공통 8단계 제어기 및 수동 점검·정책 실행 CLI.
 
 담당: 곽동헌. 참고: 내부 3~6주차 통신·FK·IK·관절 제어.
 좌표는 base_link의 실제 잡는 중심(m), yaw는 그리퍼 잡는 방향(rad)이다.
@@ -64,6 +64,9 @@ class ControllerConfig:
     xy_tolerance_m: float
     z_tolerance_m: float
     goal_center_xy_m: tuple = (0.390, 0.000)
+    # 내려놓는 지점 = 목표 중심 + 이 값. 큐브가 기울어진 채 내려가 바닥에서 평평해지며
+    # 밀리는 거리를 보정한다 (시뮬 측정값, 실물은 점검 후 확정. 기본 0 = 보정 없음).
+    place_offset_xy_m: tuple = (0.0, 0.0)
     yaw_tolerance_rad: float = 0.10
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
@@ -71,7 +74,7 @@ class ControllerConfig:
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:
-            if name == 'goal_center_xy_m':
+            if name in ('goal_center_xy_m', 'place_offset_xy_m'):
                 object.__setattr__(self, name, _vector(getattr(self, name), 2, name))
             else:
                 object.__setattr__(self, name, _number(getattr(self, name), name))
@@ -97,7 +100,7 @@ class ControllerConfig:
         required = ('action_scale_xy_m', 'approach_height_m', 'grasp_height_m',
                     'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
         values = {key: control[key] for key in required}
-        for key in ('yaw_tolerance_rad', 'phase_timeout_s'):
+        for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -186,11 +189,17 @@ class PhaseController:
         self._releasing = False
         self._grasp_xy = None
         self._grasp_yaw = None
+        self._place_yaw = None
         self._last_command = None
 
     @property
     def stage(self):
         return self.phase
+
+    def interrupt_hold(self):
+        """Reset continuous-hold evidence even between policy ticks."""
+        self._stable_before = False
+        self.hold_elapsed_s = 0.0
 
     @property
     def policy_active(self):
@@ -202,7 +211,13 @@ class PhaseController:
             return state.cube_position_m[:2]
         if self.phase <= Phase.LIFT:
             return self._grasp_xy
-        return self.config.goal_center_xy_m
+        return self.place_xy
+
+    @property
+    def place_xy(self):
+        """큐브를 내려놓을 때 잡는 중심이 갈 XY (목표 중심 + place_offset)."""
+        goal, offset = self.config.goal_center_xy_m, self.config.place_offset_xy_m
+        return (goal[0] + offset[0], goal[1] + offset[1])
 
     def _at(self, state, xy, z):
         return (math.dist(state.eef_position_m[:2], xy) <= self.config.xy_tolerance_m
@@ -276,6 +291,9 @@ class PhaseController:
             if self._at(state, cube_xy, cfg.grasp_height_m) and self._aligned(state) and state.gripper_open:
                 self._grasp_xy = cube_xy
                 self._grasp_yaw = state.gripper_yaw_rad
+                # 잡은 뒤 큐브는 그리퍼와 같이 돈다. 운반 중 손목을 돌려 큐브 변을 목표
+                # 사각형 축(yaw 0)에 맞추면 밑면 위치 여유가 ±7.3 mm(45도)에서 ±12.5 mm로 커진다.
+                self._place_yaw = self._grasp_yaw - math.remainder(state.cube_yaw_rad, math.pi / 2)
                 self._enter(Phase.CLOSE)
         elif phase == Phase.CLOSE:
             if state.grasped and not state.gripper_open:
@@ -284,15 +302,16 @@ class PhaseController:
             if self._lifted and self._at(state, self._grasp_xy, cfg.transport_height_m):
                 self._enter(Phase.TRANSPORT)
         elif phase == Phase.TRANSPORT:
-            if self._at(state, cfg.goal_center_xy_m, cfg.transport_height_m):
+            turned = abs(math.remainder(state.gripper_yaw_rad - self._place_yaw, math.pi / 2)) <= cfg.yaw_tolerance_rad
+            if self._at(state, self.place_xy, cfg.transport_height_m) and turned:
                 self._enter(Phase.LOWER_RELEASE)
         elif phase == Phase.LOWER_RELEASE:
-            if not self._releasing and self._at(state, cfg.goal_center_xy_m, cfg.place_height_m):
+            if not self._releasing and self._at(state, self.place_xy, cfg.place_height_m):
                 self._releasing = True
             elif self._releasing and state.gripper_open and state.released and not state.grasped:
                 self._enter(Phase.RETREAT)
         elif phase == Phase.RETREAT:
-            if self._at(state, cfg.goal_center_xy_m, cfg.transport_height_m):
+            if self._at(state, self.place_xy, cfg.transport_height_m):
                 self._enter(Phase.HOLD)
 
         if self.phase == Phase.HOLD and stable and self.hold_elapsed_s + _EPS >= cfg.hold_time_s:
@@ -317,7 +336,7 @@ class PhaseController:
             Phase.RETREAT: cfg.transport_height_m,
             Phase.HOLD: cfg.transport_height_m,
         }[self.phase]
-        yaw = self._grasp_yaw
+        yaw = self._place_yaw if self.phase >= Phase.LIFT else self._grasp_yaw
         if yaw is None:
             yaw = state.gripper_yaw_rad + math.remainder(
                 state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
@@ -336,11 +355,24 @@ def main():
     parser.add_argument('--config', default='config.yaml')
     parser.add_argument('--model')
     parser.add_argument('--record')
+    parser.add_argument('--delta', type=float, nargs=3, default=(0, 0, 0),
+                        metavar=('DX', 'DY', 'DZ'), help='수동 목표 상대 이동량(m)')
+    parser.add_argument('--roll-delta', type=float, default=0, help='수동 손목 상대각(rad)')
+    parser.add_argument('--grip', choices=['hold', 'open', 'close'], default='hold')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
-    parser.parse_args()
-    raise SystemExit('미구현: 문서의 TODO를 완성한 뒤 실행하세요. 현재는 --help만 지원합니다.')
+    args = parser.parse_args()
+    if args.mode == 'policy':
+        if not args.model:
+            parser.error('--mode policy requires --model')
+        if any(args.delta) or args.roll_delta or args.grip != 'hold':
+            parser.error('--delta, --roll-delta and --grip are manual options')
+    try:
+        from robot.runner import run
+        run(args)
+    except (ImportError, ValueError, OSError, KeyError) as exc:
+        parser.exit(1, f'제어 실행 준비 실패: {exc}\n')
 
 
 if __name__ == '__main__':
