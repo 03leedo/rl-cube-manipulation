@@ -121,6 +121,13 @@ class Arm:
         self.axis = unit_axis(self.real['wrist_yaw_mapping'])
         self.pitch = _number(self.real['tool_pitch_rad'], 'tool_pitch_rad')
         self.surface = _number(self.real['surface_z_m'], 'surface_z_m')
+        task = self.cfg['task']
+        self.lift_min_height = positive(task['lift_min_height_m'], 'lift_min_height_m')
+        self.resting_tolerance = positive(task['resting_tolerance_m'], 'resting_tolerance_m')
+        # Older real configs used their approach tolerance for this distance.
+        self.grasp_xy_tolerance = positive(
+            self.real.get('grasp_xy_tolerance_m', self.control['xy_tolerance_m']),
+            'grasp_xy_tolerance_m')
         self.area_reference = self.real.get('top_face_height_calibration')
         if self.area_reference is not None:
             ref = self.area_reference
@@ -150,7 +157,7 @@ class Arm:
         fraction = ((1 / math.sqrt(area) - 1 / math.sqrt(self.table_area))
                     / (1 / math.sqrt(self.raised_area) - 1 / math.sqrt(self.table_area)))
         height = self.raised_height * fraction
-        tol = self.controller.config.z_tolerance_m
+        tol = self.resting_tolerance
         if not -tol <= height <= self.raised_height + tol:
             raise ValueError('top face area outside calibrated height range')
         return self.surface + height
@@ -160,12 +167,12 @@ class Arm:
         centre = frame_xyz + rotation @ self.offset
         xy = (cube['x_m'], cube['y_m'])
         bottom = self.bottom_z(cube)
-        cfg = self.controller.config
         opened = abs(q[5] - self.open_angle) <= self.joint_tol
         grasped = (self.grasp_range[0] <= q[5] <= self.grasp_range[1]
-                   and math.dist(centre[:2], xy) <= cfg.xy_tolerance_m)
-        supported = bottom is not None and abs(bottom - self.surface) <= cfg.z_tolerance_m
-        lifted = bottom is not None and bottom > self.surface + cfg.z_tolerance_m and grasped
+                   and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance)
+        supported = (bottom is not None
+                     and self.surface - self.resting_tolerance <= bottom <= self.surface + self.resting_tolerance)
+        lifted = grasped and bottom is not None and bottom >= self.surface + self.lift_min_height
         # Nominal table-height Z is used only for the mandatory position tuple.
         # The controller consumes cube XY; missing depth supplies no physical evidence.
         z = (self.surface if bottom is None else bottom) + self.cfg['task']['cube_size_m'] / 2

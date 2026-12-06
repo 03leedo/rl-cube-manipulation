@@ -614,6 +614,8 @@ ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: false}"
 | 확인할 내용 | 코드에 반영할 곳 |
 |---|---|
 | 준비 자세의 관절 6개와 허용 오차, 빈 그리퍼 개방·닫힘각, 큐브를 잡았을 때 관절각 범위는 얼마인가? | `ready_joint_positions_rad`는 joints.yaml 순서. `joint_tolerance_rad`, `gripper_open_rad`, `gripper_closed_rad`, `grasp_gripper_range_rad` |
+| 큐브를 잡아 들어 올렸을 때 잡는 중심과 영상에서 본 큐브 중심 사이의 XY 거리는 얼마인가? | 여러 위치에서 거리를 기록해 `real.grasp_xy_tolerance_m`을 정한다. 초기값은 4 mm다. 접근 정밀도는 `control.xy_tolerance_m`로 따로 정한다. |
+| 들림과 안착을 어느 높이에서 판정하는가? | 실측 작업면 `real.surface_z_m`을 기준으로 큐브 밑면이 `task.lift_min_height_m` 이상이고 파지가 확인되면 들림이다. 안착의 높이 조건은 작업면에서 ±`task.resting_tolerance_m` 이내다. |
 | gripperframe에서 잡는 중심까지의 XYZ(m), 잡는 방향의 로컬 축, 사용할 pitch와 작업면 높이는 얼마인가? | `gripper_frame_to_grasp_center`, `wrist_yaw_mapping`(3성분 방향 벡터), `tool_pitch_rad`, `surface_z_m` |
 | 접근·집기·운반·놓기 높이, XYZ 허용 오차, 한 번의 수동 이동·회전량, 정책 XY 이동 크기, 관측 만료 시간은 얼마인가? | `control`·`real`의 해당 null 값. 공식 시작 영역 모서리와 목표 중심에서 **변환된 gripperframe**의 도달성을 확인한다. 강의 X 상한은 0.35 m다. |
 | 비전에서 큐브가 실제로 들리고 안착했다는 근거를 같은 영상 프레임으로 전달할 수 있는가? | 기본 JSON에 보정된 `bottom_z_m`(base_link 큐브 밑면 높이) 또는 `top_face_area_px2`를 추가한다. 후자는 수직 카메라에서 수평인 큐브 윗면의 가림 없는 면적이다. 테이블·기지 높이에서 잰 면적 두 개와 높이차를 `top_face_height_calibration`에 넣고 작업 범위에서 오차를 확인한다. 회전하는 bbox 면적은 쓸 수 없다. 가림·기울기·높이에 따른 XY 편향은 비전 담당자와 확인한다. |

@@ -103,6 +103,7 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   tool_pitch_rad: null  # 6주차 shoulder_lift + elbow_flex + wrist_flex
   joint_tolerance_rad: null  # 준비 자세와 그리퍼 개방 판정 오차
   grasp_gripper_range_rad: null  # 큐브를 실제 잡았을 때의 관측 각도 범위
+  grasp_xy_tolerance_m: 0.004  # 잡는 중심과 관측된 큐브 중심 사이 거리. 기존 4 mm로 시작해 실측 후 조정
   surface_z_m: null  # base_link 기준 작업면
   top_face_height_calibration: null  # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}
   manual_step_limit_m: null  # 한 번의 수동 이동 허용 거리
