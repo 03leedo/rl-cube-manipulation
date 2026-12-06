@@ -74,6 +74,12 @@ training:  # 이도헌: 두 variant에 동일 적용할 시작안
   seed: 12
   device: cpu
   threads: 1
+  # 비전 관측 오차 모사 (#7). 제어기·정책이 보는 큐브 XY·yaw에만 더한다 (성공 판정은 참값).
+  # 0이면 꺼짐. 박한별 실측(보정 오차·프레임 흔들림) 후 값을 정한다. 두 variant에 동일 적용.
+  observation_noise:
+    cube_xy_bias_std_m: 0.0         # 회차마다 한 번 뽑는 XY 치우침 (보정 오차)
+    cube_xy_std_m: 0.0              # 틱마다 뽑는 XY 흔들림
+    cube_yaw_std_rad: 0.0           # 틱마다 뽑는 yaw 흔들림
 reward:
   progress_weight: 10.0              # 목적지에 1 m 가까워질 때 +10
   success_bonus: 10.0               # 2초 유지까지 완료한 전체 성공에 한 번

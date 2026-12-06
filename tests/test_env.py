@@ -100,3 +100,25 @@ def test_idle_policy_ends_by_phase_timeout(env):
     assert info["termination_reason"] == "phase_timeout:APPROACH"
     assert terminated and not truncated and not info["success"]
     assert info["elapsed_s"] == pytest.approx(10.0, abs=0.051)
+
+
+
+def test_observation_noise_changes_seen_cube_only_and_keeps_placement():
+    """#7: 노이즈는 제어기가 보는 큐브에만 들어가고, 같은 seed의 배치는 그대로다."""
+    import copy
+    from learning.env import PickPlaceEnv, load_config
+
+    base = load_config("config.yaml")
+    noisy = copy.deepcopy(base)
+    noisy["training"]["observation_noise"] = {"cube_xy_bias_std_m": 0.002, "cube_xy_std_m": 0.001,
+                                              "cube_yaw_std_rad": 0.02}
+    clean_env, noisy_env = PickPlaceEnv(config=base), PickPlaceEnv(config=noisy)
+    _, a = clean_env.reset(seed=5)
+    _, b = noisy_env.reset(seed=5)
+    assert (a["initial_x_m"], a["initial_y_m"], a["initial_yaw_rad"]) == \
+           (b["initial_x_m"], b["initial_y_m"], b["initial_yaw_rad"])
+    m = noisy_env._measured
+    assert np.allclose(m["pose"].center, clean_env._measured["pose"].center)
+    assert not np.allclose(m["seen_cube"][0][:2], m["pose"].center[:2])
+    assert np.allclose(clean_env._measured["seen_cube"][0], clean_env._measured["pose"].center)
+    clean_env.close(); noisy_env.close()
