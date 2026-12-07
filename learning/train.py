@@ -169,12 +169,15 @@ class PolicySelector(BaseCallback):
       행동 변화량은 비교 대상인 값이라 기준에 넣지 않는다 (넣으면 baseline도 부드러운 쪽이 골라진다).
     - 학습 환경과 RNG·상태를 공유하지 않고, 결정적 predict는 난수를 쓰지 않는다.
       그래서 policy_final.zip은 선택을 켜든 끄든 같다.
-    - 학습 마지막 Step도 항상 평가한다. 그래서 best는 final보다 나쁘지 않다 (선택 seed 기준).
+    - 학습 마지막 Step은 학습이 끝난 뒤(마지막 gradient 업데이트 뒤) policy_final과 같은 가중치로
+      평가한다. SB3는 _on_step을 업데이트 전에 부르므로, 마지막 Step을 _on_step에서 평가하면
+      policy_final보다 한 번 덜 학습한 가중치가 된다. 그래서 best는 선택 seed에서 final보다 나쁘지 않다.
     """
 
-    def __init__(self, selection: SelectionConfig, eval_env, run_dir: Path):
+    def __init__(self, selection: SelectionConfig, eval_env, run_dir: Path, final_steps: int):
         super().__init__()
         self.selection = selection
+        self.final_steps = final_steps
         self.eval_env = eval_env
         self.best_path = run_dir / "policy_best.zip"
         self.stream = (run_dir / "selection_log.csv").open("w", newline="", encoding="utf-8")
@@ -185,6 +188,8 @@ class PolicySelector(BaseCallback):
 
     def _on_step(self) -> bool:
         steps = self.num_timesteps
+        if steps >= self.final_steps:
+            return True                   # 마지막 Step은 _on_training_end에서 업데이트 뒤 가중치로
         if steps >= self.selection.start_steps and steps % self.selection.every_steps == 0:
             self.evaluate()
         return True
@@ -346,7 +351,7 @@ def main(argv=None, env_factory=None) -> Path:
     callbacks, selector, eval_env = [logger], None, None
     if selection:
         eval_env = (env_factory or make_env)(config, args.variant, None)   # 학습 환경과 분리
-        selector = PolicySelector(selection, eval_env, run_dir)
+        selector = PolicySelector(selection, eval_env, run_dir, args.steps)
         callbacks.append(selector)
     print(f"[train] {args.variant} → {run_dir}  steps={args.steps} seed={args.seed}", flush=True)
     start = time.perf_counter()

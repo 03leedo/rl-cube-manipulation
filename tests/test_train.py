@@ -115,7 +115,7 @@ def test_policy_selection_writes_log_and_best(tmp_path, runs_dir):
 
     with (run_dir / "selection_log.csv").open() as stream:
         rows = list(csv.DictReader(stream))
-    # 100·150·200 Step + 학습 마지막 230 Step
+    # 100·150·200 Step + 학습 마지막 230 Step (학습이 끝난 뒤)
     assert [int(r["timesteps"]) for r in rows] == [100, 150, 200, 230]
     assert all(int(r["episodes"]) == 3 for r in rows)
     assert (run_dir / "policy_best.zip").is_file() and (run_dir / "policy_final.zip").is_file()
@@ -179,7 +179,7 @@ def test_policy_selector_tie_prefers_later_step(tmp_path, monkeypatch):
         def save(self, path):
             self.saved.append(self.step)
 
-    selector = train.PolicySelector(train.SelectionConfig(10, 0, (200, 201)), None, tmp_path)
+    selector = train.PolicySelector(train.SelectionConfig(10, 0, (200, 201)), None, tmp_path, 100)
     selector.model = Model()
     for step in (10, 20, 30, 40):
         current["results"] = list(next(outcomes))
@@ -189,3 +189,24 @@ def test_policy_selector_tie_prefers_later_step(tmp_path, monkeypatch):
     selector.stream.close()
     assert Model.saved == [10, 20, 40]          # 1, 1(동률 → 나중), 0(유지), 2
     assert selector.summary()["best_timesteps"] == 40
+
+
+def test_policy_selection_last_step_uses_final_weights(tmp_path, runs_dir, monkeypatch):
+    """마지막 Step은 학습이 끝난 뒤 평가한다 → 거기서 고르면 policy_best와 policy_final이 같다."""
+    import torch
+    from stable_baselines3 import SAC
+
+    from learning import evaluate
+
+    monkeypatch.setattr(evaluate, "run_trial", lambda env, policy, seed, placement=None: (
+        {"success": True, "mean_action_change": 0.0, "elapsed_s": 1.0, "termination_reason": "success"}, 0.0))
+    config_path = write_small_config(tmp_path, policy_selection=SELECTION)
+    run_dir = train.main(train_args(config_path, steps=200), env_factory=make_fake_env)
+
+    with (run_dir / "selection_log.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [int(r["timesteps"]) for r in rows] == [100, 150, 200]     # 200은 한 번만
+    assert json.loads((run_dir / "metrics.json").read_text())["policy_selection"]["best_timesteps"] == 200
+    a = SAC.load(run_dir / "policy_best.zip", device="cpu").policy.state_dict()
+    b = SAC.load(run_dir / "policy_final.zip", device="cpu").policy.state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
