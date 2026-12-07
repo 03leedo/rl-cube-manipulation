@@ -74,6 +74,13 @@ training:  # 이도헌: 두 variant에 동일 적용할 시작안
   seed: 12
   device: cpu
   threads: 1
+  # 학습 중 결정적 평가로 정책 고르기 (#23). 두 variant에 같은 값. 지우면 policy_final만 남는다.
+  # 선택 seed는 공식 0~9·개발 100~129와 겹치면 안 된다 (train.py가 검사).
+  policy_selection:
+    every_steps: 5000               # 이 Step마다 평가 (학습 마지막 Step은 항상 평가)
+    start_steps: 20000              # 이 Step 전에는 평가하지 않음
+    seed_start: 200                 # 선택 seed 200~219
+    episodes: 20
 reward:
   progress_weight: 10.0              # 목적지에 1 m 가까워질 때 +10
   success_bonus: 10.0               # 2초 유지까지 완료한 전체 성공에 한 번

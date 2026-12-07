@@ -11,6 +11,9 @@
   4. 확정 설정 저장   config_resolved.yaml (실제 적용한 Step·seed·버전·git commit 포함)
   5. SAC 생성·학습    config.training 값 그대로, 두 variant에 같은 예산
   6. 결과 저장        policy_final.zip, metrics.json, training_log.csv(회차마다 한 줄)
+     (선택) 정책 선택    training.policy_selection이 있으면 일정 Step마다 선택용 seed로
+                        결정적 회차를 돌려 selection_log.csv를 쓰고, 가장 좋은 정책을
+                        policy_best.zip으로 남긴다 (#23)
 
 실행 예:
   python3 -m learning.train --config config.yaml --variant baseline \\
@@ -24,14 +27,16 @@ import csv
 import json
 import subprocess
 import time
-from collections import deque
+from collections import Counter, deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
+import numpy as np
 import torch
 from stable_baselines3 import SAC
-from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 
 from learning.env import REPO_ROOT, VARIANTS, load_config, save_resolved
 
@@ -116,6 +121,117 @@ class EpisodeLogger(BaseCallback):
 
 
 # =====================================================================================
+# 정책 선택 (#23)
+# =====================================================================================
+# 학습 로그의 성공률은 확률적 행동으로 잰 값이다. 결정적 행동(평가·실물)은 목표 몇 mm 앞에서
+# 맴돌 수 있어서, 학습 중간 정책을 결정적으로 평가해 가장 좋은 것을 따로 남긴다.
+
+# 평가에 쓰는 seed와 겹치면 평가 숫자가 선택에 쓰인 배치로 부풀려진다.
+REPORT_SEEDS = {"공식 평가 seed 0~9": range(0, 10), "개발 평가 seed 100~129": range(100, 130)}
+
+SELECTION_LOG_COLUMNS = (
+    "timesteps", "episodes", "successes", "success_rate", "mean_action_change",
+    "mean_elapsed_success_s", "termination_reasons", "best", "eval_wall_s",
+)
+
+
+@dataclass(frozen=True)
+class SelectionConfig:
+    every_steps: int
+    start_steps: int
+    seeds: tuple[int, ...]
+
+    @classmethod
+    def from_config(cls, config: dict) -> "SelectionConfig | None":
+        section = config["training"].get("policy_selection")
+        if not section:
+            return None
+        every, start = int(section["every_steps"]), int(section.get("start_steps", 0))
+        first, count = int(section["seed_start"]), int(section["episodes"])
+        if every <= 0 or count <= 0 or start < 0:
+            raise ValueError("policy_selection: every_steps·episodes는 양수, start_steps는 0 이상이어야 한다")
+        seeds = tuple(range(first, first + count))
+        for name, reserved in REPORT_SEEDS.items():
+            overlap = sorted(set(seeds) & set(reserved))
+            if overlap:
+                raise ValueError(f"policy_selection seed가 {name}와 겹친다: {overlap[:5]}")
+        return cls(every, start, seeds)
+
+    def as_dict(self) -> dict:
+        return {"every_steps": self.every_steps, "start_steps": self.start_steps,
+                "seeds": [self.seeds[0], self.seeds[-1]], "episodes": len(self.seeds)}
+
+
+class PolicySelector(BaseCallback):
+    """일정 Step마다 별도 환경에서 결정적 회차를 돌려 가장 좋은 정책을 policy_best.zip으로 둔다.
+
+    - 선택 기준: 성공 수. 같으면 나중 Step (더 오래 학습한 정책).
+      행동 변화량은 비교 대상인 값이라 기준에 넣지 않는다 (넣으면 baseline도 부드러운 쪽이 골라진다).
+    - 학습 환경과 RNG·상태를 공유하지 않고, 결정적 predict는 난수를 쓰지 않는다.
+      그래서 policy_final.zip은 선택을 켜든 끄든 같다.
+    - 학습 마지막 Step도 항상 평가한다. 그래서 best는 final보다 나쁘지 않다 (선택 seed 기준).
+    """
+
+    def __init__(self, selection: SelectionConfig, eval_env, run_dir: Path):
+        super().__init__()
+        self.selection = selection
+        self.eval_env = eval_env
+        self.best_path = run_dir / "policy_best.zip"
+        self.stream = (run_dir / "selection_log.csv").open("w", newline="", encoding="utf-8")
+        self.writer = csv.DictWriter(self.stream, fieldnames=SELECTION_LOG_COLUMNS)
+        self.writer.writeheader()
+        self.best: dict | None = None
+        self.last_evaluated = -1
+
+    def _on_step(self) -> bool:
+        steps = self.num_timesteps
+        if steps >= self.selection.start_steps and steps % self.selection.every_steps == 0:
+            self.evaluate()
+        return True
+
+    def _on_training_end(self) -> None:
+        if self.num_timesteps != self.last_evaluated:
+            self.evaluate()
+        self.stream.close()
+
+    def evaluate(self) -> dict:
+        from learning.evaluate import run_trial
+
+        start = time.perf_counter()
+        results = [run_trial(self.eval_env, self.model, seed)[0] for seed in self.selection.seeds]
+        successes = [info for info in results if info["success"]]
+        row = {
+            "timesteps": self.num_timesteps,
+            "episodes": len(results),
+            "successes": len(successes),
+            "success_rate": round(len(successes) / len(results), 4),
+            "mean_action_change": round(float(np.mean([i["mean_action_change"] for i in results])), 6),
+            "mean_elapsed_success_s": (round(float(np.mean([i["elapsed_s"] for i in successes])), 4)
+                                       if successes else ""),
+            "termination_reasons": ";".join(f"{k}={v}" for k, v in sorted(
+                Counter(str(i["termination_reason"]) for i in results).items())),
+        }
+        is_best = self.best is None or row["successes"] >= self.best["successes"]
+        if is_best:
+            self.model.save(self.best_path)
+            self.best = row
+        row["best"] = int(is_best)
+        row["eval_wall_s"] = round(time.perf_counter() - start, 2)
+        self.writer.writerow(row)
+        self.stream.flush()
+        self.last_evaluated = self.num_timesteps
+        print(f"[select] step {row['timesteps']}  결정적 {row['successes']}/{row['episodes']}"
+              f"{'  → policy_best' if is_best else ''}", flush=True)
+        return row
+
+    def summary(self) -> dict | None:
+        if self.best is None:
+            return None
+        return {**self.selection.as_dict(), "best_timesteps": self.best["timesteps"],
+                "best_successes": self.best["successes"], "best_success_rate": self.best["success_rate"]}
+
+
+# =====================================================================================
 # 버전·재현 정보
 # =====================================================================================
 
@@ -178,6 +294,7 @@ def main(argv=None, env_factory=None) -> Path:
         args.seed = int(training["seed"])
 
     torch.set_num_threads(args.threads)
+    selection = SelectionConfig.from_config(config)     # 잘못된 설정은 폴더를 만들기 전에 중단
 
     # 2) 환경. baseline과 smooth는 보상의 급변 패널티 계수만 다르다.
     env = (env_factory or make_env)(config, args.variant, None)
@@ -199,6 +316,7 @@ def main(argv=None, env_factory=None) -> Path:
         "action_scale_xy_m": float(config["control"]["action_scale_xy_m"]),
         "policy_period_s": float(config["control"]["policy_period_s"]),
         "action_change_weight": float(config["reward"][f"{args.variant}_action_change_weight"]),
+        "policy_selection": selection.as_dict() if selection else None,
         **git_commit(),
         "packages": package_versions(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -225,9 +343,14 @@ def main(argv=None, env_factory=None) -> Path:
     # (평가 seed 0~9를 매 reset마다 강제로 넣지 않는다. practice.md 12.4)
 
     logger = EpisodeLogger(run_dir / "training_log.csv")
+    callbacks, selector, eval_env = [logger], None, None
+    if selection:
+        eval_env = (env_factory or make_env)(config, args.variant, None)   # 학습 환경과 분리
+        selector = PolicySelector(selection, eval_env, run_dir)
+        callbacks.append(selector)
     print(f"[train] {args.variant} → {run_dir}  steps={args.steps} seed={args.seed}", flush=True)
     start = time.perf_counter()
-    model.learn(total_timesteps=args.steps, callback=logger, progress_bar=False)
+    model.learn(total_timesteps=args.steps, callback=CallbackList(callbacks), progress_bar=False)
     wall_time = time.perf_counter() - start
 
     # 5) 저장
@@ -244,9 +367,12 @@ def main(argv=None, env_factory=None) -> Path:
         "successes": logger.successes,
         "last_n_episodes": len(recent),
         "success_rate_last_n": (sum(recent) / len(recent)) if recent else None,
+        "policy_selection": selector.summary() if selector else None,
     }
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     env.close()
+    if eval_env is not None:
+        eval_env.close()
     print(f"[train] done: {json.dumps(metrics, ensure_ascii=False)}", flush=True)
     return run_dir
 

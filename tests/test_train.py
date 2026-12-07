@@ -102,3 +102,90 @@ def test_variants_differ_only_in_action_change_weight(tmp_path, runs_dir):
         assert a[section] == b[section]
     assert a["effective"]["action_change_weight"] == 0.0
     assert b["effective"]["action_change_weight"] == pytest.approx(0.05)
+
+
+# --- 정책 선택 (#23) ---------------------------------------------------------------
+
+SELECTION = {"every_steps": 50, "start_steps": 100, "seed_start": 200, "episodes": 3}
+
+
+def test_policy_selection_writes_log_and_best(tmp_path, runs_dir):
+    config_path = write_small_config(tmp_path, policy_selection=SELECTION)
+    run_dir = train.main(train_args(config_path, steps=230), env_factory=make_fake_env)
+
+    with (run_dir / "selection_log.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    # 100·150·200 Step + 학습 마지막 230 Step
+    assert [int(r["timesteps"]) for r in rows] == [100, 150, 200, 230]
+    assert all(int(r["episodes"]) == 3 for r in rows)
+    assert (run_dir / "policy_best.zip").is_file() and (run_dir / "policy_final.zip").is_file()
+
+    best_rows = [r for r in rows if r["best"] == "1"]
+    chosen = best_rows[-1]
+    # 성공 수 최대, 같으면 나중 Step
+    top = max(int(r["successes"]) for r in rows)
+    assert int(chosen["successes"]) == top
+    assert int(chosen["timesteps"]) == max(int(r["timesteps"]) for r in rows if int(r["successes"]) == top)
+
+    metrics = json.loads((run_dir / "metrics.json").read_text())
+    assert metrics["policy_selection"]["best_timesteps"] == int(chosen["timesteps"])
+    effective = yaml.safe_load((run_dir / "config_resolved.yaml").read_text())["effective"]
+    assert effective["policy_selection"] == {"every_steps": 50, "start_steps": 100, "seeds": [200, 202],
+                                             "episodes": 3}
+
+
+def test_policy_selection_does_not_change_final_policy(tmp_path, runs_dir):
+    """선택 평가는 별도 환경·결정적 행동이라 학습 흐름(최종 가중치)을 바꾸지 않는다."""
+    import torch
+    from stable_baselines3 import SAC
+
+    plain = train.main(train_args(write_small_config(tmp_path), "plain", 160), env_factory=make_fake_env)
+    selected_dir = tmp_path / "sel"
+    selected_dir.mkdir()
+    selected = train.main(train_args(write_small_config(selected_dir, policy_selection=SELECTION), "sel", 160),
+                          env_factory=make_fake_env)
+    a = SAC.load(plain / "policy_final.zip", device="cpu").policy.state_dict()
+    b = SAC.load(selected / "policy_final.zip", device="cpu").policy.state_dict()
+    assert a.keys() == b.keys()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    assert (plain / "training_log.csv").read_text() == (selected / "training_log.csv").read_text()
+
+
+@pytest.mark.parametrize("seed_start, name", [(5, "공식"), (120, "개발")])
+def test_policy_selection_refuses_report_seeds(tmp_path, runs_dir, seed_start, name):
+    config_path = write_small_config(tmp_path, policy_selection={**SELECTION, "seed_start": seed_start})
+    with pytest.raises(ValueError, match=name):
+        train.main(train_args(config_path), env_factory=make_fake_env)
+    assert not (runs_dir / "t1").exists()       # 폴더를 만들기 전에 중단
+
+
+def test_policy_selector_tie_prefers_later_step(tmp_path, monkeypatch):
+    """성공 수가 같으면 나중 Step, 줄면 best를 바꾸지 않는다."""
+    from learning import evaluate
+
+    outcomes = iter([[True, False], [True, False], [False, False], [True, True]])
+    current = {}
+
+    def fake_trial(env, policy, seed, placement=None):
+        info = {"success": current["results"].pop(0), "mean_action_change": 0.1, "elapsed_s": 3.0,
+                "termination_reason": "success"}
+        return info, 0.0
+
+    monkeypatch.setattr(evaluate, "run_trial", fake_trial)
+
+    class Model:
+        saved = []
+
+        def save(self, path):
+            self.saved.append(self.step)
+
+    selector = train.PolicySelector(train.SelectionConfig(10, 0, (200, 201)), None, tmp_path)
+    selector.model = Model()
+    for step in (10, 20, 30, 40):
+        current["results"] = list(next(outcomes))
+        selector.model.step = step
+        selector.num_timesteps = step
+        selector.evaluate()
+    selector.stream.close()
+    assert Model.saved == [10, 20, 40]          # 1, 1(동률 → 나중), 0(유지), 2
+    assert selector.summary()["best_timesteps"] == 40
