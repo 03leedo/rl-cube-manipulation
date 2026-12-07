@@ -6,6 +6,8 @@
 
 **MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.
 
+Jetson에서 팀 모델로 큐브 중심과 방향을 추정해 PC로 보낸다. 현장 보정점 측정, 정지 영상 검사, ROS 관측 발행 절차는 [실습서 7절](docs/practice.md#7-좌표-보정과-방향-추정-구현)을 따른다.
+
 먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
 
 ### 저장소 준비
@@ -278,7 +280,9 @@ rl-cube-manipulation/
 ├── docs/practice.md             단계별 실습서
 ├── perception/                  박한별 · Jetson 인식
 │   ├── __init__.py
-│   └── vision.py
+│   ├── calibration.py           보정과 독립 검증점 오차
+│   ├── observation.py           윗면 모서리·중심·방향
+│   └── vision.py                Jetson 관측 발행·정지 영상 검사
 ├── learning/                    이도헌 · WSL 환경·학습·평가
 │   ├── __init__.py
 │   ├── env.py
@@ -302,7 +306,7 @@ rl-cube-manipulation/
 └── .gitignore                   환경·학습 중간 결과 등 제외 규칙
 ```
 
-`models/`, `policies/`, `vision/`, `records/`는 자산과 기록을 배치할 위치다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성된다.
+`models/`, `policies/`, `vision/`, `records/`는 자산과 기록을 배치할 위치다. 카메라 보정점과 독립 검증점은 [실측점 입력 양식](records/calibration_points.csv)에 기록한다. `.venv/`, `imports/`, `runs/`, `delivery/`와 ROS 빌드 결과는 준비·실행 시 생성된다.
 
 | 파일 | 내용·담당 | 구현 후 입력 → 출력 |
 |---|---|---|
@@ -379,7 +383,7 @@ rl-cube-manipulation/
 6. 전원: 정책 dry-run → 실물 4회 예행 → 최종 설정 고정.
 7. 전원: 최종 10회 영상·보고서·코드 ZIP, 다른 팀원 재실행 확인.
 
-프로젝트 의존성을 설치한 Python으로 루트에서 시뮬레이션·학습·실물 어댑터 테스트를 실행한다. ROS 노드와 모터 연결은 필요하지 않다.
+프로젝트 의존성을 설치한 Python으로 저장소 루트에서 시뮬레이션·학습·실물 어댑터·인식 테스트를 실행한다. 인식 테스트는 합성 영상과 보정점으로 좌표·방향·무효 관측 처리를 검사한다. 전체 테스트는 카메라나 로봇 연결 없이 실행할 수 있다.
 
 ```bash
 python3 -m pytest -q tests
