@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import time
+import uuid
 
 
 class FrameStream:
@@ -12,6 +13,7 @@ class FrameStream:
         if not math.isfinite(max_age_s) or max_age_s <= 0:
             raise ValueError("max_frame_age_s must be positive and finite")
         self.max_age_s = max_age_s
+        self.session_id = uuid.uuid4().hex
         self.latest_ns = 0
         self.sequence = 0
         self.last_arrival = time.monotonic()
@@ -22,14 +24,15 @@ class FrameStream:
         self.sequence += 1
         seq, stamp = self.sequence, stamp_ns / 1e9
         if stamp_ns <= self.latest_ns or not 0 <= (now_ns() - stamp_ns) / 1e9 <= self.max_age_s:
-            return invalid_packet(seq, stamp, "stale_or_unordered")
+            return dict(invalid_packet(seq, stamp, "stale_or_unordered"), session_id=self.session_id)
         self.latest_ns = stamp_ns
         self.last_arrival = time.monotonic()
         self.silence_reported = False
         packet = observe(seq, stamp)
-        if not 0 <= (now_ns() - stamp_ns) / 1e9 <= self.max_age_s:
-            return invalid_packet(seq, stamp, "stale_after_inference")
-        return packet
+        processed_ns = now_ns()
+        if not 0 <= (processed_ns - stamp_ns) / 1e9 <= self.max_age_s:
+            packet = invalid_packet(seq, stamp, "stale_after_inference")
+        return dict(packet, session_id=self.session_id, processed_stamp_sec=processed_ns / 1e9)
 
     def timeout(self):
         from .observation import invalid_packet
@@ -37,7 +40,8 @@ class FrameStream:
             return None
         self.sequence += 1
         self.silence_reported = True
-        return invalid_packet(self.sequence, self.latest_ns / 1e9, "camera_timeout")
+        return dict(invalid_packet(self.sequence, self.latest_ns / 1e9, "camera_timeout"),
+                    session_id=self.session_id)
 
 
 def run(config_path, calibration_path, image_path):

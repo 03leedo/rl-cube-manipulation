@@ -25,6 +25,8 @@ class Trial:
         self.stamps = {}
         self.fk_joints = None
         self.seq, self.capture = -1, -1
+        self.cube_session = None
+        self.retired_cube_sessions = set()
         self.started = None
         self.target = None
         self.predict = None
@@ -39,6 +41,10 @@ class Trial:
             self.started = self.target = None
             self.pending.clear()
             self.report('finished', elapsed_s=elapsed, reason=reason, success=success)
+
+    def receive_cube(self, data):
+        self.receive('cube', lambda: cube_packet(data, self.seq, self.capture,
+                                                 self.cube_session, self.retired_cube_sessions))
 
     def receive(self, key, reader, stamp=None):
         try:
@@ -61,6 +67,10 @@ class Trial:
                 if self.started is not None and age > self.timeout:
                     raise ValueError('stale cube capture')
                 measured_at -= age
+                session = value.get('session_id')
+                if self.cube_session is not None and session != self.cube_session:
+                    self.retired_cube_sessions.add(self.cube_session)
+                self.cube_session = session
                 self.seq, self.capture = value['seq'], value['capture_stamp_sec']
             self.samples[key] = (value, measured_at)
             if (self.started is not None and self.predict is not None
@@ -103,7 +113,7 @@ class Trial:
             self.target = None
         self.started = self.last_update = self.generated = now
         self.grasp_sample = None
-        self.last_hold_seq = None
+        self.last_hold_capture = None
         self.ack_at = None
         self.first_sent = None
         self.pending.clear()
@@ -140,7 +150,7 @@ class Trial:
             self.generated = now
             return
         controller = self.arm.controller
-        if controller.phase == Phase.HOLD and self.last_hold_seq == self.seq:
+        if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
             return
         state = self.arm.state(fk, q, cube)
         if self.args.real and self.arm.bottom_z(cube) is None:
@@ -159,9 +169,9 @@ class Trial:
         self.check(now)
         cmd, _ = controller.update(state, action, now - self.last_update)
         self.last_update = now
-        self.last_hold_seq = self.seq if cmd.phase == Phase.HOLD else None
+        self.last_hold_capture = self.capture if cmd.phase == Phase.HOLD else None
         self.report('step', phase=cmd.phase.name, elapsed_s=controller.elapsed_s,
-                    action_xy=cmd.applied_action_xy, cube_seq=self.seq)
+                    action_xy=cmd.applied_action_xy, cube_seq=self.seq, cube_session=self.cube_session)
         if cmd.done:
             self.stop(cmd.reason, cmd.success)
             return
@@ -273,8 +283,7 @@ def run(args):
         node.create_subscription(JointState, topics['joint_states_topic'], joints, 1)
         node.create_subscription(PoseStamped, topics['ee_pose_topic'], pose, 1)
         node.create_subscription(String, config['vision']['observation_topic'],
-                                 lambda msg: trial.receive('cube', lambda: cube_packet(
-                                     msg.data, trial.seq, trial.capture)), 1)
+                                 lambda msg: trial.receive_cube(msg.data), 1)
         node.create_subscription(String, '/g15/ik_status', ik, 10)
         if args.real:
             pose_pub = node.create_publisher(PoseStamped, topics['target_pose_topic'], 10)
