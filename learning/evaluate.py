@@ -11,8 +11,9 @@
                                                저장 정책을 seed마다 한 회차씩 결정적으로 실행
   compare   --baseline CSV --improved CSV --output
                                                같은 조건인지 확인한 뒤 두 결과를 나란히 비교
-  video     --run --seeds ... --output X.mp4 [--camera top_view side_view ...]
-                                               모든 회차를 물리 시간 1:1 영상 하나로 저장 (카메라 여러 개면 나란히)
+  video     --run --seeds ... --output X.mp4 [--camera NAME ...]
+                                               모든 회차를 물리 시간 1:1 영상 하나로 저장
+                                               (기본 side_view + oblique_view 나란히, top_view = 실물 카메라 시점)
 
 파일 구성
   1. 공통: 경로, 결과 폴더, CSV 쓰기
@@ -715,6 +716,9 @@ class VideoRecorder:
             self.writer.close()
 
 
+DEFAULT_VIDEO_CAMERAS = ("side_view", "oblique_view")   # 들기·운반 높이가 보이는 두 시점 (#29)
+
+
 def check_cameras(model, cameras: list[str]) -> None:
     """영상 카메라 이름이 장면에 있는지. 없으면 쓸 수 있는 이름을 알려 주고 중단한다."""
     import mujoco
@@ -762,14 +766,15 @@ def run_video(args, env_factory, load_policy) -> int:
     fps = int(round(1.0 / float(config["control"]["policy_period_s"])))
 
     policy = load_policy(policy_path)
+    cameras = list(args.camera or DEFAULT_VIDEO_CAMERAS)
     env = env_factory(config, config["effective"]["variant"], "rgb_array")
     try:
-        if args.camera and getattr(env, "model", None) is not None:
-            check_cameras(env.model, args.camera)
-        info = record_video(policy, env, list(args.seeds), output, fps, args.camera)
+        if getattr(env, "model", None) is not None:
+            check_cameras(env.model, cameras)
+        info = record_video(policy, env, list(args.seeds), output, fps, cameras)
     finally:
         env.close()
-    views = " + ".join(args.camera) if args.camera else "top_view"
+    views = " + ".join(cameras)
     print(f"[video] {info['successes']}/{info['trials']} 성공, {info['total_frames']} frames @ {fps} fps, "
           f"시점 {views} → {output}")
     return 0
@@ -853,7 +858,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="evaluate: 시작 영역 경계 배치 8개를 seed 대신 사용")
     parser.add_argument("--camera", nargs="+",
                         help="video: 시점 (top_view=실물 카메라 위치, side_view, oblique_view, front_view=손목). "
-                             "여러 개면 나란히 붙인다. 기본 top_view")
+                             "여러 개면 나란히 붙인다. 기본 side_view oblique_view")
     parser.add_argument("--gl", choices=["osmesa", "egl", "glfw"],
                         help=f"video·view 렌더러 (기본 {DEFAULT_GL}: WSL GPU 경로의 검은 잔상 회피)")
     args = parser.parse_args(argv)
