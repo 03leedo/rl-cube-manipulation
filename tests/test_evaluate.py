@@ -234,7 +234,9 @@ def test_video_has_one_frame_per_tick_plus_cards(tmp_path, runs_dir, capsys):
     assert reader.count_frames() == expected
     assert reader.get_meta_data()["fps"] == fps
     reader.close()
-    assert "2/2 성공" in capsys.readouterr().out
+    out_text = capsys.readouterr().out
+    assert "2/2 성공" in out_text
+    assert "시점 side_view + oblique_view" in out_text          # 기본 시점 두 개 (#29)
 
 
 def test_video_replaces_duplicate_final_tick(tmp_path):
@@ -271,6 +273,20 @@ def test_video_multiple_cameras_side_by_side(tmp_path, runs_dir, capsys):
     assert {f.shape[:2] for f in frames} == {(single[0], 2 * single[1])}   # 카드까지 두 시점 폭
     assert len(frames) == ticks + 1 + 20 * 1 + 20 * 3              # 시점 수와 상관없이 틱당 한 장
     assert "시점 top_view + side_view" in capsys.readouterr().out
+
+
+def test_video_single_camera_option(tmp_path, runs_dir, capsys):
+    make_run(tmp_path, "base")
+    out = tmp_path / "top.mp4"
+    assert evaluate.main(["--mode", "video", "--run", "base", "--seeds", "0", "--output", str(out),
+                          "--camera", "top_view"], env_factory=make_fake_env, load_policy=oracle_loader()) == 0
+    reader = imageio.get_reader(str(out))
+    width = reader.get_data(0).shape[1]
+    reader.close()
+    env = FakePickPlaceEnv(str(tmp_path / "config_small.yaml"))
+    env.reset(seed=0)
+    assert width == env.render().shape[1]                       # 한 시점이면 원래 폭
+    assert "시점 top_view " in capsys.readouterr().out
 
 
 def test_video_cameras_exist_in_scene():
