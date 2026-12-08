@@ -915,6 +915,9 @@ class PickPlaceEnv(gym.Env):
         for i in range(1, self.frame_skip + 1):
             self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
             self._mj.mj_step(self.model, self.data)
+        # mj_step 뒤의 site 위치·접촉은 마지막 스텝 시작 때 값이다(2 ms 늦음, 최대 0.8 mm).
+        # 실물은 현재 관절값의 FK를 쓰므로 측정 전에 현재 상태로 다시 계산한다 (#18).
+        self._mj.mj_forward(self.model, self.data)
         self._ticks += 1
         after = self._measure()
         self._measured = after
