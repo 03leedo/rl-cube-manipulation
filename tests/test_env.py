@@ -122,3 +122,14 @@ def test_observation_noise_changes_seen_cube_only_and_keeps_placement():
     assert not np.allclose(m["seen_cube"][0][:2], m["pose"].center[:2])
     assert np.allclose(clean_env._measured["seen_cube"][0], clean_env._measured["pose"].center)
     clean_env.close(); noisy_env.close()
+
+
+def test_measurement_uses_current_joint_state(env):
+    """틱 끝 측정이 현재 관절값 기준인지 (#18). mj_step만 하면 site 위치가 한 스텝 늦다."""
+    import mujoco
+    env.reset(seed=0)
+    for _ in range(5):
+        env.step(np.ones(2, dtype=np.float32))
+    xpos = env.data.site_xpos.copy()
+    mujoco.mj_forward(env.model, env.data)
+    assert np.abs(env.data.site_xpos - xpos).max() < 1e-9
