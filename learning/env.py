@@ -364,6 +364,29 @@ class IKConfig:
     orientation_weight: float = 0.05  # 수직에서 1 rad 기울기를 위치 몇 m로 볼지
     max_pitch_rad: float = 0.70       # 이보다 기울면 실패 (40도)
     max_position_error_m: float = 0.002
+    # 실물처럼 pitch 하나로 모든 목표를 푸는 모드 (#16). 값은 실물 `real.tool_pitch_rad`와
+    # 같은 정의: shoulder_lift + elbow_flex + wrist_flex (rad). 접근축이 수직 아래면 π/2,
+    # 바깥으로 θ만큼 기울면 π/2 - θ. None이면 위치마다 가장 작은 기울기를 찾는다(기존 방식).
+    fixed_joint_pitch_rad: float | None = None
+    # 반경(base_link 원점에서 목표까지 XY 거리)에 따라 pitch를 선형 보간하는 모드.
+    # {radius_m: [r0, r1, ...], joint_pitch_rad: [p0, p1, ...], height_slope_rad_per_m, reference_height_m}.
+    # 범위 밖은 끝값. 실물 IK도
+    # `solve(q, xyz, pitch, roll)`에 목표마다 다른 pitch를 줄 수 있어 같은 규칙을 쓸 수 있다.
+    joint_pitch_schedule: dict | None = None
+    joint_pitch_tolerance_rad: float = 0.01
+
+    def joint_pitch_for(self, target_base_xyz) -> float | None:
+        """이 목표에서 쓸 관절 합 pitch. 둘 다 없으면 None (가변 방식)."""
+        if self.fixed_joint_pitch_rad is not None:
+            return float(self.fixed_joint_pitch_rad)
+        if self.joint_pitch_schedule:
+            schedule = self.joint_pitch_schedule
+            radius = float(np.hypot(target_base_xyz[0], target_base_xyz[1]))
+            pitch = float(np.interp(radius, schedule["radius_m"], schedule["joint_pitch_rad"]))
+            # 높을수록 더 기울여야 닿는다: reference_height_m보다 1 m 높으면 slope rad만큼 관절 합을 줄인다.
+            slope = float(schedule.get("height_slope_rad_per_m", 0.0))
+            return pitch - slope * (float(target_base_xyz[2]) - float(schedule.get("reference_height_m", 0.0)))
+        return None
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "IKConfig":
@@ -464,14 +487,29 @@ class SimRobot:
         target = self.base_to_world(target_base_xyz)
         down = self._base_rotation() @ DOWN
         start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
+        joint_pitch = cfg.joint_pitch_for(target_base_xyz)
+        if joint_pitch is not None:
+            return self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
         joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
         joints = self._solve_pose(target, down, roll, joints, 0.0, cfg.position_iterations)
         pos_err, pitch = self._pose_error(target, down)
         ok = pos_err <= cfg.max_position_error_m and pitch <= cfg.max_pitch_rad
         return IKResult(joints, pos_err, pitch, ok)
 
+    def _solve_fixed_pitch(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
+                           start: np.ndarray, joint_pitch: float) -> IKResult:
+        """위치 XYZ + (lift + elbow + wrist_flex = joint_pitch) 4식을 관절 4개로 푼다 (실물 IK와 같은 조건)."""
+        cfg = self.ik_config
+        joints = self._solve_pose(target_world, down_world, roll, start, 0.0,
+                                  cfg.iterations + cfg.position_iterations, joint_pitch=joint_pitch)
+        pos_err, pitch = self._pose_error(target_world, down_world)
+        pitch_err = abs(float(joints[1:4].sum()) - joint_pitch)
+        ok = pos_err <= cfg.max_position_error_m and pitch_err <= cfg.joint_pitch_tolerance_rad
+        return IKResult(joints, pos_err, pitch, ok)
+
     def _solve_pose(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
-                    start: np.ndarray, weight: float, iterations: int) -> np.ndarray:
+                    start: np.ndarray, weight: float, iterations: int,
+                    joint_pitch: float | None = None) -> np.ndarray:
         """gripperframe 위치(+ weight만큼 접근축 수직)에 대한 감쇠 최소제곱 IK.
 
         기구학만 필요하므로 mj_kinematics + mj_comPos를 쓴다 (충돌 계산 생략).
@@ -489,10 +527,18 @@ class SimRobot:
             mj.mj_kinematics(m, d)
             mj.mj_comPos(m, d)
             e_pos = target_world - d.site_xpos[self.grip_site]
-            if weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
+            if joint_pitch is not None:
+                e_sum = joint_pitch - float(d.qpos[self.qpos_adr[1:4]].sum())
+                if np.linalg.norm(e_pos) < 1e-4 and abs(e_sum) < 1e-4:
+                    break
+            elif weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
                 break
             mj.mj_jacSite(m, d, jacp, jacr, self.grip_site)
-            if weight > 0.0:
+            if joint_pitch is not None:
+                # 관절 합 제약: d(sum)/dq = [0, 1, 1, 1]. 위치 1 m ~ 관절 합 1 rad 비중
+                jac = np.vstack((jacp[:, dofs], np.array([[0.0, 1.0, 1.0, 1.0]])))
+                err = np.concatenate((e_pos, [e_sum]))
+            elif weight > 0.0:
                 a = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
                 b = down_world                                   # np.cross보다 빠른 직접 계산
                 e_rot = np.array((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]))
