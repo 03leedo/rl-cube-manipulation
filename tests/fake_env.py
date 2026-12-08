@@ -108,9 +108,9 @@ class FakePickPlaceEnv(gym.Env):
         truncated = self.done and self.reason == "time_limit"
         return self._observation(), reward, terminated, truncated, self._info()
 
-    def render(self):
-        """64x96 회색 화면에 큐브(빨강)와 제어점(초록)을 점으로 찍는다."""
-        image = np.full((64, 96, 3), 200, dtype=np.uint8)
+    def render(self, camera: str = "top_view"):
+        """64x96 회색 화면에 큐브(빨강)와 제어점(초록)을 점으로 찍는다. 시점마다 바탕 밝기만 다르다."""
+        image = np.full((64, 96, 3), 200 if camera == "top_view" else 120, dtype=np.uint8)
         for xy, color in ((self.cube_xy, (255, 0, 0)), (self.eef_xy, (0, 255, 0))):
             col = int(np.clip((xy[0] - 0.15) / 0.30 * 95, 0, 93))
             row = int(np.clip((0.15 - xy[1]) / 0.30 * 63, 0, 61))

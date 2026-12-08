@@ -11,7 +11,8 @@
                                                저장 정책을 seed마다 한 회차씩 결정적으로 실행
   compare   --baseline CSV --improved CSV --output
                                                같은 조건인지 확인한 뒤 두 결과를 나란히 비교
-  video     --run --seeds ... --output X.mp4   모든 회차를 물리 시간 1:1 영상 하나로 저장
+  video     --run --seeds ... --output X.mp4 [--camera top_view side_view ...]
+                                               모든 회차를 물리 시간 1:1 영상 하나로 저장 (카메라 여러 개면 나란히)
 
 파일 구성
   1. 공통: 경로, 결과 폴더, CSV 쓰기
@@ -635,8 +636,9 @@ def result_text(success: bool, reason) -> str:
 class VideoRecorder:
     """add_tick_callback에 넣는다. 틱마다 env.render() 한 장에 글자를 얹어 바로 영상에 쓴다."""
 
-    def __init__(self, env, output: Path, fps: int, trial_count: int):
+    def __init__(self, env, output: Path, fps: int, trial_count: int, cameras: list[str] | None = None):
         self.env, self.output, self.fps, self.trial_count = env, output, fps, trial_count
+        self.cameras = list(cameras) if cameras else None   # None이면 env 기본 시점(top_view) 한 장
         self.writer = None
         self.frame_shape = None
         self.trial = self.seed = None
@@ -651,12 +653,23 @@ class VideoRecorder:
         if previous:
             self.pending_title.append(f"(previous: {previous})")
 
+    def render_views(self) -> list[np.ndarray]:
+        if self.cameras is None:
+            return [np.ascontiguousarray(self.env.render(), dtype=np.uint8)]
+        views = [np.ascontiguousarray(self.env.render(camera=name), dtype=np.uint8) for name in self.cameras]
+        if len(views) > 1:                        # 나란히 붙일 때는 시점 이름을 아래에 적는다
+            for name, view in zip(self.cameras, views):
+                draw_lines(view, [name], top_left=(8, view.shape[0] - int(30 * max(0.3, view.shape[1] / 1000)) - 16))
+        return views
+
     def __call__(self, record: dict) -> None:
-        frame = np.ascontiguousarray(self.env.render(), dtype=np.uint8)
+        views = self.render_views()
+        frame = views[0]
         if self.writer is None:
             import imageio.v2 as imageio
 
-            self.frame_shape = frame.shape
+            # 카드도 같은 크기여야 하므로 시점을 모두 붙인 크기로 잡는다
+            self.frame_shape = (frame.shape[0], sum(v.shape[1] for v in views), frame.shape[2])
             self.writer = imageio.get_writer(self.output, fps=self.fps, codec="libx264", quality=8)
         if self.pending_title:                    # 회차 첫 프레임(reset 틱 0) 직전에 제목 카드
             self.card(self.pending_title, TITLE_SECONDS)
@@ -669,6 +682,8 @@ class VideoRecorder:
             f"stage: {record.get('stage', '?')}",
             f"result: {status}",
         ])
+        if len(views) > 1:
+            frame = np.ascontiguousarray(np.hstack(views))
         # 제어기가 물리 진행 없이 회차를 끝내면(단계 시간 초과 등) 같은 틱의 기록이 한 번 더 온다.
         # 그 경우 새 프레임을 붙이지 않고 마지막 프레임의 글자만 바꾼다 → 프레임 수 = 틱 + 1 유지.
         tick = record.get("tick")
@@ -700,8 +715,18 @@ class VideoRecorder:
             self.writer.close()
 
 
-def record_video(policy, env, seeds: list[int], output: Path, fps: int) -> dict:
-    recorder = VideoRecorder(env, output, fps, len(seeds))
+def check_cameras(model, cameras: list[str]) -> None:
+    """영상 카메라 이름이 장면에 있는지. 없으면 쓸 수 있는 이름을 알려 주고 중단한다."""
+    import mujoco
+
+    known = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_CAMERA, i) for i in range(model.ncam)]
+    missing = [name for name in cameras if name not in known]
+    if missing:
+        raise SystemExit(f"[video] 장면에 없는 카메라 {missing}. 쓸 수 있는 카메라: {known}")
+
+
+def record_video(policy, env, seeds: list[int], output: Path, fps: int, cameras: list[str] | None = None) -> dict:
+    recorder = VideoRecorder(env, output, fps, len(seeds), cameras)
     env.add_tick_callback(recorder)
     results, frames_per_trial, previous = [], [], None
     try:
@@ -739,10 +764,14 @@ def run_video(args, env_factory, load_policy) -> int:
     policy = load_policy(policy_path)
     env = env_factory(config, config["effective"]["variant"], "rgb_array")
     try:
-        info = record_video(policy, env, list(args.seeds), output, fps)
+        if args.camera and getattr(env, "model", None) is not None:
+            check_cameras(env.model, args.camera)
+        info = record_video(policy, env, list(args.seeds), output, fps, args.camera)
     finally:
         env.close()
-    print(f"[video] {info['successes']}/{info['trials']} 성공, {info['total_frames']} frames @ {fps} fps → {output}")
+    views = " + ".join(args.camera) if args.camera else "top_view"
+    print(f"[video] {info['successes']}/{info['trials']} 성공, {info['total_frames']} frames @ {fps} fps, "
+          f"시점 {views} → {output}")
     return 0
 
 
@@ -822,6 +851,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="evaluate·video: final=학습 마지막 정책, best=학습 중 결정적 선택 정책 (#23)")
     parser.add_argument("--edge-cases", action="store_true",
                         help="evaluate: 시작 영역 경계 배치 8개를 seed 대신 사용")
+    parser.add_argument("--camera", nargs="+",
+                        help="video: 시점 (top_view=실물 카메라 위치, side_view, oblique_view, front_view=손목). "
+                             "여러 개면 나란히 붙인다. 기본 top_view")
     parser.add_argument("--gl", choices=["osmesa", "egl", "glfw"],
                         help=f"video·view 렌더러 (기본 {DEFAULT_GL}: WSL GPU 경로의 검은 잔상 회피)")
     args = parser.parse_args(argv)

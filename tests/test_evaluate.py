@@ -256,6 +256,34 @@ def test_video_replaces_duplicate_final_tick(tmp_path):
     reader.close()
 
 
+def test_video_multiple_cameras_side_by_side(tmp_path, runs_dir, capsys):
+    make_run(tmp_path, "base")
+    out = tmp_path / "two.mp4"
+    assert evaluate.main(["--mode", "video", "--run", "base", "--seeds", "0", "--output", str(out),
+                          "--camera", "top_view", "side_view"],
+                         env_factory=make_fake_env, load_policy=oracle_loader()) == 0
+    reader = imageio.get_reader(str(out))
+    frames = [f for f in reader]
+    reader.close()
+    env = FakePickPlaceEnv(str(tmp_path / "config_small.yaml"))
+    ticks = evaluate.run_trial(env, oracle_loader()(None), 0)[0]["ticks"]
+    single = env.render().shape
+    assert {f.shape[:2] for f in frames} == {(single[0], 2 * single[1])}   # 카드까지 두 시점 폭
+    assert len(frames) == ticks + 1 + 20 * 1 + 20 * 3              # 시점 수와 상관없이 틱당 한 장
+    assert "시점 top_view + side_view" in capsys.readouterr().out
+
+
+def test_video_cameras_exist_in_scene():
+    from learning.env import PickPlaceEnv
+    env = PickPlaceEnv(config_path="config.yaml")
+    try:
+        evaluate.check_cameras(env.model, ["top_view", "side_view", "oblique_view"])
+        with pytest.raises(SystemExit, match="쓸 수 있는 카메라"):
+            evaluate.check_cameras(env.model, ["nope"])
+    finally:
+        env.close()
+
+
 def test_render_modes_default_to_osmesa():
     env = {"MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl"}
     assert evaluate.select_gl_backend("video", None, env) == "osmesa"
