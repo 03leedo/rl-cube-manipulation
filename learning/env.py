@@ -665,6 +665,29 @@ def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) ->
 #   물리 25 step → 다시 측정. dt는 직전 update 이후 실제로 진행한 data.time 차이다.
 
 
+@dataclass(frozen=True)
+class ObservationNoise:
+    """비전 관측 오차 모사 (#7). 제어기·정책이 보는 큐브 위치·yaw에만 더하고 성공 판정은 참값.
+
+    - cube_xy_bias_std_m: 회차마다 한 번 뽑는 XY 치우침 (보정 오차)
+    - cube_xy_std_m:      틱마다 뽑는 XY 흔들림 (검출 지터)
+    - cube_yaw_std_rad:   틱마다 뽑는 yaw 흔들림
+    `training.observation_noise`에 두므로 실물 정책 설정 일치 검사(task·observation·control)와
+    무관하고, 기본형·개선형은 같은 training 설정을 쓴다.
+    """
+    cube_xy_bias_std_m: float = 0.0
+    cube_xy_std_m: float = 0.0
+    cube_yaw_std_rad: float = 0.0
+
+    @classmethod
+    def from_config(cls, config: dict) -> "ObservationNoise":
+        return cls(**{k: float(v) for k, v in ((config.get("training") or {}).get("observation_noise") or {}).items()})
+
+    @property
+    def enabled(self) -> bool:
+        return any(v > 0.0 for v in (self.cube_xy_bias_std_m, self.cube_xy_std_m, self.cube_yaw_std_rad))
+
+
 class PickPlaceEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 20}
 
@@ -681,6 +704,9 @@ class PickPlaceEnv(gym.Env):
         self.variant = variant
         self.reward_config = RewardConfig.from_config(cfg, variant)
         self.success_config = SuccessConfig.from_config(cfg)
+        self.observation_noise = ObservationNoise.from_config(cfg)
+        self._noise_rng = None
+        self._noise_bias = np.zeros(2)
         self.environment_version = ENVIRONMENT_VERSION
         self.observation_version = cfg["observation"]["version"]
 
@@ -749,7 +775,13 @@ class PickPlaceEnv(gym.Env):
         grasped = contacts.fixed_jaw and contacts.moving_jaw and not gripper_open
         bottom = self._tracker.bottom_height(pose)
         status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
+        seen_xyz, seen_yaw = pose.center.copy(), float(pose.yaw)
+        noise = self.observation_noise
+        if noise.enabled:
+            seen_xyz[:2] += self._noise_bias + self._noise_rng.normal(0.0, noise.cube_xy_std_m, 2)
+            seen_yaw = wrap_angle(seen_yaw + float(self._noise_rng.normal(0.0, noise.cube_yaw_std_rad)))
         return {
+            "seen_cube": (seen_xyz, seen_yaw),
             "pose": pose, "contacts": contacts, "gripper_angle": angle,
             "gripper_open": bool(gripper_open), "grasped": bool(grasped),
             "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
@@ -760,8 +792,8 @@ class PickPlaceEnv(gym.Env):
         status = m["status"]
         return ControllerState(
             eef_position_m=tuple(float(v) for v in m["eef"]),
-            cube_position_m=tuple(float(v) for v in m["pose"].center),
-            cube_yaw_rad=float(m["pose"].yaw),
+            cube_position_m=tuple(float(v) for v in m["seen_cube"][0]),
+            cube_yaw_rad=float(m["seen_cube"][1]),
             gripper_yaw_rad=float(m["jaw_yaw"]),
             gripper_open=m["gripper_open"],
             grasped=m["grasped"],
@@ -785,6 +817,11 @@ class PickPlaceEnv(gym.Env):
         if "placement" in options:
             placement = options["placement"]
             x, y, yaw = float(placement["x_m"]), float(placement["y_m"]), float(placement["yaw_rad"])
+        noise = self.observation_noise
+        if noise.enabled:
+            # 노이즈는 배치 3번 추출 뒤 별도 RNG로 → 같은 seed면 배치는 노이즈 유무와 무관하게 같다.
+            self._noise_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
+            self._noise_bias = self._noise_rng.normal(0.0, noise.cube_xy_bias_std_m, 2)
 
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
