@@ -25,6 +25,11 @@
     <geom name="goal_square" type="box" size="0.025 0.025 0.0002"
           pos="0.390 0 -0.0044" rgba="1.0 0.15 0.15 0.35"
           contype="0" conaffinity="0" group="1" />
+    <!-- 영상용 추가 시점 (렌더링만, 물리·관측과 무관). 실물 카메라와 같은 시점은 top_view. -->
+    <camera name="side_view" mode="fixed" pos="0.2800 -0.6578 0.2894"
+            xyaxes="1 0 0 0 0.3420 0.9397" fovy="45" />
+    <camera name="oblique_view" mode="fixed" pos="0.7826 -0.3379 0.3047"
+            xyaxes="0.5736 0.8192 0 -0.3462 0.2424 0.9063" fovy="45" />
     <body name="object_cube" pos="0.300 0.000 0.0081504055">
       <freejoint name="object_cube_free" />
       <geom name="object_cube_geom" type="box" size="0.0125 0.0125 0.0125" mass="0.011" material="object_cube_material" friction="1.10 0.02 0.001" condim="4" />
