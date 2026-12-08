@@ -7,7 +7,7 @@
 모드 (각 모드는 필요한 인자만 검사한다)
   check     --config [--check-success]         환경 API 검사 / 성공 판정 합성 8사례
   view      --config --seed                    초기 장면 Viewer (수동 확인, Q·창 닫기로 종료)
-  evaluate  --run --seeds ... --output [--edge-cases]
+  evaluate  --run --seeds ... --output [--edge-cases] [--policy final|best]
                                                저장 정책을 seed마다 한 회차씩 결정적으로 실행
   compare   --baseline CSV --improved CSV --output
                                                같은 조건인지 확인한 뒤 두 결과를 나란히 비교
@@ -104,10 +104,14 @@ def load_sac(path: Path):
     return SAC.load(str(path), device="cpu")
 
 
-def load_run(run: str) -> tuple[Path, dict]:
+POLICY_FILES = {"final": "policy_final.zip",   # 학습 마지막 Step
+                "best": "policy_best.zip"}     # 학습 중 결정적 선택 평가로 고른 정책 (#23)
+
+
+def load_run(run: str, policy: str = "final") -> tuple[Path, dict]:
     """runs/<run>/의 정책 경로와 학습 때 확정한 설정."""
     run_dir = RUNS_DIR / run
-    policy_path = run_dir / "policy_final.zip"
+    policy_path = run_dir / POLICY_FILES[policy]
     config_path = run_dir / "config_resolved.yaml"
     for path in (policy_path, config_path):
         if not path.exists():
@@ -392,7 +396,7 @@ def evaluate_policy(policy, env, seeds: list[int], output_dir: Path, placements=
 
 
 def run_evaluate(args, env_factory, load_policy) -> int:
-    policy_path, config = load_run(args.run)
+    policy_path, config = load_run(args.run, args.policy)
     effective = config["effective"]
     if args.edge_cases:
         placements = EDGE_CASE_PLACEMENTS
@@ -414,6 +418,7 @@ def run_evaluate(args, env_factory, load_policy) -> int:
         "environment_version": effective.get("environment_version"),
         "observation_version": effective.get("observation_version"),
         "policy": str(policy_path),
+        "policy_kind": args.policy,
         "deterministic": True,
         "edge_cases": bool(args.edge_cases),
         "seeds": seeds,
@@ -441,9 +446,13 @@ def read_trials(path: Path) -> dict[int, dict]:
 
 
 def condition_problems(baseline: dict, improved: dict, baseline_config: dict | None,
-                       improved_config: dict | None) -> list[str]:
+                       improved_config: dict | None, policy_kinds: tuple[str, str] = ("final", "final")
+                       ) -> list[str]:
     """두 결과가 같은 조건에서 나왔는지. 문제가 없으면 빈 목록."""
     problems = []
+    if policy_kinds[0] != policy_kinds[1]:
+        problems.append(f"정책 종류가 다르다: baseline {policy_kinds[0]} / improved {policy_kinds[1]} "
+                        "(같은 선택 규칙의 정책끼리 비교한다)")
     if set(baseline) != set(improved):
         problems.append(f"seed 집합이 다르다: baseline {sorted(baseline)} / improved {sorted(improved)}")
     for seed in sorted(set(baseline) & set(improved)):
@@ -514,7 +523,15 @@ def compare_results(baseline_csv: Path, improved_csv: Path, output_dir_arg: str)
         path = csv_path.parent / "config_resolved.yaml"
         return load_config(path) if path.exists() else None
 
-    problems = condition_problems(baseline, improved, config_next_to(baseline_csv), config_next_to(improved_csv))
+    def policy_kind_next_to(csv_path: Path) -> str:
+        path = csv_path.parent / "summary.json"
+        if not path.exists():
+            return "final"
+        return json.loads(path.read_text(encoding="utf-8")).get("policy_kind", "final")   # #23 이전 결과는 final
+
+    kinds = (policy_kind_next_to(baseline_csv), policy_kind_next_to(improved_csv))
+    problems = condition_problems(baseline, improved, config_next_to(baseline_csv), config_next_to(improved_csv),
+                                  kinds)
     if problems:
         print("[compare] 같은 조건의 결과가 아니라서 비교하지 않는다:")
         for problem in problems:
@@ -537,7 +554,7 @@ def compare_results(baseline_csv: Path, improved_csv: Path, output_dir_arg: str)
              "improved": variant_stats([improved[s] for s in seeds])}
     chosen, reason, warnings = select_model(stats)
     summary = {"baseline_trials": str(baseline_csv), "improved_trials": str(improved_csv), "seeds": seeds,
-               **stats, "selected": chosen, "reason": reason, "warnings": warnings}
+               "policy_kind": kinds[0], **stats, "selected": chosen, "reason": reason, "warnings": warnings}
     write_json(output_dir / "summary.json", summary)
     (output_dir / "comparison.md").write_text(comparison_markdown(rows, stats, chosen, reason, warnings, seeds),
                                                encoding="utf-8")
@@ -710,7 +727,7 @@ def record_video(policy, env, seeds: list[int], output: Path, fps: int) -> dict:
 
 
 def run_video(args, env_factory, load_policy) -> int:
-    policy_path, config = load_run(args.run)
+    policy_path, config = load_run(args.run, args.policy)
     output = resolve_path(args.output)
     if output.suffix != ".mp4":
         raise SystemExit("[video] --output은 .mp4 파일이어야 한다")
@@ -801,6 +818,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--baseline")
     parser.add_argument("--improved")
     parser.add_argument("--output")
+    parser.add_argument("--policy", choices=list(POLICY_FILES), default="final",
+                        help="evaluate·video: final=학습 마지막 정책, best=학습 중 결정적 선택 정책 (#23)")
     parser.add_argument("--edge-cases", action="store_true",
                         help="evaluate: 시작 영역 경계 배치 8개를 seed 대신 사용")
     parser.add_argument("--gl", choices=["osmesa", "egl", "glfw"],

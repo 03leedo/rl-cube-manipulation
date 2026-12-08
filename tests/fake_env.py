@@ -207,8 +207,9 @@ def write_small_config(directory, time_limit_s: float = 1.0, **training) -> str:
 
     config = yaml.safe_load((REPO_ROOT / "config.yaml").read_text(encoding="utf-8"))
     config["task"]["time_limit_s"] = time_limit_s
+    # 정책 선택(#23)은 켜는 테스트에서만 넘긴다 (기본으로 켜면 모든 학습 테스트가 선택 회차를 돈다).
     config["training"].update({"learning_starts": 50, "buffer_size": 1000, "batch_size": 16,
-                               "net_arch": [16, 16], **training})
+                               "net_arch": [16, 16], "policy_selection": None, **training})
     path = directory / "config_small.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return str(path)
