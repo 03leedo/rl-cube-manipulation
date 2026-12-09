@@ -213,11 +213,10 @@ class RobotAdapterTests(unittest.TestCase):
                 self.assertEqual((state.supported, state.lifted), (status.supported, status.lifted))
 
     def test_grasp_distance_is_independent_of_approach_and_requires_jaw_contact_angle(self):
-        self.cfg['real']['grasp_xy_tolerance_m'] = .008
         arm = Arm(self.cfg)
         arm.configure_policy()
         self.q[5] = .20
-        for offset, expected in [(.006, True), (.008, True), (.008001, False)]:
+        for offset, expected in [(.0054, True), (.010, True), (.010001, False)]:
             with self.subTest(offset=offset):
                 cube = dict(self.cube, x_m=self.xyz[0], y_m=self.xyz[1] + offset)
                 self.assertEqual(arm.state(self.xyz, self.q, cube).grasped, expected)
