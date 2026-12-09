@@ -17,8 +17,12 @@ from robot.control import PhaseController
 from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
 
 # 시뮬 gripperframe site와 URDF gripper frame은 축 이름만 다르다(고정 회전). 시뮬 잡는 중심
-# offset [-0.010, 0, 0.0125](접근축 x, 닫힘축 z)를 실물 frame으로 옮긴 값과 jaw 닫힘축.
-SIM_GRASP_CENTER_IN_REAL_FRAME = [-0.0125, 0.0, -0.010]
+# offset [접근축 x, y, 닫힘축 z]를 실물 frame으로 옮기면 [-z, y, x]다. 예: [-0.010, 0, 0.0165] → [-0.0165, 0, -0.010].
+def sim_grasp_center_in_real_frame(cfg):
+    x, y, z = cfg["model"]["grasp_center_offset_m"]
+    return [-z, y, x]
+
+
 SIM_JAW_AXIS_IN_REAL_FRAME = [-1.0, 0.0, 0.0]
 
 
@@ -27,7 +31,7 @@ def setup():
     cfg = load_config("config.yaml")
     real_cfg = copy.deepcopy(cfg)
     real_cfg["real"].update(
-        gripper_frame_to_grasp_center=SIM_GRASP_CENTER_IN_REAL_FRAME,
+        gripper_frame_to_grasp_center=sim_grasp_center_in_real_frame(cfg),
         wrist_yaw_mapping=SIM_JAW_AXIS_IN_REAL_FRAME,
         tool_pitch_rad=1.0, surface_z_m=float(cfg["model"]["surface_z_m"]),
         joint_tolerance_rad=0.05, grasp_gripper_range_rad=[0.03, 0.45],
