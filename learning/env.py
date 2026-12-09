@@ -364,6 +364,29 @@ class IKConfig:
     orientation_weight: float = 0.05  # 수직에서 1 rad 기울기를 위치 몇 m로 볼지
     max_pitch_rad: float = 0.70       # 이보다 기울면 실패 (40도)
     max_position_error_m: float = 0.002
+    # 실물처럼 pitch 하나로 모든 목표를 푸는 모드 (#16). 값은 실물 `real.tool_pitch_rad`와
+    # 같은 정의: shoulder_lift + elbow_flex + wrist_flex (rad). 접근축이 수직 아래면 π/2,
+    # 바깥으로 θ만큼 기울면 π/2 - θ. None이면 위치마다 가장 작은 기울기를 찾는다(기존 방식).
+    fixed_joint_pitch_rad: float | None = None
+    # 반경(base_link 원점에서 목표까지 XY 거리)에 따라 pitch를 선형 보간하는 모드.
+    # {radius_m: [r0, r1, ...], joint_pitch_rad: [p0, p1, ...], height_slope_rad_per_m, reference_height_m}.
+    # 범위 밖은 끝값. 실물 IK도
+    # `solve(q, xyz, pitch, roll)`에 목표마다 다른 pitch를 줄 수 있어 같은 규칙을 쓸 수 있다.
+    joint_pitch_schedule: dict | None = None
+    joint_pitch_tolerance_rad: float = 0.01
+
+    def joint_pitch_for(self, target_base_xyz) -> float | None:
+        """이 목표에서 쓸 관절 합 pitch. 둘 다 없으면 None (가변 방식)."""
+        if self.fixed_joint_pitch_rad is not None:
+            return float(self.fixed_joint_pitch_rad)
+        if self.joint_pitch_schedule:
+            schedule = self.joint_pitch_schedule
+            radius = float(np.hypot(target_base_xyz[0], target_base_xyz[1]))
+            pitch = float(np.interp(radius, schedule["radius_m"], schedule["joint_pitch_rad"]))
+            # 높을수록 더 기울여야 닿는다: reference_height_m보다 1 m 높으면 slope rad만큼 관절 합을 줄인다.
+            slope = float(schedule.get("height_slope_rad_per_m", 0.0))
+            return pitch - slope * (float(target_base_xyz[2]) - float(schedule.get("reference_height_m", 0.0)))
+        return None
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "IKConfig":
@@ -464,14 +487,29 @@ class SimRobot:
         target = self.base_to_world(target_base_xyz)
         down = self._base_rotation() @ DOWN
         start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
+        joint_pitch = cfg.joint_pitch_for(target_base_xyz)
+        if joint_pitch is not None:
+            return self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
         joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
         joints = self._solve_pose(target, down, roll, joints, 0.0, cfg.position_iterations)
         pos_err, pitch = self._pose_error(target, down)
         ok = pos_err <= cfg.max_position_error_m and pitch <= cfg.max_pitch_rad
         return IKResult(joints, pos_err, pitch, ok)
 
+    def _solve_fixed_pitch(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
+                           start: np.ndarray, joint_pitch: float) -> IKResult:
+        """위치 XYZ + (lift + elbow + wrist_flex = joint_pitch) 4식을 관절 4개로 푼다 (실물 IK와 같은 조건)."""
+        cfg = self.ik_config
+        joints = self._solve_pose(target_world, down_world, roll, start, 0.0,
+                                  cfg.iterations + cfg.position_iterations, joint_pitch=joint_pitch)
+        pos_err, pitch = self._pose_error(target_world, down_world)
+        pitch_err = abs(float(joints[1:4].sum()) - joint_pitch)
+        ok = pos_err <= cfg.max_position_error_m and pitch_err <= cfg.joint_pitch_tolerance_rad
+        return IKResult(joints, pos_err, pitch, ok)
+
     def _solve_pose(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
-                    start: np.ndarray, weight: float, iterations: int) -> np.ndarray:
+                    start: np.ndarray, weight: float, iterations: int,
+                    joint_pitch: float | None = None) -> np.ndarray:
         """gripperframe 위치(+ weight만큼 접근축 수직)에 대한 감쇠 최소제곱 IK.
 
         기구학만 필요하므로 mj_kinematics + mj_comPos를 쓴다 (충돌 계산 생략).
@@ -489,10 +527,18 @@ class SimRobot:
             mj.mj_kinematics(m, d)
             mj.mj_comPos(m, d)
             e_pos = target_world - d.site_xpos[self.grip_site]
-            if weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
+            if joint_pitch is not None:
+                e_sum = joint_pitch - float(d.qpos[self.qpos_adr[1:4]].sum())
+                if np.linalg.norm(e_pos) < 1e-4 and abs(e_sum) < 1e-4:
+                    break
+            elif weight == 0.0 and np.linalg.norm(e_pos) < 1e-4:
                 break
             mj.mj_jacSite(m, d, jacp, jacr, self.grip_site)
-            if weight > 0.0:
+            if joint_pitch is not None:
+                # 관절 합 제약: d(sum)/dq = [0, 1, 1, 1]. 위치 1 m ~ 관절 합 1 rad 비중
+                jac = np.vstack((jacp[:, dofs], np.array([[0.0, 1.0, 1.0, 1.0]])))
+                err = np.concatenate((e_pos, [e_sum]))
+            elif weight > 0.0:
                 a = d.site_xmat[self.grip_site].reshape(3, 3)[:, 0]
                 b = down_world                                   # np.cross보다 빠른 직접 계산
                 e_rot = np.array((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]))
@@ -619,6 +665,29 @@ def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) ->
 #   물리 25 step → 다시 측정. dt는 직전 update 이후 실제로 진행한 data.time 차이다.
 
 
+@dataclass(frozen=True)
+class ObservationNoise:
+    """비전 관측 오차 모사 (#7). 제어기·정책이 보는 큐브 위치·yaw에만 더하고 성공 판정은 참값.
+
+    - cube_xy_bias_std_m: 회차마다 한 번 뽑는 XY 치우침 (보정 오차)
+    - cube_xy_std_m:      틱마다 뽑는 XY 흔들림 (검출 지터)
+    - cube_yaw_std_rad:   틱마다 뽑는 yaw 흔들림
+    `training.observation_noise`에 두므로 실물 정책 설정 일치 검사(task·observation·control)와
+    무관하고, 기본형·개선형은 같은 training 설정을 쓴다.
+    """
+    cube_xy_bias_std_m: float = 0.0
+    cube_xy_std_m: float = 0.0
+    cube_yaw_std_rad: float = 0.0
+
+    @classmethod
+    def from_config(cls, config: dict) -> "ObservationNoise":
+        return cls(**{k: float(v) for k, v in ((config.get("training") or {}).get("observation_noise") or {}).items()})
+
+    @property
+    def enabled(self) -> bool:
+        return any(v > 0.0 for v in (self.cube_xy_bias_std_m, self.cube_xy_std_m, self.cube_yaw_std_rad))
+
+
 class PickPlaceEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 20}
 
@@ -635,6 +704,9 @@ class PickPlaceEnv(gym.Env):
         self.variant = variant
         self.reward_config = RewardConfig.from_config(cfg, variant)
         self.success_config = SuccessConfig.from_config(cfg)
+        self.observation_noise = ObservationNoise.from_config(cfg)
+        self._noise_rng = None
+        self._noise_bias = np.zeros(2)
         self.environment_version = ENVIRONMENT_VERSION
         self.observation_version = cfg["observation"]["version"]
 
@@ -703,7 +775,13 @@ class PickPlaceEnv(gym.Env):
         grasped = contacts.fixed_jaw and contacts.moving_jaw and not gripper_open
         bottom = self._tracker.bottom_height(pose)
         status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
+        seen_xyz, seen_yaw = pose.center.copy(), float(pose.yaw)
+        noise = self.observation_noise
+        if noise.enabled:
+            seen_xyz[:2] += self._noise_bias + self._noise_rng.normal(0.0, noise.cube_xy_std_m, 2)
+            seen_yaw = wrap_angle(seen_yaw + float(self._noise_rng.normal(0.0, noise.cube_yaw_std_rad)))
         return {
+            "seen_cube": (seen_xyz, seen_yaw),
             "pose": pose, "contacts": contacts, "gripper_angle": angle,
             "gripper_open": bool(gripper_open), "grasped": bool(grasped),
             "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
@@ -714,8 +792,8 @@ class PickPlaceEnv(gym.Env):
         status = m["status"]
         return ControllerState(
             eef_position_m=tuple(float(v) for v in m["eef"]),
-            cube_position_m=tuple(float(v) for v in m["pose"].center),
-            cube_yaw_rad=float(m["pose"].yaw),
+            cube_position_m=tuple(float(v) for v in m["seen_cube"][0]),
+            cube_yaw_rad=float(m["seen_cube"][1]),
             gripper_yaw_rad=float(m["jaw_yaw"]),
             gripper_open=m["gripper_open"],
             grasped=m["grasped"],
@@ -739,6 +817,11 @@ class PickPlaceEnv(gym.Env):
         if "placement" in options:
             placement = options["placement"]
             x, y, yaw = float(placement["x_m"]), float(placement["y_m"]), float(placement["yaw_rad"])
+        noise = self.observation_noise
+        if noise.enabled:
+            # 노이즈는 배치 3번 추출 뒤 별도 RNG로 → 같은 seed면 배치는 노이즈 유무와 무관하게 같다.
+            self._noise_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
+            self._noise_bias = self._noise_rng.normal(0.0, noise.cube_xy_bias_std_m, 2)
 
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
@@ -832,6 +915,9 @@ class PickPlaceEnv(gym.Env):
         for i in range(1, self.frame_skip + 1):
             self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
             self._mj.mj_step(self.model, self.data)
+        # mj_step 뒤의 site 위치·접촉은 마지막 스텝 시작 때 값이다(2 ms 늦음, 최대 0.8 mm).
+        # 실물은 현재 관절값의 FK를 쓰므로 측정 전에 현재 상태로 다시 계산한다 (#18).
+        self._mj.mj_forward(self.model, self.data)
         self._ticks += 1
         after = self._measure()
         self._measured = after

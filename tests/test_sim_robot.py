@@ -62,3 +62,34 @@ def test_roll_to_align_turns_jaw_axis(robot):
         robot.set_pose(q)
         mujoco.mj_forward(robot.model, robot.data)
         assert abs(wrap_angle(robot.jaw_yaw() - desired, np.pi / 2)) < 0.02
+
+
+
+def test_fixed_joint_pitch_mode_keeps_joint_sum_and_reaches_target():
+    """#16: 실물과 같은 고정 pitch(관절 합)로 풀면 관절 합이 유지되고 위치도 맞는다."""
+    import dataclasses
+    from learning.env import PickPlaceEnv
+
+    env = PickPlaceEnv("config.yaml")
+    env.reset(seed=0)
+    robot = env.robot
+    fixed = np.pi / 2 - np.radians(32.0)
+    robot.ik_config = dataclasses.replace(robot.ik_config, fixed_joint_pitch_rad=fixed)
+    for target in ([0.30, 0.0, 0.06], [0.39, 0.0, 0.016]):
+        result = robot.solve_ik(np.array(target), 0.0)
+        assert result.ok, target
+        assert abs(result.joints[1:4].sum() - fixed) < 0.01
+        assert abs(np.degrees(result.pitch) - 32.0) < 1.0
+    env.close()
+
+
+
+def test_joint_pitch_schedule_interpolates_radius_and_height():
+    """#16: 반경·높이 규칙. 범위 밖은 끝값, 높을수록 관절 합이 작아진다(더 기울어짐)."""
+    cfg = IKConfig(joint_pitch_schedule={"radius_m": [0.28, 0.39], "joint_pitch_rad": [1.5, 1.0],
+                                         "height_slope_rad_per_m": 2.0, "reference_height_m": 0.016})
+    assert cfg.joint_pitch_for([0.20, 0.0, 0.016]) == pytest.approx(1.5)
+    assert cfg.joint_pitch_for([0.39, 0.0, 0.016]) == pytest.approx(1.0)
+    assert cfg.joint_pitch_for([0.0, 0.335, 0.016]) == pytest.approx(1.25)
+    assert cfg.joint_pitch_for([0.39, 0.0, 0.066]) == pytest.approx(0.9)
+    assert IKConfig().joint_pitch_for([0.3, 0.0, 0.0]) is None

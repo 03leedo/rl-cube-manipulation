@@ -2,6 +2,7 @@
 
 import csv
 import json
+from pathlib import Path
 import imageio.v2 as imageio
 import numpy as np
 import pytest
@@ -233,7 +234,9 @@ def test_video_has_one_frame_per_tick_plus_cards(tmp_path, runs_dir, capsys):
     assert reader.count_frames() == expected
     assert reader.get_meta_data()["fps"] == fps
     reader.close()
-    assert "2/2 성공" in capsys.readouterr().out
+    out_text = capsys.readouterr().out
+    assert "2/2 성공" in out_text
+    assert "시점 side_view + oblique_view" in out_text          # 기본 시점 두 개 (#29)
 
 
 def test_video_replaces_duplicate_final_tick(tmp_path):
@@ -255,6 +258,48 @@ def test_video_replaces_duplicate_final_tick(tmp_path):
     reader.close()
 
 
+def test_video_multiple_cameras_side_by_side(tmp_path, runs_dir, capsys):
+    make_run(tmp_path, "base")
+    out = tmp_path / "two.mp4"
+    assert evaluate.main(["--mode", "video", "--run", "base", "--seeds", "0", "--output", str(out),
+                          "--camera", "top_view", "side_view"],
+                         env_factory=make_fake_env, load_policy=oracle_loader()) == 0
+    reader = imageio.get_reader(str(out))
+    frames = [f for f in reader]
+    reader.close()
+    env = FakePickPlaceEnv(str(tmp_path / "config_small.yaml"))
+    ticks = evaluate.run_trial(env, oracle_loader()(None), 0)[0]["ticks"]
+    single = env.render().shape
+    assert {f.shape[:2] for f in frames} == {(single[0], 2 * single[1])}   # 카드까지 두 시점 폭
+    assert len(frames) == ticks + 1 + 20 * 1 + 20 * 3              # 시점 수와 상관없이 틱당 한 장
+    assert "시점 top_view + side_view" in capsys.readouterr().out
+
+
+def test_video_single_camera_option(tmp_path, runs_dir, capsys):
+    make_run(tmp_path, "base")
+    out = tmp_path / "top.mp4"
+    assert evaluate.main(["--mode", "video", "--run", "base", "--seeds", "0", "--output", str(out),
+                          "--camera", "top_view"], env_factory=make_fake_env, load_policy=oracle_loader()) == 0
+    reader = imageio.get_reader(str(out))
+    width = reader.get_data(0).shape[1]
+    reader.close()
+    env = FakePickPlaceEnv(str(tmp_path / "config_small.yaml"))
+    env.reset(seed=0)
+    assert width == env.render().shape[1]                       # 한 시점이면 원래 폭
+    assert "시점 top_view " in capsys.readouterr().out
+
+
+def test_video_cameras_exist_in_scene():
+    from learning.env import PickPlaceEnv
+    env = PickPlaceEnv(config_path="config.yaml")
+    try:
+        evaluate.check_cameras(env.model, ["top_view", "side_view", "oblique_view"])
+        with pytest.raises(SystemExit, match="쓸 수 있는 카메라"):
+            evaluate.check_cameras(env.model, ["nope"])
+    finally:
+        env.close()
+
+
 def test_render_modes_default_to_osmesa():
     env = {"MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl"}
     assert evaluate.select_gl_backend("video", None, env) == "osmesa"
@@ -264,3 +309,42 @@ def test_render_modes_default_to_osmesa():
     untouched = {"MUJOCO_GL": "egl"}
     assert evaluate.select_gl_backend("evaluate", None, untouched) is None
     assert untouched == {"MUJOCO_GL": "egl"}
+
+
+# --- --policy final|best (#23) ---------------------------------------------------
+
+def test_evaluate_policy_best_loads_best_file_and_compare_refuses_mixed(tmp_path, runs_dir):
+    selection = {"every_steps": 30, "start_steps": 30, "seed_start": 200, "episodes": 2}
+    for name, variant in (("base", "baseline"), ("smooth", "smooth")):
+        config_path = write_small_config(tmp_path, time_limit_s=1.0, policy_selection=selection)
+        train.main(["--config", config_path, "--variant", variant, "--run-name", name,
+                    "--steps", "60", "--seed", "1"], env_factory=make_fake_env)
+    loaded = []
+
+    def loader(path):
+        loaded.append(Path(path).name)
+        return oracle_loader()(path)
+
+    outputs = {}
+    for run, kind in (("base", "best"), ("smooth", "final")):
+        out = tmp_path / f"eval_{run}"
+        assert evaluate.main(["--mode", "evaluate", "--run", run, "--policy", kind, "--seeds", "0", "1",
+                              "--output", str(out)], env_factory=make_fake_env, load_policy=loader) == 0
+        outputs[run] = out
+    assert loaded == ["policy_best.zip", "policy_final.zip"]
+    assert json.loads((outputs["base"] / "summary.json").read_text())["policy_kind"] == "best"
+
+    assert compare(outputs, tmp_path / "cmp_mixed") == 2          # best 대 final은 비교하지 않는다
+    out = tmp_path / "eval_smooth_best"
+    evaluate.main(["--mode", "evaluate", "--run", "smooth", "--policy", "best", "--seeds", "0", "1",
+                   "--output", str(out)], env_factory=make_fake_env, load_policy=loader)
+    outputs["smooth"] = out
+    assert compare(outputs, tmp_path / "cmp_best") == 0
+    assert json.loads((tmp_path / "cmp_best" / "summary.json").read_text())["policy_kind"] == "best"
+
+
+def test_evaluate_policy_best_missing_file_exits(tmp_path, runs_dir):
+    make_run(tmp_path, "base")                       # 선택 없이 학습 → policy_best.zip 없음
+    with pytest.raises(SystemExit, match="policy_best.zip"):
+        evaluate.main(["--mode", "evaluate", "--run", "base", "--policy", "best", "--seeds", "0",
+                       "--output", str(tmp_path / "e")], env_factory=make_fake_env, load_policy=oracle_loader())
