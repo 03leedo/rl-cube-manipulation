@@ -193,11 +193,41 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(controller.previous_action_xy, (0, 0))
         self.assertEqual(controller.phase, Phase.APPROACH)
 
+    def to_transport(self, controller):
+        for expected, obs in [
+            (Phase.ALIGN_DESCEND, state(eef_position_m=(0.30, 0.0, 0.12))),
+            (Phase.CLOSE, state(eef_position_m=(0.30, 0.0, 0.02))),
+            (Phase.LIFT, state(eef_position_m=(0.30, 0.0, 0.02), gripper_open=False, grasped=True)),
+            (Phase.TRANSPORT, state(eef_position_m=(0.30, 0.0, 0.18), gripper_open=False, grasped=True, lifted=True))]:
+            self.assertEqual(controller.update(obs, (1, -1), 0.05)[1], expected)
+        return state(eef_position_m=(0.32, 0.0, 0.18), gripper_open=False, grasped=True, lifted=True)
+
+    def test_transport_action_smoothing_filters_only_transport(self):
+        # 운반 단계만 a*직전 + (1-a)*정책 (#37). 운반 진입 직후 직전 행동은 0.
+        controller = PhaseController(config(transport_action_smoothing=0.5))
+        command, _ = controller.update(state(), (1.0, -0.5), 0)
+        self.assertEqual(command.applied_action_xy, (1.0, -0.5))   # APPROACH는 그대로
+        controller.reset()
+        carried = self.to_transport(controller)
+        applied = [controller.update(carried, (1.0, -1.0), 0.05)[0].applied_action_xy for _ in range(3)]
+        for got, want in zip(applied, [(0.5, -0.5), (0.75, -0.75), (0.875, -0.875)]):
+            self.assertAlmostEqual(got[0], want[0]); self.assertAlmostEqual(got[1], want[1])
+        command = controller.update(carried, (-1.0, 1.0), 0.05)[0]
+        self.assertAlmostEqual(command.applied_action_xy[0], -0.0625)   # 급반전도 완만하게
+        self.assertAlmostEqual(command.target_position_m[0], 0.32 - 0.0625 * 0.01)
+        self.assertEqual(controller.previous_action_xy, command.applied_action_xy)
+
+    def test_transport_action_smoothing_off_by_default(self):
+        controller = PhaseController(config())
+        carried = self.to_transport(controller)
+        self.assertEqual(controller.update(carried, (1.0, -1.0), 0.05)[0].applied_action_xy, (1.0, -1.0))
+
     def test_rejects_invalid_numbers_shapes_and_settings(self):
         for changes in ({'action_scale_xy_m': None}, {'xy_tolerance_m': 0},
                         {'phase_timeout_s': float('nan')}, {'hold_time_s': 31},
                         {'approach_height_m': 0.02}, {'goal_center_xy_m': [0.39]},
-                        {'transport_height_m': 0.01}, {'yaw_tolerance_rad': math.pi/4}):
+                        {'transport_height_m': 0.01}, {'yaw_tolerance_rad': math.pi/4},
+                        {'transport_action_smoothing': 1.0}, {'transport_action_smoothing': -0.1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 config(**changes)
         for action, dt in (((math.nan, 0), 0), ((0,), 0), ((0, 0), -1), ((0, 0), math.inf)):
@@ -216,6 +246,9 @@ class PhaseControllerTests(unittest.TestCase):
             'task': {'goal_center_xy_m': [0.39, 0]},
             'observation': {'stage_order': list(PHASE_NAMES)}}
         self.assertEqual(PhaseController(data).config, cfg)
+        data['control']['transport_action_smoothing'] = 0.5
+        self.assertEqual(PhaseController(data).config.transport_action_smoothing, 0.5)
+        del data['control']['transport_action_smoothing']
         data['observation']['stage_order'].reverse()
         with self.assertRaises(ValueError):
             PhaseController(data)

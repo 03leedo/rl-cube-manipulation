@@ -68,6 +68,9 @@ class ControllerConfig:
     # 밀리는 거리를 보정한다 (시뮬 측정값, 실물은 점검 후 확정. 기본 0 = 보정 없음).
     place_offset_xy_m: tuple = (0.0, 0.0)
     yaw_tolerance_rad: float = 0.10
+    # 운반(TRANSPORT) 단계 행동의 1차 저역통과 계수 a. 적용 행동 = a*직전 + (1-a)*정책.
+    # 큐브를 잡은 채 가속·급제동이 반복되는 떨림을 줄인다 (#37). 0이면 필터 없음.
+    transport_action_smoothing: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -82,6 +85,8 @@ class ControllerConfig:
                      'yaw_tolerance_rad', 'phase_timeout_s', 'time_limit_s', 'hold_time_s'):
             if getattr(self, name) <= 0:
                 raise ValueError(f'{name} must be positive')
+        if not 0.0 <= self.transport_action_smoothing < 1.0:
+            raise ValueError('transport_action_smoothing must be in [0, 1)')
         if self.yaw_tolerance_rad >= math.pi / 4:
             raise ValueError('yaw_tolerance_rad must be smaller than pi/4')
         if self.approach_height_m <= self.grasp_height_m + self.z_tolerance_m:
@@ -100,7 +105,7 @@ class ControllerConfig:
         required = ('action_scale_xy_m', 'approach_height_m', 'grasp_height_m',
                     'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
         values = {key: control[key] for key in required}
-        for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m'):
+        for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -323,6 +328,11 @@ class PhaseController:
 
         use_policy = self.policy_active and self.phase == phase
         applied = action if use_policy else (0.0, 0.0)
+        smoothing = cfg.transport_action_smoothing
+        if use_policy and self.phase == Phase.TRANSPORT and smoothing > 0.0:
+            # 운반 시작 틱의 직전 행동은 0이므로 출발도 완만해진다.
+            applied = tuple(smoothing * p + (1.0 - smoothing) * a
+                            for p, a in zip(self.previous_action_xy, applied))
         xy = self.goal_xy(state)
         if self.policy_active:
             xy = tuple(state.eef_position_m[i] + applied[i] * cfg.action_scale_xy_m for i in range(2))
