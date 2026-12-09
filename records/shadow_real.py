@@ -22,7 +22,8 @@ run = Path(sys.argv[1]); N = int(sys.argv[2]); tol = float(sys.argv[3])
 cfg = load_config(run / "config_resolved.yaml")
 real_cfg = copy.deepcopy(cfg)
 real_cfg["real"].update(
-    gripper_frame_to_grasp_center=[-0.0125, 0.0, -0.010],   # 시뮬 offset을 실물 gripper frame으로 (frame_map.py)
+    gripper_frame_to_grasp_center=[-cfg["model"]["grasp_center_offset_m"][2], cfg["model"]["grasp_center_offset_m"][1],
+                                   cfg["model"]["grasp_center_offset_m"][0]],   # 시뮬 offset [x,y,z] → 실물 frame [-z,y,x]
     wrist_yaw_mapping=[-1.0, 0.0, 0.0],                     # 시뮬 jaw 닫힘축 (+Z) → 실물 frame
     tool_pitch_rad=1.0, surface_z_m=float(cfg["model"]["surface_z_m"]),
     joint_tolerance_rad=0.05, grasp_gripper_range_rad=[0.03, 0.45],
