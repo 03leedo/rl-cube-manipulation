@@ -14,7 +14,7 @@
 
 ## 1. 실습 시작 · 두 기기의 코드와 환경 확인
 
-PC에서는 수업용 WSL Ubuntu, Jetson에서는 6·7주차에 사용한 계정의 터미널을 연다. 아래 명령은 각 계정의 홈에서 일반 권한으로 실행한다. 두 기기의 `sudo` 권한은 미확인이다.
+이 문서에서 **PC**는 실습실의 Windows PC를 가리킨다. PowerShell은 그 PC의 Windows에서, WSL 명령은 같은 PC의 수업용 Ubuntu에서 실행한다. **Jetson** 명령은 로봇팔과 카메라가 연결된 Jetson의 6·7주차 실습 계정에서 실행한다. 아래 절차는 일반 계정 권한을 기준으로 한다.
 
 ### 1.1 PC · 어떤 Ubuntu를 열지 확인
 
@@ -128,13 +128,18 @@ fi
 ls vision/week07_vision_control/package.xml
 ```
 
-패키지가 표시되면 바로 아래 **Jetson 비전 환경 확인**으로 간다. 파일이 없을 때만 **7주차 자료가 있는 PC의 WSL**에서 다음 명령으로 수업 자료를 전송한다. 첫 줄은 동헌 PC 기준 경로다. Jetson에서 `whoami`와 `hostname -I`로 확인한 계정과 IP를 입력한다.
+패키지가 표시되면 **Jetson 비전 환경 확인**으로 간다. Jetson에 패키지가 없으면 **실습 PC**에서 강의자료의 7주차 제공 파일을 내려받아 압축을 푼다. 탐색기에서 `practice.md`와 `source_code`가 함께 보이는 폴더를 열고 주소 표시줄의 경로를 복사한다. 아래 명령은 **실습 PC의 WSL 터미널**에서 실행한다. Jetson 계정과 IP는 Jetson 터미널에서 `whoami`와 `hostname -I`로 확인한다.
 
 ```bash
-week7_dir='/mnt/c/Users/KWAKDONGHEON/Desktop/3학년2학기/.임베디드시스템설계및실험/7주차 제공파일/7주차 제공파일'
-read -rp 'Jetson 접속 주소 (계정@IP): ' jetson_host
-ssh "$jetson_host" 'mkdir -p ~/term_project_wen/imports/week07'
-scp -r "$week7_dir/practice.md" "$week7_dir/source_code" "${jetson_host}:~/term_project_wen/imports/week07/"
+(
+  set -e
+  read -rp '실습 PC에서 압축을 푼 7주차 폴더의 Windows 경로: ' week7_windows
+  week7_dir=$(wslpath -u "$week7_windows")
+  ls "$week7_dir/practice.md" "$week7_dir/source_code/week07_vision_control/package.xml"
+  read -rp 'Jetson 접속 주소 (계정@IP): ' jetson_host
+  ssh "$jetson_host" 'mkdir -p ~/term_project_wen/imports/week07'
+  scp -r "$week7_dir/practice.md" "$week7_dir/source_code" "${jetson_host}:~/term_project_wen/imports/week07/"
+)
 ```
 
 전송한 경우에만 **Jetson**에서 다음을 실행한다.
@@ -165,7 +170,44 @@ ros2 pkg prefix week07_vision_control
 python3 -c "from week07_vision_control.vision_common import load_model; from cv_bridge import CvBridge; print('vision package OK')"
 ```
 
-마지막으로 박한별의 **팀 학습 결과**인 `vision_pose_best.pt`와 같은 파일명의 `vision_pose_best.vision.json`을 Jetson의 `~/term_project_wen/vision/week07_vision_control/models/`에 함께 둔다. 3절에서 `vision.model_path`는 `vision/week07_vision_control/models/vision_pose_best.pt`, `vision.target_class`는 실제 배정 클래스 이름으로 설정한다. 제공 자료의 `yolo11n-pose.pt`는 학습 시작용 가중치다.
+**팀 YOLO 모델 확인 · Jetson.** 7주차 수업 패키지와 팀이 학습한 검출 모델은 별도다. 먼저 실제로 사용할 두 파일이 있는지 확인한다.
+
+```bash
+model_dest="$HOME/term_project_wen/vision/week07_vision_control/models"
+ls -l "$model_dest/vision_pose_best.pt" "$model_dest/vision_pose_best.vision.json"
+```
+
+두 파일이 모두 보이면 1.5절로 간다. 없으면 팀의 7주차 학습 결과에서 같은 모델의 두 파일을 준비한다. 결과가 **실습 PC**에 있을 때는 탐색기에서 두 파일이 든 폴더를 열고 주소를 복사한 뒤, **실습 PC의 WSL**에서 다음을 실행한다.
+
+```bash
+(
+  set -e
+  read -rp '실습 PC에서 팀 YOLO 모델이 든 폴더의 Windows 경로: ' model_windows
+  model_dir=$(wslpath -u "$model_windows")
+  ls "$model_dir/vision_pose_best.pt" "$model_dir/vision_pose_best.vision.json"
+  read -rp 'Jetson 접속 주소 (계정@IP): ' jetson_host
+  ssh "$jetson_host" 'mkdir -p ~/term_project_wen/imports/team-model'
+  scp "$model_dir/vision_pose_best.pt" "$model_dir/vision_pose_best.vision.json" \
+    "${jetson_host}:~/term_project_wen/imports/team-model/"
+)
+```
+
+**Jetson**에서 두 파일을 설치한다. 실습 PC에서 전송했다면 아래 입력에서 Enter를 누른다. 팀 모델이 이미 Jetson의 다른 폴더에 있으면 그 폴더의 절대 경로를 입력한다.
+
+```bash
+(
+  set -e
+  read -rp 'Jetson 모델 원본 폴더 (전송한 경우 Enter): ' model_src
+  model_src=${model_src:-"$HOME/term_project_wen/imports/team-model"}
+  model_dest="$HOME/term_project_wen/vision/week07_vision_control/models"
+  ls "$model_src/vision_pose_best.pt" "$model_src/vision_pose_best.vision.json"
+  mkdir -p "$model_dest"
+  cp -i "$model_src/vision_pose_best.pt" "$model_src/vision_pose_best.vision.json" "$model_dest/"
+  ls -l "$model_dest/vision_pose_best.pt" "$model_dest/vision_pose_best.vision.json"
+)
+```
+
+3절에서 Jetson의 `config.yaml`에 `vision.model_path`를 `vision/week07_vision_control/models/vision_pose_best.pt`로, `vision.target_class`를 실제 배정 클래스 이름으로 설정한다. 제공 자료의 `yolo11n-pose.pt`는 학습 시작용 가중치다.
 
 ### 1.5 실습 당일 · 새 터미널 열 때마다
 
