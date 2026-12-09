@@ -1,3 +1,5 @@
+# 실물 시험용 임시 정책: 운반 필터 0.5를 켜고 학습한 smooth seed 12 policy_best (run filt_smooth_s12, #37).
+# 공식 seed 10/10, 경계 8/8, 개발 30/30 (records/filter_retrain.md). 실측값 반영 후 최종 학습으로 교체한다.
 task:
   frame_id: base_link
   cube_size_m: 0.025
@@ -34,7 +36,7 @@ model:
   grasp_center_offset_m:
   - -0.01
   - 0.0
-  - 0.0125
+  - 0.0165  # 학습은 0.0125. 0.0165에서 재학습 없이 재검증 (#39: 개발 30/30, 경계 8/8, 마찰 0.5배 30/30)
   ik:
     iterations: 40
     position_iterations: 15
@@ -68,14 +70,12 @@ control:
   z_tolerance_m: 0.004
   yaw_tolerance_rad: 0.1
   phase_timeout_s: 10.0
-  place_offset_xy_m:
-  - -0.011
+  place_offset_xy_m:  # 학습은 -0.011. 잡는 중심 offset 변경(#39)에 맞춰 -0.008
+  - -0.008
   - 0.0
+  transport_action_smoothing: 0.5
   gripper_open_rad: 0.6
   gripper_closed_rad: 0.0
-  # 이 정책은 필터 0으로 학습했다. 배포 시 0.5를 켠 상태로 시뮬 재검증해 성공 유지 확인 (#37,
-  # 개발 seed 30/30, 경계 8/8, 마찰 0.5배 30/30). 필터를 켠 채 재학습한 정책으로 교체 예정.
-  transport_action_smoothing: 0.5
 training:
   algorithm: SAC
   policy: MlpPolicy
@@ -131,7 +131,7 @@ real:
   tool_pitch_rad: null
   joint_tolerance_rad: null
   grasp_gripper_range_rad: null
-  grasp_xy_tolerance_m: 0.004
+  grasp_xy_tolerance_m: 0.01
   surface_z_m: null
   top_face_height_calibration: null
   manual_step_limit_m: null
@@ -143,11 +143,11 @@ real:
   wrist_roll_topic: /g15/wrist_roll_target
   start_service: /g15/start
   status_topic: /g15/status
-_source: /home/user/term_project/config.yaml
+_source: /home/user/term_project_wt/main/config.yaml
 effective:
   variant: smooth
   steps: 60000
-  seed: 15
+  seed: 12
   device: cpu
   threads: 1
   environment_version: g15_pickplace_macro_v1
@@ -173,12 +173,12 @@ effective:
     - 200
     - 219
     episodes: 20
-  git_commit: 2524248fd81d13325de2430dc8223b0499f2d248
-  git_dirty: true
+  git_commit: 8bec6b850960f47c24b3822326c1a1c7a5e8e3d4
+  git_dirty: false
   packages:
     stable_baselines3: 2.9.2
     torch: 2.9.1+cpu
     gymnasium: 1.3.0
     mujoco: 3.11.0
     numpy: 1.26.4
-  created_at: '2026-12-08T02:31:46+00:00'
+  created_at: '2026-12-09T11:31:24+00:00'
