@@ -29,14 +29,24 @@ def positive(value, name):
     return value
 
 
-def cube_packet(data, last_seq, last_stamp):
+def cube_packet(data, last_seq, last_stamp, last_session=None, retired_sessions=None):
     packet = json.loads(data)
     if not isinstance(packet, dict) or packet.get('valid') is not True or packet.get('frame_id') != 'base_link':
         raise ValueError('invalid cube observation')
     seq = packet['seq']
     stamp = _number(packet['capture_stamp_sec'], 'capture_stamp_sec')
     packet['capture_stamp_sec'] = stamp
-    if type(seq) is not int or seq <= last_seq or stamp <= last_stamp or stamp < 0:
+    session = packet.get('session_id')
+    if 'session_id' in packet and (not isinstance(session, str) or not session):
+        raise ValueError('invalid cube publisher session')
+    if ((retired_sessions is not None and session in retired_sessions)
+            or (session is None and last_session is not None)):
+        raise ValueError('inactive cube publisher session')
+    if type(seq) is not int or seq < 0 or stamp <= last_stamp or stamp < 0:
+        raise ValueError('repeated or out-of-order cube observation')
+    # Without a session history the caller can only verify the original increasing sequence.
+    restart = retired_sessions is not None and session is not None and session != last_session
+    if not restart and seq <= last_seq:
         raise ValueError('repeated or out-of-order cube observation')
     for name in ('x_m', 'y_m', 'yaw_rad', 'confidence'):
         packet[name] = _number(packet[name], name)

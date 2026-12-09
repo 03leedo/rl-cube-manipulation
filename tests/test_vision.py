@@ -46,8 +46,11 @@ class CalibrationTests(unittest.TestCase):
             self.assertAlmostEqual(yaml.safe_load(output.read_text())["validation_error_mm"]["max"], 3, places=3)
 
     def test_invalid_measurements_and_unmeasured_template(self):
-        with self.assertRaises(ValueError):
-            load_calibration(ROOT / "calibration.yaml")
+        with tempfile.TemporaryDirectory() as folder:
+            template = Path(folder) / "calibration.yaml"
+            template.write_text("calibrated: false\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Fit measured calibration points"):
+                load_calibration(template)
         rows = point_rows()
         for bad in (rows[:4], rows + [rows[0]], [dict(r, v_px=20) for r in rows],
                     [dict(r, u_px=float("nan")) for r in rows]):

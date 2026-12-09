@@ -513,13 +513,38 @@ python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 
 | 필드 | 의미 |
 |---|---|
-| `seq`, `capture_stamp_sec` | 발행 순번과 Jetson의 원본 촬영 시각(초). 카메라 단절 알림은 마지막 촬영 시각 사용 |
+| `session_id`, `seq` | Jetson 인식 프로세스 시작 시 생성한 ID와 해당 세션 내의 발행 순번 |
+| `capture_stamp_sec`, `processed_stamp_sec` | 카메라 영상 헤더 시각과 Jetson 처리 완료 시각(ROS 초). 카메라 단절 알림은 마지막 헤더 시각을 쓰며, 영상 처리를 거치지 않은 알림에는 완료 시각 필드가 없다 |
 | `frame_id`, `valid` | `base_link`, 해당 관측의 유효성 |
 | `x_m`, `y_m`, `yaw_rad` | 큐브 중심과 윗면 모서리 방향. 무효 시 모두 `null` |
 | `confidence`, `top_face_area_px2` | 팀 모델 검출 신뢰도와 윗면 사각형의 영상 면적(px²). 무효 시 `null` |
 | `reason` | `ok`, `no_target`, `unreliable_face`, `camera_timeout` 등 판정 근거 |
 
 미검출·신뢰도 부족·불완전한 윗면·촬영 시각 역전·추론 지연·카메라 단절 시 무효 관측을 발행한다. PC는 무효 관측을 받으면 직전 좌표를 폐기한다. 윗면 면적은 실측한 두 높이의 기준 면적과 함께 제어 담당자가 해석한다.
+
+PC는 인식 노드 재시작 후 새 세션의 첫 유효 관측부터 순번을 다시 받는다. 촬영 시각은 세션이 바뀌어도 직전 유효 관측보다 늦어야 한다. 같은 세션의 중복·역순과 이미 종료된 세션의 패킷은 거부한다. 세션 ID가 없는 기존 발행기는 기존 순번 규칙으로 사용할 수 있다. 새 발행기에서 구버전으로 되돌릴 때는 PC 수신기도 재시작한다. 실행 중 단절로 멈춘 회차는 작업자가 다시 시작한다.
+
+### 7.4 PC에서 현장 관측 기록과 요약
+
+Jetson과 PC의 ROS 시계를 동기화하고 7.3절 발행기를 실행한다. PC에 같은 ROS 도메인을 설정한 뒤 위치·각도·높이 조건 하나당 새 파일 하나를 기록한다. 다음 좌표와 각도는 예시이므로 실제로 측정한 기준값으로 바꾼다. 기준을 모르면 해당 옵션을 생략한다.
+
+```bash
+python3 -m perception.measure record records/center-flat.jsonl --label center-flat \
+  --xy-m 0.300 0.000 --yaw-deg 0 --duration-s 15
+python3 -m perception.measure record records/gripper-approach.jsonl --label gripper-approach
+python3 -m perception.measure summary records/center-flat.jsonl records/gripper-approach.jsonl \
+  --csv records/vision-summary.csv
+```
+
+두 번째 명령은 Ctrl+C로 끝낸다. PC 기록 노드는 `config.yaml`의 관측 토픽을 구독하며 수신 콜백의 ROS 시각과 기록 시작 후 단조 시계 경과 시간을 붙인다. 토픽을 바꿀 때는 `--topic`을 쓴다. 각 JSONL에는 조건·원본 패킷·측정 종료 시점이 남고, 요약은 ROS 없이 실행된다. 매 실행마다 새 파일명을 쓴다.
+
+JSON에는 무효 사유별 횟수와 무효 관측부터 다음 유효 관측까지의 구간도 나온다. 마지막 구간의 `recovered=false`는 기록 종료까지 복구를 관측하지 못했다는 뜻이다. 메시지가 완전히 끊긴 경우에는 첫 유효 관측까지의 시간, 연속 유효 관측 도착 간격, 마지막 유효 관측 이후의 시간을 확인한다. 유효 관측이 한 번도 없으면 기록 시간과 수신 건수를 확인한다.
+
+| 출력 | 해석 |
+|---|---|
+| 위치·방향 | 정지 위치별 평균 XY(m), 실제 위치 대비 축별 편향(mm), 프레임별 거리 오차(mm), X·Y 모집단 표준편차(mm). yaw는 90° 주기 평균과 그 평균에 대한 최소 각도 차의 RMS(°). 유효 표본이 2개 미만이면 흔들림은 비워 둔다. 이동 중 회차는 가림과 지연 분석에 사용한다. |
+| 지연 | 영상 헤더 → Jetson 처리 완료, 영상 헤더 → PC 기록 콜백, 연속 유효 관측 도착 간격을 ms로 요약한다. 각 항목의 표본 수·평균·95백분위·최댓값은 JSON에 있다. PC의 시간이 앞뒤 관계에 맞지 않으면 해당 PC 지연을 제외하고 `clock_order_errors`에 센다. 카메라의 노출 시각과 헤더 생성 시각은 사용하는 드라이버에서 확인한다. |
+| 유효율·면적 | 무효 패킷은 로그에 남기고 위치 통계에서 제외한다. 유효율은 중복 순번과 카메라 단절 알림을 제외한 수신 관측 기준이다. 세션 안 순번 누락은 `missing_seq`에 표시된다. 작업판·알려진 높이별로 별도 기록한 윗면 면적(px²)을 비교한다. |
 
 ## 8 학습 전에 실물 제어부터 검증
 

@@ -118,9 +118,57 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertNotIn('cube', trial.samples)
         self.assertEqual((trial.seq, trial.capture), (1, 100.))
 
+    def test_vision_restart_accepts_first_fresh_frame_and_rejects_replays(self):
+        from perception.vision import FrameStream
+
+        trial = self.trial()
+        trial.ros_now_s = lambda: 101.0
+        def send(stream, stamp):
+            ns = round(stamp * 1e9)
+            packet = stream.process(ns, lambda: ns, lambda seq, t: dict(self.cube, seq=seq, capture_stamp_sec=t))
+            trial.receive_cube(json.dumps(packet))
+            return packet
+
+        first, second = FrameStream(.4), FrameStream(.4)
+        send(first, 100.1)
+        old = send(first, 100.2)
+        self.assertEqual(trial.seq, 2)
+        # Equal capture stamp from an unseen session must not rotate the active session.
+        send(FrameStream(.4), 100.2)
+        self.assertNotIn('cube', trial.samples)
+        self.assertEqual(trial.cube_session, first.session_id)
+        new = send(second, 100.3)
+        self.assertEqual(trial.samples['cube'][0], new)
+        self.assertEqual((trial.seq, trial.cube_session), (1, second.session_id))
+        for replay in (new, old, dict(old, capture_stamp_sec=100.4),
+                       dict(self.cube, seq=20, capture_stamp_sec=100.5)):
+            trial.receive_cube(json.dumps(replay))
+            self.assertNotIn('cube', trial.samples)
+            self.assertEqual(trial.capture, 100.3)
+        send(second, 100.6)
+        self.assertEqual(trial.seq, 2)
+        self.assertIn('cube', trial.samples)
+
+    def test_session_switch_does_not_bypass_invalid_or_stale_guard(self):
+        trial = self.trial()
+        trial.start()
+        trial.ros_now_s = lambda: 100.1
+        trial.receive_cube(json.dumps(dict(self.cube, session_id="first", seq=1, capture_stamp_sec=100.05)))
+        self.assertIsNotNone(trial.started)
+        trial.ros_now_s = lambda: 100.5
+        trial.receive_cube(json.dumps(dict(self.cube, session_id="second", seq=1, capture_stamp_sec=100.07)))
+        self.assertIsNone(trial.started)
+        self.assertNotIn('cube', trial.samples)
+        self.assertEqual(trial.cube_session, "first")
+        trial.receive_cube(json.dumps(dict(self.cube, valid=False, session_id="second", capture_stamp_sec=100.4)))
+        self.assertEqual(trial.cube_session, "first")
+        self.assertNotIn('cube', trial.samples)
+
     def test_cube_schema_and_footprint(self):
         raw = json.dumps(self.cube)
         self.assertEqual(cube_packet(raw, 0, 99.)['seq'], 1)
+        with self.assertRaisesRegex(ValueError, 'out-of-order'):
+            cube_packet(json.dumps(dict(self.cube, session_id='unknown')), 1, 99.)
         for bad in (dict(x_m=float('nan')), dict(seq=True), dict(capture_stamp_sec=98),
                     dict(frame_id='camera'), dict(confidence=2), dict(valid=False)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -246,3 +294,20 @@ class RobotAdapterTests(unittest.TestCase):
         np.testing.assert_allclose(target.frame_xyz[:2], expected_xy, atol=.001)
         self.assertTrue(target.opened)
         self.assertEqual(self.events[-1][1]['action_xy'], (.75, -.25))
+
+    def test_hold_consumes_each_new_capture_once_across_vision_restart(self):
+        self.args.mode = 'policy'
+        with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
+            trial = self.trial()
+        trial.ros_now_s = lambda: 100.1
+        trial.receive_cube(json.dumps(dict(self.cube, session_id='first', capture_stamp_sec=100.01)))
+        trial.start()
+        trial.arm.controller.phase = Phase.HOLD
+        with patch.object(trial.arm, 'target', return_value=None):
+            trial.step()
+            trial.step()
+            trial.receive_cube(json.dumps(dict(self.cube, session_id='second', capture_stamp_sec=100.02)))
+            trial.step()
+            trial.step()
+        used = [(data['cube_session'], data['cube_seq']) for event, data in self.events if event == 'step']
+        self.assertEqual(used, [('first', 1), ('second', 1)])
