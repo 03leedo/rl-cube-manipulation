@@ -4,7 +4,7 @@
 
 코드 대조 기준 · 원격 `main`의 `99cfafa` (실물 파지 판정, 시뮬·실물 비교 검사, 비전 수신 복구와 실측 도구 병합 후)
 
-**첫 실습 목표는 카메라가 알려 준 위치에서 실제 큐브 하나를 집어 들어 올리는 것이다.** 처음 방문하면 1절에서 PC와 Jetson에 각각 프로젝트를 설치한다. 둘 다 준비된 다음 2절부터 장비를 연결한다.
+**첫 실습 목표는 카메라가 알려 준 위치에서 실제 큐브 하나를 집어 들어 올리는 것이다.** 실습 PC와 Jetson 모두 Git으로 프로젝트를 받았다. 다음 실습에서는 1.2절에서 양쪽 코드 버전을 맞춘 뒤, PC는 정책 실행 환경을, Jetson은 카메라·로봇팔 환경을 확인한다.
 
 | 담당 | 현장에서 할 일 | 팀원에게 넘길 결과 |
 |---|---|---|
@@ -12,9 +12,9 @@
 | 곽동헌 · PC 제어와 Jetson 로봇팔 | 준비 자세, 파지 중심, 그리퍼 각도, 고정 pitch를 실측하고 목표 도달성 확인 | 실측 설정, 마지막으로 성공한 단계, 제어 로그와 실제 동작의 차이 |
 | 이도헌 · 시뮬레이션과 정책 | 같은 설정에서 정책을 평가하고 실물 결과와 비교 | 사용할 모델과 학습 당시 설정 한 쌍, 최종 10회 결과와 영상 |
 
-## 1. 처음 한 번 · 두 기기에 프로젝트 설치
+## 1. 실습 시작 · 두 기기의 코드와 환경 확인
 
-PC와 Jetson의 설치 상태를 각각 확인한다. 이전 실습에서 `~/term_project_wen`에 clone했다면 1.2절의 **기존 사본 갱신**부터 진행한다. 두 실습 계정의 `sudo` 권한은 미확인이다. 기본 절차는 각 로그인 계정의 홈에서 일반 권한으로 진행한다.
+PC에서는 수업용 WSL Ubuntu, Jetson에서는 6·7주차에 사용한 계정의 터미널을 연다. 아래 명령은 각 계정의 홈에서 일반 권한으로 실행한다. 두 기기의 `sudo` 권한은 미확인이다.
 
 ### 1.1 PC · 어떤 Ubuntu를 열지 확인
 
@@ -26,9 +26,15 @@ wsl --list --verbose
 
 수업용 Ubuntu가 있으면 표시된 이름으로 연다(예: `wsl -d Ubuntu-22.04`). 열린 **Ubuntu 터미널**에서 `cat /etc/os-release`로 22.04인지 확인한다. 목록이 비어 있거나 버전이 다르면 조교에게 수업용 배포판 이름과 접속 방법을 확인한다. 이후 PC 명령은 해당 Ubuntu 터미널에서 실행한다.
 
-### 1.2 PC와 Jetson · 각각 같은 코드 받기
+### 1.2 PC와 Jetson · 이미 받은 저장소를 같은 main으로 맞추기
 
-**기존 사본 갱신.** 병합 전에 `codex/real-grasp-thresholds`를 받은 PC·Jetson에서는 아래 블록을 실행한다. 이미 `main`인 사본에도 같은 명령을 쓸 수 있다. 설정 수정이나 미추적 파일이 있으면 목록을 출력하고 중지한다. 그때는 실측 설정·기록을 먼저 보관한다.
+**PC의 WSL과 Jetson에서 각각 한 번씩** 아래 블록을 실행한다. 병합 전 작업 브랜치에 있으면 기존 사본에서 `main`으로 전환하고, 이미 `main`이면 최신 커밋만 받는다. 실측 설정 등 로컬 변경이 있으면 먼저 해당 파일을 확인한다.
+
+Jetson에서 폴더 이름을 지정하지 않고 clone해 `~/rl-cube-manipulation`이 생긴 경우에만, 아래 한 줄로 그 폴더를 안내서의 경로에 연결한다.
+
+```bash
+[ -d ~/rl-cube-manipulation/.git ] && [ ! -e ~/term_project_wen ] && ln -s ~/rl-cube-manipulation ~/term_project_wen
+```
 
 ```bash
 (
@@ -54,89 +60,14 @@ wsl --list --verbose
 )
 ```
 
-**처음 받는 기기.** PC의 Ubuntu와 Jetson에서 각각 `command -v git`을 실행한다. 경로가 나오고 프로젝트 폴더가 없으면 아래 명령으로 팀 `main`을 받는다. Git이 없는 기기는 아래 ZIP 절차를 따른다.
+각 기기에서 아래 명령을 실행한다. 브랜치는 둘 다 `main`, 커밋 번호는 두 기기에서 같은 값이어야 한다. 파일 목록에는 공통 설정·비전 실측 도구·학습된 제어 정책이 표시된다.
 
 ```bash
-git clone --branch main \
-  https://github.com/03leedo/rl-cube-manipulation.git "$HOME/term_project_wen"
-cd "$HOME/term_project_wen"
+cd ~/term_project_wen
 git branch --show-current
 git rev-parse --short HEAD
-ls config.yaml perception/measure.py tests/test_sim_real_parity.py policies/policy_final.zip
+ls config.yaml perception/measure.py policies/policy_final.zip policies/config_resolved.yaml
 ```
-
-**ZIP으로 받는 경우.** 다음 예시는 동헌의 Windows PC에서 프로젝트 ZIP을 만들고, 실습용 PC와 Jetson의 로그인 계정 홈에 설치하는 순서다. ZIP을 푸는 두 기기에는 Git이나 sudo가 필요하지 않다.
-
-**① 동헌의 Windows PowerShell — ZIP 만들기.** 원격 `main`을 갱신하고 방금 받은 커밋을 압축한다. 로컬에서 어느 브랜치를 열고 있든 같은 방식이다. 출력된 커밋을 기록하고 같은 ZIP을 두 기기에 복사한다.
-
-```powershell
-$repo = 'C:\Users\KWAKDONGHEON\Desktop\3학년2학기\.임베디드시스템설계및실험\임베실 텀프'
-$zip = Join-Path $env:USERPROFILE 'Downloads\term_project_wen-main.zip'
-git -C $repo fetch origin main
-if ($LASTEXITCODE -ne 0) { throw '원격 main을 받지 못했습니다.' }
-$commit = git -C $repo rev-parse --verify FETCH_HEAD
-if ($LASTEXITCODE -ne 0) { throw '받은 커밋을 확인하지 못했습니다.' }
-Write-Output "ZIP 기준 커밋: $commit"
-git -C $repo archive --format=zip --prefix=term_project_wen/ -o $zip $commit
-if ($LASTEXITCODE -eq 0) { Get-Item -LiteralPath $zip | Select-Object FullName, Length }
-```
-
-실습실에 가져가려면 USB를 꽂고 같은 PowerShell에서 아래를 실행한다. 입력 예시는 `E:`이며 실제 USB 드라이브 문자는 첫 명령의 목록에서 확인한다.
-
-```powershell
-Get-PSDrive -PSProvider FileSystem | Select-Object Name, Root, Description
-$usbDrive = Read-Host 'USB 드라이브 문자 입력 (예 E:)'
-Copy-Item -LiteralPath $zip -Destination (Join-Path ($usbDrive.TrimEnd('\') + '\') 'term_project_wen-main.zip')
-```
-
-**② 설치할 기기 — ZIP을 홈에 복사.** 아래에서 해당 기기의 명령 한 가지만 실행한다.
-
-| 기기와 ZIP 위치 | 실행할 명령 |
-|---|---|
-| 동헌 PC의 WSL · 방금 만든 다운로드 파일 | `cp -i "/mnt/c/Users/KWAKDONGHEON/Downloads/term_project_wen-main.zip" "$HOME/"` |
-| 실습용 PC의 WSL · USB로 가져온 파일 | **PowerShell**에서 아래 ‘실습 PC의 USB 복사’ 명령을 실행한다. 출력된 Windows 경로를 복사한다. **WSL**에서 `read -rp '방금 복사한 Windows 경로: ' zip_win`을 실행하고 경로를 붙여넣은 다음, `cp -i "$(wslpath -u "$zip_win")" "$HOME/"`을 실행한다. |
-| Jetson · PC에서 SSH로 전송 | Jetson에서 `whoami`와 `hostname -I`를 실행한다. ZIP이 홈에 있는 **PC의 WSL**에서 `read -rp 'Jetson 계정@IP: ' jetson_host`로 접속 주소를 입력한 뒤 `scp "$HOME/term_project_wen-main.zip" "${jetson_host}:~/"`을 실행한다. |
-| Jetson · USB를 직접 꽂은 경우 | Jetson 파일 관리자에서 USB를 연다. **Jetson 터미널**에서 `find "/media/$(id -un)" /mnt -maxdepth 4 -name term_project_wen-main.zip -print 2>/dev/null`로 경로를 찾는다. `read -rp 'USB ZIP의 전체 경로: ' zip_usb`에 출력된 경로를 입력하고 `cp -i "$zip_usb" "$HOME/"`을 실행한다. |
-
-**실습 PC의 USB 복사 · PowerShell**
-
-```powershell
-Get-PSDrive -PSProvider FileSystem | Select-Object Name, Root, Description
-$usbDrive = Read-Host '이 PC에서 보이는 USB 드라이브 문자 (예 E:)'
-$usbZip = Join-Path ($usbDrive.TrimEnd('\') + '\') 'term_project_wen-main.zip'
-$localZip = Join-Path $env:USERPROFILE 'Downloads\term_project_wen-main.zip'
-Copy-Item -LiteralPath $usbZip -Destination $localZip -ErrorAction Stop
-(Get-Item -LiteralPath $localZip).FullName
-```
-
-**③ PC의 WSL과 Jetson에서 각각 — 압축을 풀고 정확한 위치에 설치.** 아래 블록을 각 기기 터미널에 통째로 붙여넣는다. ZIP 안의 바깥 폴더를 한 겹 벗겨 복사하므로 `term_project_wen/term_project_wen/config.yaml`처럼 중첩되지 않는다. 이미 작업 파일이 들어 있는 폴더를 만나면 중지한다.
-
-```bash
-(
-  set -e
-  zip_path="$HOME/term_project_wen-main.zip"
-  dest="$HOME/term_project_wen"
-  ls -lh "$zip_path"
-  if [ -e "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
-    echo "설치 중지: 기존 작업 확인 → $dest"
-    exit 1
-  fi
-  stage=$(mktemp -d)
-  python3 -m zipfile -e "$zip_path" "$stage"
-  cfg=$(find "$stage" -mindepth 2 -maxdepth 2 -type f -name config.yaml -print -quit)
-  if [ -z "$cfg" ]; then echo '프로젝트 최상위 config.yaml을 찾지 못했습니다.'; exit 1; fi
-  src=$(dirname "$cfg")
-  ls "$src/perception/measure.py" "$src/tests/test_sim_real_parity.py" "$src/practice.md" \
-     "$src/policies/policy_final.zip" "$src/policies/config_resolved.yaml"
-  mkdir -p "$dest"
-  cp -a "$src/." "$dest/"
-  cd "$dest"
-  pwd
-  ls -l config.yaml perception/measure.py tests/test_sim_real_parity.py policies/policy_final.zip policies/config_resolved.yaml
-)
-```
-
-마지막에 `/home/계정명/term_project_wen`과 파일 5개가 표시되면 설치 완료다. 같은 터미널에서 `cd ~/term_project_wen`을 실행한다. PC는 1.3절, Jetson은 1.4절로 간다. Git으로 받은 두 기기는 `git rev-parse HEAD`가 같아야 한다.
 
 ### 1.3 PC · 프로젝트용 Python 환경 만들기
 
@@ -187,7 +118,17 @@ test -r /dev/ttyACM0 && test -w /dev/ttyACM0 && echo '시리얼 읽기·쓰기 �
 
 `setup.bash`나 SDK가 없으면 6주차 때 사용한 계정·ROS 설치 경로부터 확인한다. 시리얼 확인 메시지가 없으면 USB 연결과 실제 장치명을 확인한다. 장치가 보이는데 권한이 없으면 계정명과 `ls -l` 결과를 조교에게 전달한다. 그동안 카메라 패키지 준비는 진행할 수 있다.
 
-**7주차 자료 전송.** 아래는 동헌 PC의 **WSL 터미널**에서 실행하는 예다. Jetson에서 `whoami`와 `hostname -I`로 확인한 실제 계정과 실습망 IP를 입력한다. PC에 수업 자료가 다른 위치에 있으면 첫 줄만 바꾼다. 이 명령은 Jetson에서 1.2절을 마친 뒤 실행한다.
+**7주차 비전 패키지 확인.** Git으로 받은 `perception/`은 팀 인식 코드다. 이 코드가 불러오는 수업 패키지 `week07_vision_control`과 팀 YOLO 모델은 별도 파일이다. **Jetson**에 수업 사본이 있으면 아래 명령으로 재사용한다.
+
+```bash
+cd ~/term_project_wen
+if [ ! -f vision/week07_vision_control/package.xml ] && [ -f ~/week7/week07_vision_control/package.xml ]; then
+  cp -an ~/week7/week07_vision_control vision/
+fi
+ls vision/week07_vision_control/package.xml
+```
+
+패키지가 표시되면 바로 아래 **Jetson 비전 환경 확인**으로 간다. 파일이 없을 때만 **7주차 자료가 있는 PC의 WSL**에서 다음 명령으로 수업 자료를 전송한다. 첫 줄은 동헌 PC 기준 경로다. Jetson에서 `whoami`와 `hostname -I`로 확인한 계정과 IP를 입력한다.
 
 ```bash
 week7_dir='/mnt/c/Users/KWAKDONGHEON/Desktop/3학년2학기/.임베디드시스템설계및실험/7주차 제공파일/7주차 제공파일'
@@ -196,14 +137,17 @@ ssh "$jetson_host" 'mkdir -p ~/term_project_wen/imports/week07'
 scp -r "$week7_dir/practice.md" "$week7_dir/source_code" "${jetson_host}:~/term_project_wen/imports/week07/"
 ```
 
-전송은 최초 1회 기준이다. USB를 쓴다면 같은 자료를 Jetson에 옮겨 `~/term_project_wen/imports/week07/practice.md`와 `~/term_project_wen/imports/week07/source_code/week07_vision_control/package.xml`이 보이게 한다.
-
-**이제 Jetson 터미널**에서 자료를 배치한다. 수업용 비전 venv가 이미 있으면 그대로 활성화한다. 없으면 아래 명령이 계정 홈에 새로 만든다.
+전송한 경우에만 **Jetson**에서 다음을 실행한다.
 
 ```bash
 cd ~/term_project_wen
 test -f imports/week07/source_code/week07_vision_control/package.xml && \
   cp -an imports/week07/source_code/. vision/
+```
+
+**Jetson 비전 환경 확인.** 수업용 비전 venv가 이미 있으면 그대로 활성화한다. 없으면 아래 명령이 계정 홈에 새로 만든다.
+
+```bash
 mkdir -p ~/week7
 test -f ~/week7/.venv/pyvenv.cfg || python3 -m venv --system-site-packages ~/week7/.venv
 source ~/ros2_base/install/setup.bash
@@ -211,7 +155,7 @@ source ~/week7/.venv/bin/activate
 python3 -c "import cv2, rclpy, torch, torchvision, ultralytics; from cv_bridge import CvBridge; assert torch.cuda.is_available(); torchvision.ops.nms(torch.zeros((1,4),device='cuda'),torch.ones(1,device='cuda'),0.5); print('Jetson CUDA NMS OK')"
 ```
 
-새 venv에서 import 또는 CUDA NMS 검사가 실패하면 **방금 복사한 `~/term_project_wen/imports/week07/practice.md`의 1.1~1.2절**을 적용한다. 해당 자료는 수업 Jetson의 NVIDIA Torch 2.4·CUDA 12.2를 기준으로 torchvision과 Ultralytics를 설치한다. GPU 검사 통과 후 카메라 패키지를 빌드한다.
+import 또는 CUDA NMS 검사가 실패하면 7주차 수업 안내서 1.1~1.2절을 적용한다. 위 SCP 절차로 받은 경우 파일 위치는 `~/term_project_wen/imports/week07/practice.md`다. 해당 자료는 수업 Jetson의 NVIDIA Torch 2.4·CUDA 12.2를 기준으로 torchvision과 Ultralytics를 설치한다. GPU 검사 통과 후 카메라 패키지를 빌드한다.
 
 ```bash
 cd ~/term_project_wen/vision
