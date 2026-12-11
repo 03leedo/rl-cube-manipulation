@@ -3,7 +3,7 @@ classes:
   - name: red_cube
     point_mode: box_center
     description: "빨간색 큐브의 전체 Box 중심"
-  - name: puple_cube
+  - name: purple_cube
     point_mode: box_center
     description: "보라색 큐브의 전체 Box 중심"
   - name: tip

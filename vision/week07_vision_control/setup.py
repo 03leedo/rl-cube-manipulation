@@ -20,7 +20,7 @@ setup(
     zip_safe=True,
     maintainer="Embedded Design Lab TA",
     maintainer_email="ta@example.com",
-    description="Week 7 configurable red_cube, puple_cube, and tip pixel detection",
+    description="Week 7 configurable red_cube, purple_cube, and tip pixel detection",
     license="Apache-2.0",
     entry_points={
         "console_scripts": [
