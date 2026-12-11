@@ -2,11 +2,11 @@
 
 작성일 · 2026년 12월 11일
 
-두 장비에서 GitHub와 강의자료를 열 수 있고, 카메라·로봇팔·큐브는 실습 시간에 사용할 수 있다고 가정한다. **첫 실습 목표는 카메라가 찾은 실제 큐브 하나를 집어 들어 올리는 것**이다. Git에는 학습된 로봇 제어 정책이 있다. 카메라용 YOLO 모델은 7주차 자료와 현장 영상으로 Jetson에서 만든다.
+두 장비에서 GitHub와 강의자료를 열 수 있고, 카메라·로봇팔·큐브는 실습 시간에 사용할 수 있다고 가정한다. **첫 실습 목표는 카메라가 찾은 실제 큐브 하나를 집어 들어 올리는 것**이다. 실습 PC는 Git에서 받은 제어 정책(`policies/policy_final.zip`)을 실행한다. Jetson은 같은 저장소의 `vision/`에서 7주차 촬영·학습 소스, ROS 패키지, 시작 가중치(`yolo11n-pose.pt`)를 받아 사용한다. 팀 큐브 검출 모델은 현장 영상으로 학습하거나 이전 실습에서 검증한 모델을 복구한다.
 
 | 실행 위치 | 여기서 하는 일 | 사용하는 파일 |
 |---|---|---|
-| **실습 PC · PowerShell** | 수업용 Ubuntu(WSL) 열기. 실습 PC가 Ubuntu로 직접 부팅되면 이 단계는 건너뛴다. | 강의자료 ZIP은 실습 PC에서 내려받을 수 있다. |
+| **실습 PC · PowerShell** | 수업용 Ubuntu(WSL) 열기. 실습 PC가 Ubuntu로 직접 부팅되면 이 단계는 건너뛴다. | PowerShell에서는 수업용 배포판 이름만 확인한다. |
 | **실습 PC · Ubuntu** | Git, 제어 정책 실행, ROS 관측 수신, 실측 기록·시뮬 평가 | `~/term_project_wen/config.yaml`의 제어 설정, `policies/`, `records/` |
 | **Jetson · Ubuntu** | 7주차 소스 확인, 카메라 촬영·라벨링·YOLO 학습, 좌표 보정, 로봇팔 드라이버 실행 | `~/term_project_wen/vision/`, Jetson의 `config.yaml` 비전 설정과 `calibration.yaml` |
 
@@ -37,6 +37,8 @@ Ubuntu로 직접 부팅한 실습 PC에서는 터미널을 연다. 이후 **실�
 
 ### 1.2 실습 PC · Ubuntu와 Jetson · Ubuntu에서 각각 저장소 준비
 
+**전제:** 7주차 파일이 원격 `main`에 병합된 뒤의 절차다. 실습 PC와 Jetson은 각각 같은 `main`을 받는다. 실습 PC에서 소스를 따로 배치하거나 Jetson으로 전송하는 단계는 없다.
+
 **양쪽에서 한 번씩.** 처음이면 아래 명령이 원격 `main`을 받는다. 기존 폴더가 있으면 그대로 사용한다. 기본 이름으로 clone한 사본이 홈에 있다면 안내서 경로에 연결한다.
 
 ```bash
@@ -58,6 +60,9 @@ fi
   set -e
   cd ~/term_project_wen
   git fetch origin refs/heads/main:refs/remotes/origin/main
+  if ! git cat-file -e origin/main:vision/yolo_finetune.py 2>/dev/null; then
+    echo '원격 main에 7주차 소스가 아직 없습니다. 병합 후 이 블록을 다시 실행하세요.'; exit 1
+  fi
   if [ "$(git branch --show-current)" != main ]; then
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
       echo '작업 브랜치에 수정본이 있습니다. 6절에 보관한 뒤 전환하세요.'; exit 1
@@ -85,6 +90,8 @@ fi
   set -e
   cd ~/term_project_wen
   files=(config.yaml calibration.yaml records/calibration_points.csv)
+  camera_config=vision/week07_vision_control/config/vision.yaml
+  if git ls-files --error-unmatch -- "$camera_config" >/dev/null 2>&1; then files+=("$camera_config"); fi
   if [ -z "$(git status --porcelain -- "${files[@]}")" ]; then
     echo '보관할 실측 파일 변경이 없습니다.'; exit 1
   fi
@@ -140,7 +147,7 @@ python3 -m learning.evaluate --mode check --config config.yaml --check-success
 
 Python 경로가 선택한 venv 안에 있고 마지막 줄이 `성공 판정 8/8 통과`면 PC 소프트웨어 준비가 끝난다. 이 검사는 로봇 연결 없이 실행한다.
 
-### 1.4 Jetson · 7주차 강의자료로 카메라와 YOLO 준비
+### 1.4 Jetson · Git으로 받은 7주차 소스로 카메라와 YOLO 준비
 
 #### A. Jetson · 계정과 장치 확인
 
@@ -160,7 +167,7 @@ ROS나 SDK를 찾지 못하면 6주차 강의자료의 수업 계정과 설치 �
 
 #### B. Jetson · Git에서 받은 7주차 파일 확인
 
-이 버전에는 7주차 제공 소스와 학습 시작용 가중치가 [vision/](vision/)에 들어 있다. 1.2절에서 이 변경을 포함한 커밋을 받은 뒤 아래 파일을 확인한다. 강의자료 ZIP 전송과 수동 복사는 생략한다.
+1.2절을 마친 **Jetson**에서 아래 명령을 실행한다. 촬영·학습·검증 스크립트, 시작 가중치, ROS 패키지 설정이 모두 표시되면 소스 배치가 끝났다. ZIP 압축 해제나 USB·SCP 전송 없이 C의 환경 확인으로 넘어간다.
 
 ```bash
 # Jetson · Ubuntu
@@ -194,7 +201,7 @@ python3 -m pip install --no-deps -r requirements-training.txt
 
 #### D. Jetson · 현장 영상으로 첫 팀 모델 만들기
 
-**Jetson의 모니터와 카메라 앞에서** 진행한다. 이전 시간에 본 학습과 새 장면 검증을 끝냈다면 모델과 설정을 유지하고 E로 간다. 처음에는 제공 가중치 `yolo11n-pose.pt`에서 시작한다.
+**Jetson의 모니터와 카메라 앞에서** 진행한다. 이전 시간에 본 학습과 새 장면 검증을 끝냈다면 `~/term_project_wen/vision/week07_vision_control/models/`의 `vision_pose_best.pt`와 같은 학습에서 나온 `vision_pose_best.vision.json`, 촬영 때 쓴 설정을 확인하고 E로 간다. 새로 clone한 직후에는 이 두 결과 파일이 없어도 정상이다. 처음에는 제공 가중치 `yolo11n-pose.pt`에서 시작한다.
 
 **Jetson · 촬영 및 라벨링.** 파일에서 `classes`의 이름과 순서는 유지하고 각 큐브의 실제 색과 도구 끝 기준점을 `description`에 기록한다. 카메라를 사용하는 다른 노드를 종료하고 실행한다.
 
