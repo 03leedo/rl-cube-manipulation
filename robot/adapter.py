@@ -192,7 +192,8 @@ class Arm:
 
     def target(self, command, joints):
         solution = solve(joints[:5], command.target_position_m, self.pitch,
-                         offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad)
+                         offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
+                         yaw_period=command.grasp_yaw_period_rad)
         xyz = tuple(forward_matrix(solution)[:3, 3])
         check_workspace(xyz, self.pitch, self.hardware['pose_range_limit'])
         return Target(xyz, self.pitch, float(solution[4]), command.gripper_open,

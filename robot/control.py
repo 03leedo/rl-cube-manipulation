@@ -10,7 +10,7 @@ import argparse
 from dataclasses import dataclass
 from enum import IntEnum
 import math
-from typing import Mapping, Sequence
+from typing import Mapping, Optional, Sequence
 
 
 class Phase(IntEnum):
@@ -71,12 +71,18 @@ class ControllerConfig:
     # 운반(TRANSPORT) 단계 행동의 1차 저역통과 계수 a. 적용 행동 = a*직전 + (1-a)*정책.
     # 큐브를 잡은 채 가속·급제동이 반복되는 떨림을 줄인다 (#37). 0이면 필터 없음.
     transport_action_smoothing: float = 0.0
+    # 잡을 때 jaw 닫힘축이 향할 base 기준 yaw(rad). None이면 정사각형 큐브의 90도 대칭 방향 중
+    # 현재 손목과 가장 가까운 쪽(기존 동작). pi/2면 닫힘축을 base Y(탑뷰 화면 가로)에 가깝게 잡아
+    # 그리퍼가 큐브를 덜 가린다 (#41). 한 번 고른 방향은 회차 동안 유지해 90도씩 뒤집히지 않게 한다.
+    grasp_axis_yaw_rad: Optional[float] = None
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:
+            if name == 'grasp_axis_yaw_rad' and getattr(self, name) is None:
+                continue
             if name in ('goal_center_xy_m', 'place_offset_xy_m'):
                 object.__setattr__(self, name, _vector(getattr(self, name), 2, name))
             else:
@@ -105,7 +111,8 @@ class ControllerConfig:
         required = ('action_scale_xy_m', 'approach_height_m', 'grasp_height_m',
                     'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
         values = {key: control[key] for key in required}
-        for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing'):
+        for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
+                    'grasp_axis_yaw_rad'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -159,6 +166,10 @@ class ControlCommand:
     grasp_yaw_rad: float
     gripper_open: bool
     phase: Phase
+    # grasp_yaw_rad와 같은 잡기로 볼 수 있는 회전 주기. 정사각형 큐브는 pi/2(기존).
+    # 잡기 전에 선호 닫힘축(grasp_axis_yaw_rad)을 쓰면 pi로 좁혀, IK가 90도 돌린 다른 대칭 해를
+    # 고르지 않게 한다 (#41). 시뮬 env와 실물 IK가 모두 이 값을 따른다.
+    grasp_yaw_period_rad: float = math.pi / 2
     applied_action_xy: tuple = (0.0, 0.0)
     policy_used: bool = False
     enabled: bool = True
@@ -195,6 +206,7 @@ class PhaseController:
         self._grasp_xy = None
         self._grasp_yaw = None
         self._place_yaw = None
+        self._approach_yaw = None
         self._last_command = None
 
     @property
@@ -228,9 +240,30 @@ class PhaseController:
         return (math.dist(state.eef_position_m[:2], xy) <= self.config.xy_tolerance_m
                 and abs(state.eef_position_m[2] - z) <= self.config.z_tolerance_m)
 
+    def _approach_target_yaw(self, state):
+        """잡기 전 손목 닫힘축 목표. 정사각형 큐브는 90도마다 같은 잡기 방향이다."""
+        preferred = self.config.grasp_axis_yaw_rad
+        if preferred is None:
+            reference = state.gripper_yaw_rad
+        elif self._approach_yaw is not None:
+            reference = self._approach_yaw
+        else:
+            # 닫힘축은 +/-가 같은 방향이므로 선호 축의 두 방향 중 현재 손목에 가까운 쪽에서 시작한다.
+            reference = preferred
+            if abs(math.remainder(state.gripper_yaw_rad - preferred, 2 * math.pi)) > math.pi / 2:
+                reference = preferred + math.pi
+        target = reference + math.remainder(state.cube_yaw_rad - reference, math.pi / 2)
+        if preferred is not None:
+            self._approach_yaw = target
+        return target
+
     def _aligned(self, state):
-        # A square cube has equivalent grasp directions every pi/2.
-        error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+        if self.config.grasp_axis_yaw_rad is None:
+            # A square cube has equivalent grasp directions every pi/2.
+            error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+        else:
+            # 닫힘축은 180도 돌려도 같은 선이다(고정·움직이는 jaw 위치만 바뀜). 명령 주기와 같게 pi로 본다.
+            error = math.remainder(self._approach_target_yaw(state) - state.gripper_yaw_rad, math.pi)
         return abs(error) <= self.config.yaw_tolerance_rad
 
     def _enter(self, phase):
@@ -348,13 +381,15 @@ class PhaseController:
         }[self.phase]
         yaw = self._place_yaw if self.phase >= Phase.LIFT else self._grasp_yaw
         if yaw is None:
-            yaw = state.gripper_yaw_rad + math.remainder(
-                state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+            yaw = self._approach_target_yaw(state)
+        period = math.pi / 2
+        if cfg.grasp_axis_yaw_rad is not None and self.phase <= Phase.CLOSE:
+            period = math.pi
         open_gripper = (self.phase in (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.RETREAT, Phase.HOLD)
                         or (self.phase == Phase.LOWER_RELEASE and self._releasing))
         self.previous_action_xy = applied
         self._last_command = ControlCommand(
-            (*xy, height), yaw, open_gripper, self.phase,
+            (*xy, height), yaw, open_gripper, self.phase, grasp_yaw_period_rad=period,
             applied_action_xy=applied, policy_used=use_policy)
         return self._last_command, self.phase
 
