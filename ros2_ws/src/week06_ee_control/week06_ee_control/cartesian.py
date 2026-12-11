@@ -39,11 +39,14 @@ def check_workspace(xyz, pitch, limits):
             raise ValueError(f'{key}: {val:.5f} outside [{low}, {high}]')
 
 
-def solve(seed, target, pitch, *, roll=None, offset=(0, 0, 0), axis=None, yaw=None):
+def solve(seed, target, pitch, *, roll=None, offset=(0, 0, 0), axis=None, yaw=None,
+          yaw_period=math.pi / 2):
     """Solve XYZ at constant joint-sum pitch. Hold roll or align a square grasp.
 
     The calibrated offset and jaw axis are expressed in gripperframe. The
     yaw residual uses the nearest equivalent jaw direction at the seed.
+    yaw_period: rotations treated as the same grasp (pi/2 for a square cube;
+    pi when the controller asks for a specific jaw axis, #41).
     """
     q = vector(seed, 5, 'IK seed').copy()
     target = vector(target, 3, 'IK target')
@@ -55,8 +58,11 @@ def solve(seed, target, pitch, *, roll=None, offset=(0, 0, 0), axis=None, yaw=No
         initial = heading(forward_matrix(q)[:3, :3], axis)
         if yaw is None or not math.isfinite(yaw):
             raise ValueError('invalid grasp yaw')
-        equivalents = (math.remainder(yaw + i * math.pi / 2 - initial, 2 * math.pi)
-                       for i in range(4))
+        count = int(round(2 * math.pi / yaw_period))
+        if count not in (1, 2, 4) or not math.isclose(count * yaw_period, 2 * math.pi):
+            raise ValueError('yaw_period must be 2*pi, pi or pi/2')
+        equivalents = (math.remainder(yaw + i * yaw_period - initial, 2 * math.pi)
+                       for i in range(count))
         for delta in sorted(equivalents, key=abs):
             solution = _iterate(q.copy(), target, pitch, offset, axis, initial + delta)
             if solution is not None:

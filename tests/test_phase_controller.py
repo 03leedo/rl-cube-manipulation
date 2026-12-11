@@ -222,6 +222,27 @@ class PhaseControllerTests(unittest.TestCase):
         carried = self.to_transport(controller)
         self.assertEqual(controller.update(carried, (1.0, -1.0), 0.05)[0].applied_action_xy, (1.0, -1.0))
 
+    def test_preferred_grasp_axis_turns_jaw_to_base_y(self):
+        # #41: 선호 닫힘축 pi/2면 90도 대칭 방향 중 base Y에 가까운 쪽, 명령 주기는 pi.
+        controller = PhaseController(config(grasp_axis_yaw_rad=math.pi / 2))
+        cube = state(eef_position_m=(0.30, 0.0, 0.12), cube_yaw_rad=math.radians(10))
+        command, phase = controller.update(cube, (0, 0), 0.05)
+        self.assertEqual(phase, Phase.APPROACH)                           # 손목이 아직 0도라 정렬 안 됨
+        self.assertAlmostEqual(math.degrees(command.grasp_yaw_rad), 100.0)
+        self.assertAlmostEqual(command.grasp_yaw_period_rad, math.pi)
+        # 큐브 관측이 흔들려도 한 번 고른 방향을 따라가며 90도 건너뛰지 않는다.
+        moved = replace(cube, cube_yaw_rad=math.radians(50))
+        self.assertAlmostEqual(math.degrees(controller.update(moved, (0, 0), 0.05)[0].grasp_yaw_rad), 140.0)
+        # 닫힘축은 180도 돌아도 같은 선이므로 -40도 손목도 정렬된 것으로 본다.
+        _, phase = controller.update(replace(moved, gripper_yaw_rad=math.radians(-40)), (0, 0), 0.05)
+        self.assertEqual(phase, Phase.ALIGN_DESCEND)
+
+    def test_default_grasp_axis_keeps_square_symmetry(self):
+        controller = PhaseController(config())
+        command, _ = controller.update(state(cube_yaw_rad=math.radians(10)), (0, 0), 0.05)
+        self.assertAlmostEqual(math.degrees(command.grasp_yaw_rad), 10.0)
+        self.assertAlmostEqual(command.grasp_yaw_period_rad, math.pi / 2)
+
     def test_rejects_invalid_numbers_shapes_and_settings(self):
         for changes in ({'action_scale_xy_m': None}, {'xy_tolerance_m': 0},
                         {'phase_timeout_s': float('nan')}, {'hold_time_s': 31},

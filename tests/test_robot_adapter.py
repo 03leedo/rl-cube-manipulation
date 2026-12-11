@@ -209,6 +209,21 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unreachable'):
             solve(self.q[:5], [5, 5, 5], 1., roll=0)
 
+    def test_solve_respects_requested_yaw_period(self):
+        # #41: 정사각형 기본(pi/2)은 가장 가까운 대칭 방향을 쓰고, pi면 90도 돌린 축을 지킨다.
+        offset, axis = np.array([.01, -.004, .015]), np.array([1., 0., 0.])
+        start = forward_matrix(self.q[:5])
+        centre = start[:3, 3] + start[:3, :3] @ offset
+        rotated = heading(start[:3, :3], axis) + math.pi / 2
+        square = forward_matrix(solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=rotated))
+        self.assertLess(abs(math.remainder(heading(square[:3, :3], axis) - rotated, math.pi / 2)), .025)
+        self.assertGreater(abs(math.remainder(heading(square[:3, :3], axis) - rotated, math.pi)), 1.0)
+        line = forward_matrix(solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=rotated,
+                                    yaw_period=math.pi))
+        self.assertLess(abs(math.remainder(heading(line[:3, :3], axis) - rotated, math.pi)), .025)
+        with self.assertRaisesRegex(ValueError, 'yaw_period'):
+            solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=rotated, yaw_period=1.0)
+
     def test_missing_depth_does_not_establish_lift_or_support(self):
         arm = Arm(self.cfg)
         arm.configure_policy()

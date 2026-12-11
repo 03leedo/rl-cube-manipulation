@@ -981,7 +981,7 @@ class PickPlaceEnv(gym.Env):
         length = float(np.linalg.norm(step))
         if length > self.max_eef_step:
             target = grip + step * (self.max_eef_step / length)
-        roll = self.robot.roll_to_align(float(command.grasp_yaw_rad), 0.5 * np.pi)
+        roll = self.robot.roll_to_align(float(command.grasp_yaw_rad), float(command.grasp_yaw_period_rad))
         roll = q[ROLL] + np.clip(roll - q[ROLL], -self.max_joint_delta, self.max_joint_delta)
 
         joints = None
