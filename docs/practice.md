@@ -95,10 +95,11 @@ Windows 탐색기 또는 기존 압축 도구에서 다음 파일을 각각 별�
 | 다운로드 파일 | 사용할 내부 자료 | 보관할 경로 |
 |---|---|---|
 | `7주차 수업자료-20261202.zip` | 6주차 `source_code` | `imports/week06/source_code/` |
-| `9주차 수업 자료-20261202.zip` | 내부 `7주차 제공파일.zip`의 `source_code` | `imports/week07/source_code/` |
 | `10주차 수업 자료-20261202.zip` | 내부 `9주차 제공파일.zip`의 `source_code` | `imports/week09/source_code/` |
 | `11주차 수업 자료-20261202.zip` | 내부 `10주차 제공 파일.zip`의 `source_code` | `imports/week10/source_code/` |
 | `12주차 수업 자료-20261202.zip` | 내부 `11주차 제공 파일.zip`의 `source_code` | `imports/week11/source_code/` |
+
+7주차 촬영·학습 도구, ROS 패키지와 시작 가중치는 저장소의 [vision/](../vision/)에서 받는다.
 
 각 `lecture.md`, `practice.md`도 해당 `imports/weekNN/`에 함께 보관한다. 2~5주차는 ROS 구조·통신·제어 참고자료로 둔다.
 
@@ -119,7 +120,7 @@ explorer.exe .
 
 ```bash
 test -f ~/term_project/imports/week06/source_code/ik_solver.py
-test -f ~/term_project/imports/week07/source_code/yolo_finetune.py
+test -f ~/term_project/vision/yolo_finetune.py
 test -f ~/term_project/imports/week11/source_code/week11_sac/env.py
 test -f ~/term_project/imports/week11/source_code/models/push_scene.xml
 ```
@@ -393,8 +394,6 @@ ros2 topic info /joint_states --verbose
 **기기: Jetson / `[준비]` / 최초 실행**
 
 ```bash
-cp -an ~/term_project/imports/week07/source_code/. \
-  ~/term_project/vision/
 cd ~/term_project/vision
 source ~/ros2_base/install/setup.bash
 source ~/week7/.venv/bin/activate
