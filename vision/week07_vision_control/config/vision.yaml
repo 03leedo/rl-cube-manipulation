@@ -1,11 +1,11 @@
 # 클래스 ID는 아래 목록의 순서(0, 1, 2, ...)이다.
 classes:
-  - name: cube1
+  - name: red_cube
     point_mode: box_center
-    description: "첫 번째 색 큐브의 전체 Box 중심"
-  - name: cube2
+    description: "빨간색 큐브의 전체 Box 중심"
+  - name: puple_cube
     point_mode: box_center
-    description: "두 번째 색 큐브의 전체 Box 중심"
+    description: "보라색 큐브의 전체 Box 중심"
   - name: tip
     point_mode: manual
     description: "팀이 정한 도구 끝점 또는 EEF. 촬영 전에 기준을 구체적으로 적는다."

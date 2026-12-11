@@ -201,7 +201,7 @@ python3 -m pip install --no-deps -r requirements-training.txt
 
 #### D. Jetson · 현장 영상으로 첫 팀 모델 만들기
 
-**Jetson의 모니터와 카메라 앞에서** 진행한다. 이전 시간에 본 학습과 새 장면 검증을 끝냈다면 `~/term_project_wen/vision/week07_vision_control/models/`의 `vision_pose_best.pt`와 같은 학습에서 나온 `vision_pose_best.vision.json`, 촬영 때 쓴 설정을 확인하고 E로 간다. 새로 clone한 직후에는 이 두 결과 파일이 없어도 정상이다. 처음에는 제공 가중치 `yolo11n-pose.pt`에서 시작한다.
+**Jetson의 모니터와 카메라 앞에서** 진행한다. 이전 시간에 본 학습과 새 장면 검증을 끝냈다면 `~/term_project_wen/vision/week07_vision_control/models/`의 `vision_pose_best.pt`와 같은 학습에서 나온 `vision_pose_best.vision.json`, 촬영 때 쓴 설정을 확인한다. 클래스 이름·순서와 설명이 현재 설정과 일치하면 E로 간다. 이전 이름으로 학습했다면 현장 라벨의 색상 대응을 확인하고 새 설정으로 데이터셋을 준비해 다시 학습한다. 새로 clone한 직후에는 이 두 결과 파일이 없어도 정상이다. 처음에는 제공 가중치 `yolo11n-pose.pt`에서 시작한다.
 
 **Jetson · 촬영 및 라벨링.** 파일에서 `classes`의 이름과 순서는 유지하고 각 큐브의 실제 색과 도구 끝 기준점을 `description`에 기록한다. 카메라를 사용하는 다른 노드를 종료하고 실행한다.
 
@@ -214,7 +214,7 @@ nano week07_vision_control/config/vision.yaml
 python3 yolo_dataset_tool.py
 ```
 
-Space로 화면을 정지하고 `cube1`, `cube2`, `tip` 순서로 각각 박스를 그린 뒤 Space로 확정한다. 마지막으로 tip의 기준점을 클릭해 저장한다. 없는 대상은 N으로 건너뛴다. 위치·방향·그리퍼 가림·조명을 바꾸고 빈 작업판도 촬영한다. Q 또는 Esc로 종료한다.
+Space로 화면을 정지하고 `red_cube`, `puple_cube`, `tip` 순서로 각각 박스를 그린 뒤 Space로 확정한다. 마지막으로 tip의 기준점을 클릭해 저장한다. 없는 대상은 N으로 건너뛴다. 위치·방향·그리퍼 가림·조명을 바꾸고 빈 작업판도 촬영한다. Q 또는 Esc로 종료한다.
 
 **Jetson · 분할, 시험 학습, 본 학습.** 같은 터미널에서 한 줄씩 진행한다. 분할 출력의 `train`과 `val`에 모두 데이터가 있어야 한다. 첫 학습은 GPU 동작 확인용이다. 본 학습이 끝난 뒤 출력된 모델을 사용한다.
 
@@ -252,7 +252,7 @@ cd ~/term_project_wen
 nano config.yaml
 ```
 
-기존 `vision:` 안에서 `model_path`를 `vision/week07_vision_control/models/vision_pose_best.pt`로, `target_class`를 실제 배정 큐브의 클래스 이름(예: `cube1`)으로 설정한다. `detector_config`는 촬영 때 수정한 `vision/week07_vision_control/config/vision.yaml`이다. **실습 PC**에서 제어에 쓰는 `policies/policy_final.zip`은 Git에서 받은 별도 정책이다. 첫 객체 검출은 Jetson의 YOLO가 수행하고 OpenCV는 검출 결과의 윗면과 좌표를 처리한다.
+기존 `vision:` 안에서 `model_path`를 `vision/week07_vision_control/models/vision_pose_best.pt`로, `target_class`를 실제 배정 큐브의 클래스 이름(빨간색은 `red_cube`, 보라색은 `puple_cube`)으로 설정한다. `detector_config`는 촬영 때 수정한 `vision/week07_vision_control/config/vision.yaml`이다. **실습 PC**에서 제어에 쓰는 `policies/policy_final.zip`은 Git에서 받은 별도 정책이다. 첫 객체 검출은 Jetson의 YOLO가 수행하고 OpenCV는 검출 결과의 윗면과 좌표를 처리한다.
 
 ### 1.5 실습 당일 · 새 터미널 열 때마다
 

@@ -411,7 +411,7 @@ cd ~/term_project/vision
 python3 yolo_dataset_tool.py
 ```
 
-배정 큐브의 시작 영역 중앙·가장자리, 여러 방향, 접근 중 가림, 빈 작업판을 포함한다. 클래스 이름·순서·점 기준은 기존 모델과 일치시킨다. cube2 클래스가 있어도 실제 Advanced 과제에 목표 큐브를 추가하지 않는다. 없는 객체는 라벨링 도구의 N으로 제외한다.
+배정 큐브의 시작 영역 중앙·가장자리, 여러 방향, 접근 중 가림, 빈 작업판을 포함한다. 클래스 이름·순서·점 기준은 기존 모델과 일치시킨다. puple_cube 클래스가 있어도 실제 Advanced 과제에 목표 큐브를 추가하지 않는다. 없는 객체는 라벨링 도구의 N으로 제외한다.
 
 새 데이터로 학습해야 할 때만 다음을 실행한다. 재실행할 때는 실행 이름을 바꿔 이전 결과를 보관한다.
 
@@ -446,13 +446,13 @@ ros2 launch week07_vision_control object_detection.launch.py \
 다른 Jetson 또는 WSL 터미널에서 확인한다.
 
 ```bash
-ros2 topic echo /vision/cube1/detected
+ros2 topic echo /vision/red_cube/detected
 ```
 
-조회 종료 후 다음을 확인한다. 배정 큐브가 cube2라면 이름을 바꾼다.
+조회 종료 후 다음을 확인한다. 배정 큐브가 puple_cube라면 이름을 바꾼다.
 
 ```bash
-ros2 topic echo /vision/cube1/pixel
+ros2 topic echo /vision/red_cube/pixel
 ros2 topic info /top_cam --verbose
 ```
 
