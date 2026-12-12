@@ -146,7 +146,9 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   grasp_gripper_range_rad: [0.26, 0.36]  # 큐브를 실제 잡았을 때의 관측 각도 범위
   grasp_xy_tolerance_m: 0.015  # 잡는 중심과 관측된 큐브 중심 사이 거리. 시뮬에서 잡힌 큐브는 고정 jaw 쪽으로 밀려 최대 9.5 mm(세로)·11.1 mm(가로 고정) 떨어져 10 mm에서 15 mm로 올림 (#41). 실측 후 조정
   surface_z_m: null  # base_link 기준 작업면
-  top_face_height_calibration: null  # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}
+  # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}. 12/12 실측에서 25 mm 들어도 면적 범위가 겹쳐 null로 둔다.
+  # null이면 잡지 않은 큐브는 작업면에 놓였다고 보고, 잡은 뒤 높이는 그리퍼에서 얻는다 (#53)
+  top_face_height_calibration: null
   manual_step_limit_m: null  # 한 번의 수동 이동 허용 거리
   manual_roll_limit_rad: null  # 한 번의 수동 손목 회전 허용각
   joint_states_topic: /joint_states
