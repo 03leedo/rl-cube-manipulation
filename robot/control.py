@@ -102,6 +102,9 @@ class ControllerConfig:
     # 정책이 XY를 정하는 단계 (#56). 기본은 접근·운반. ALIGN_DESCEND를 넣으면 하강 중 XY도 정책이
     # 정하고(높이·손목 방향·전환 판정은 그대로 규칙), descend_side_offset_m은 정책 목표점에 들어간다.
     policy_phases: tuple = (Phase.APPROACH, Phase.TRANSPORT)
+    # 0보다 크면 하강 중 정책 행동을 잔차(residual)로 쓴다: XY = 규칙 목표점(goal_xy) + 행동 × 이 값(m).
+    # 0이면 접근·운반과 같이 현재 위치 + 행동 × action_scale_xy_m. ALIGN_DESCEND가 정책 단계일 때만 쓴다.
+    descend_residual_scale_m: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -127,6 +130,10 @@ class ControllerConfig:
                 raise ValueError(f'{name} must be positive')
         if not 0.0 <= self.descend_side_offset_m < 0.02:
             raise ValueError('descend_side_offset_m must be in [0, 0.02)')
+        if not 0.0 <= self.descend_residual_scale_m < 0.01:
+            raise ValueError('descend_residual_scale_m must be in [0, 0.01)')
+        if self.descend_residual_scale_m > 0.0 and Phase.ALIGN_DESCEND not in self.policy_phases:
+            raise ValueError('descend_residual_scale_m needs ALIGN_DESCEND in policy_phases')
         if not 0.0 <= self.hold_clear_back_m < 0.15:
             raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
@@ -153,7 +160,7 @@ class ControllerConfig:
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
                     'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
-                    'hold_clear_back_m', 'policy_phases'):
+                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -430,7 +437,9 @@ class PhaseController:
                 xy = (xy[0] - cfg.hold_clear_back_m * xy[0] / norm, xy[1] - cfg.hold_clear_back_m * xy[1] / norm)
         if self.phase == Phase.ALIGN_DESCEND and not self.policy_active:
             xy = self._descend_xy(state, xy)        # 정책 하강이면 goal_xy에 이미 들어 있다
-        if self.policy_active:
+        if self.policy_active and self.phase == Phase.ALIGN_DESCEND and cfg.descend_residual_scale_m > 0.0:
+            xy = tuple(xy[i] + applied[i] * cfg.descend_residual_scale_m for i in range(2))
+        elif self.policy_active:
             xy = tuple(state.eef_position_m[i] + applied[i] * cfg.action_scale_xy_m for i in range(2))
         height = {
             Phase.APPROACH: cfg.approach_height_m,

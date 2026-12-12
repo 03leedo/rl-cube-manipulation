@@ -358,6 +358,35 @@ class PhaseControllerTests(unittest.TestCase):
         rule._enter(Phase.ALIGN_DESCEND)
         self.assertEqual(tuple(rule.goal_xy(high)), (0.30, 0.0))
 
+    def test_residual_descend_adds_small_correction_to_rule_target(self):
+        # #56 D안: 하강 중 XY = 규칙 목표점(큐브 + 비켜 내려가기) + 행동 × 잔차 범위.
+        cfg = config(policy_phases=('APPROACH', 'ALIGN_DESCEND', 'TRANSPORT'), descend_side_offset_m=0.004,
+                     descend_residual_scale_m=0.002)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        high = state(eef_position_m=(0.29, 0.01, 0.05), gripper_yaw_rad=math.pi / 2, cube_yaw_rad=math.pi / 2)
+        command, _ = controller.update(high, (1.0, -0.5), 0.05)
+        self.assertTrue(command.policy_used)
+        self.assertAlmostEqual(command.target_position_m[0], 0.30 + 0.002)
+        self.assertAlmostEqual(command.target_position_m[1], -0.004 - 0.001)
+        # 행동 0이면 규칙 하강과 같은 목표
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        command, _ = controller.update(high, (0.0, 0.0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[1], -0.004)
+        # 접근·운반은 그대로 현재 위치 + 행동 × action_scale
+        controller = PhaseController(cfg)
+        command, _ = controller.update(state(), (1.0, 0.0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[0], 0.20 + 0.01)
+
+    def test_residual_descend_validation(self):
+        with self.assertRaises(ValueError):
+            config(descend_residual_scale_m=-0.001)
+        with self.assertRaises(ValueError):
+            config(descend_residual_scale_m=0.02)
+        with self.assertRaises(ValueError):   # 정책이 하강을 맡지 않으면 잔차는 의미 없음
+            config(descend_residual_scale_m=0.002)
+
     def test_default_grasp_axis_keeps_square_symmetry(self):
         controller = PhaseController(config())
         command, _ = controller.update(state(cube_yaw_rad=math.radians(10)), (0, 0), 0.05)

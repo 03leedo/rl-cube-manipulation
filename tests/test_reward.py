@@ -64,3 +64,24 @@ def test_phase_bonus_only_when_policy_phase_done():
     assert total == pytest.approx(sum(terms.values()))
     assert compute_reward(step(), config)[1]["phase"] == 0.0
     assert compute_reward(step(phase_done=True), BASE)[1]["phase"] == 0.0
+
+
+def test_grasp_center_term_rewards_centred_grasp():
+    # #56: 하강을 끝내고 닫기로 넘어간 틱에, 잡는 중심이 실제 큐브 중심에 가까울수록 보상.
+    config = RewardConfig(variant="smooth", grasp_center_weight=3.0, grasp_center_scale_m=0.004)
+    assert compute_reward(step(grasp_offset_m=0.0), config)[1]["grasp_center"] == pytest.approx(3.0)
+    assert compute_reward(step(grasp_offset_m=0.001), config)[1]["grasp_center"] == pytest.approx(2.25)
+    assert compute_reward(step(grasp_offset_m=0.006), config)[1]["grasp_center"] == 0.0
+    assert compute_reward(step(), config)[1]["grasp_center"] == 0.0              # 전환 틱이 아님
+    assert compute_reward(step(grasp_offset_m=0.0), SMOOTH)[1]["grasp_center"] == 0.0   # 기본 0
+    reward, terms = compute_reward(step(grasp_offset_m=0.002), config)
+    assert reward == pytest.approx(sum(terms.values()))
+
+
+def test_grasp_center_config_defaults_off():
+    from learning.env import load_config
+    cfg = load_config("config.yaml")
+    assert RewardConfig.from_config(cfg, "smooth").grasp_center_weight == 0.0
+    cfg["reward"].update(grasp_center_weight=3.0, grasp_center_scale_m=0.004)
+    loaded = RewardConfig.from_config(cfg, "smooth")
+    assert (loaded.grasp_center_weight, loaded.grasp_center_scale_m) == (3.0, 0.004)

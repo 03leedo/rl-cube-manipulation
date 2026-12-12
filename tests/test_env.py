@@ -168,6 +168,29 @@ def test_policy_descend_returns_descend_observations_and_phase_bonus():
     assert info["success"]
 
 
+def test_residual_descend_with_zero_action_matches_rule_and_rewards_centre_once():
+    """#56 D안: 잔차 하강에서 행동 0이면 규칙 하강과 같고, 중심 잡기 보상은 닫기 전환 틱에 한 번이다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"].update(policy_phases=["APPROACH", "ALIGN_DESCEND", "TRANSPORT"], descend_residual_scale_m=0.002)
+    cfg["reward"].update(grasp_center_weight=3.0, grasp_center_scale_m=0.004)
+    e = PickPlaceEnv(config=cfg, variant="smooth")
+    centre = []
+    try:
+        obs, info = e.reset(seed=3)
+        for _ in range(400):
+            action = np.zeros(2, dtype=np.float32) if info["stage"] == "ALIGN_DESCEND" else _greedy(obs)
+            obs, _, terminated, truncated, info = e.step(action)
+            centre.append(info["reward_terms"]["grasp_center"])
+            if terminated or truncated:
+                break
+    finally:
+        e.close()
+    assert info["success"]
+    hits = [c for c in centre if c != 0.0]
+    assert len(hits) == 1 and 0.0 < hits[0] <= 3.0
+
+
 def test_measurement_uses_current_joint_state(env):
     """틱 끝 측정이 현재 관절값 기준인지 (#18). mj_step만 하면 site 위치가 한 스텝 늦다."""
     import mujoco

@@ -128,6 +128,10 @@ class RewardConfig:
     failure_penalty: float = 5.0
     action_change_weight: float = 0.0
     phase_bonus: float = 0.0
+    # 하강을 끝내고 닫기로 넘어간 틱에 w * max(0, 1 - 잡는 중심과 큐브 중심의 XY 거리 / scale) (#56).
+    # 정책이 하강을 맡으면 4 mm 허용 범위 안에 들어가자마자 닫혀 중심에서 어긋나게 잡았다. 기본 0(끔).
+    grasp_center_weight: float = 0.0
+    grasp_center_scale_m: float = 0.004
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -141,6 +145,8 @@ class RewardConfig:
             failure_penalty=float(reward["failure_penalty"]),
             action_change_weight=float(reward[f"{variant}_action_change_weight"]),
             phase_bonus=float(reward.get("phase_bonus") or 0.0),
+            grasp_center_weight=float(reward.get("grasp_center_weight") or 0.0),
+            grasp_center_scale_m=float(reward.get("grasp_center_scale_m") or 0.004),
         )
 
 
@@ -155,6 +161,7 @@ class RewardStep:
     success: bool
     failure: bool
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
+    grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -166,12 +173,16 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     """(total_reward, reward_terms)를 반환한다. total은 항상 terms의 합이다."""
     progress = (step.d_before - step.d_after) if step.same_destination else 0.0
     change = action_change(step.action, step.previous_action) if step.policy_active else 0.0
+    center = 0.0
+    if step.grasp_offset_m is not None and config.grasp_center_weight > 0.0:
+        center = config.grasp_center_weight * max(0.0, 1.0 - step.grasp_offset_m / config.grasp_center_scale_m)
     terms = {
         "progress": config.progress_weight * float(progress),
         "phase": config.phase_bonus * float(step.phase_done),
         "success": config.success_bonus * float(step.success),
         "failure": -config.failure_penalty * float(step.failure),
         "action_change": -config.action_change_weight * change,
+        "grasp_center": float(center),
     }
     return float(sum(terms.values())), terms
 
@@ -855,7 +866,8 @@ class PickPlaceEnv(gym.Env):
         self._success = False
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
-        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change")}
+        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
+                                             "grasp_center")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -938,6 +950,9 @@ class PickPlaceEnv(gym.Env):
         # 정책 단계 하나를 끝내고 다음 단계로 넘어간 틱. 기본(접근·운반)에서는 기존과 같고,
         # 하강도 정책이면 접근→하강, 하강→닫기에서 각각 준다 (#56).
         step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
+        if phase_before == Phase.ALIGN_DESCEND and phase == Phase.CLOSE:
+            # 닫기를 결정한 측정(m)에서 잡는 중심과 실제 큐브 중심(참값)의 수평 거리
+            step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
         reward, terms = compute_reward(step, self.reward_config)
         self._record(applied, previous_action, terms)
         return reward, terms
