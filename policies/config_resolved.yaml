@@ -1,5 +1,5 @@
-# 실물 시험용 임시 정책: 운반 필터 0.5를 켜고 학습한 smooth seed 12 policy_best (run filt_smooth_s12, #37).
-# 공식 seed 10/10, 경계 8/8, 개발 30/30 (records/filter_retrain.md). 실측값 반영 후 최종 학습으로 교체한다.
+# 실물 시험용 정책: 가로 jaw 고정(#41) + 35도 기울여 하강(#48) 조건으로 학습한 smooth seed 15 policy_best (run tilt35_smooth_s15).
+# 개발 30/30·경계 8/8, 마찰 절반 29/30·7/8. 이전 정책(수직 하강 학습)은 태그 jaw-vertical-backup.
 task:
   frame_id: base_link
   cube_size_m: 0.025
@@ -36,7 +36,7 @@ model:
   grasp_center_offset_m:
   - -0.01
   - 0.0
-  - 0.0165  # 학습은 0.0125. 0.0165에서 재학습 없이 재검증 (#39: 개발 30/30, 경계 8/8, 마찰 0.5배 30/30)
+  - 0.0165
   ik:
     iterations: 40
     position_iterations: 15
@@ -44,6 +44,7 @@ model:
     orientation_weight: 0.05
     max_pitch_rad: 0.7
     max_position_error_m: 0.002
+    fixed_joint_pitch_rad: 0.9599310885968813
 observation:
   version: g15_xy_phase8_prev2_v1
   size: 12
@@ -63,18 +64,21 @@ control:
   real_publish_hz: 25.0
   action_scale_xy_m: 0.008
   approach_height_m: 0.06
-  grasp_height_m: 0.01
+  grasp_height_m: 0.019
   transport_height_m: 0.06
-  place_height_m: 0.016
+  place_height_m: 0.020  # 학습은 0.016. 스크립트 검증에서 내리다 작업면에 먼저 닿아 0.020으로 (#48)
   xy_tolerance_m: 0.004
   z_tolerance_m: 0.004
   yaw_tolerance_rad: 0.1
   phase_timeout_s: 10.0
-  place_offset_xy_m:  # 학습은 -0.011. 잡는 중심 offset 변경(#39)에 맞춰 -0.008
-  - -0.008
-  - 0.0
+  place_offset_xy_m:  # 학습은 [-0.002, 0.003]. 스크립트 검증까지 맞춰 [-0.004, 0.003] (#48)
+  - -0.004
+  - 0.003
   transport_action_smoothing: 0.5
-  gripper_open_rad: 0.6
+  grasp_axis_yaw_rad: 1.5707963
+  grasp_axis_fixed_side: true
+  descend_side_offset_m: 0.004
+  gripper_open_rad: 0.35
   gripper_closed_rad: 0.0
 training:
   algorithm: SAC
@@ -113,7 +117,7 @@ vision:
   calibration_path: calibration.yaml
   image_topic: /top_cam
   detector_config: vision/week07_vision_control/config/vision.yaml
-  target_class: null
+  target_class: purple_cube
   max_frame_age_s: 0.4
   side_tolerance_ratio: 0.22
   model_path: null
@@ -131,7 +135,7 @@ real:
   tool_pitch_rad: null
   joint_tolerance_rad: null
   grasp_gripper_range_rad: null
-  grasp_xy_tolerance_m: 0.01
+  grasp_xy_tolerance_m: 0.015
   surface_z_m: null
   top_face_height_calibration: null
   manual_step_limit_m: null
@@ -147,9 +151,9 @@ _source: /home/user/term_project_wt/main/config.yaml
 effective:
   variant: smooth
   steps: 60000
-  seed: 12
+  seed: 15
   device: cpu
-  threads: 1
+  threads: 2
   environment_version: g15_pickplace_macro_v1
   observation_version: g15_xy_phase8_prev2_v1
   observation_size: 12
@@ -173,12 +177,12 @@ effective:
     - 200
     - 219
     episodes: 20
-  git_commit: 8bec6b850960f47c24b3822326c1a1c7a5e8e3d4
-  git_dirty: false
+  git_commit: 0ed06d9e384ca8a775bdf7cea10d81c45df3b0d0
+  git_dirty: true
   packages:
     stable_baselines3: 2.9.2
     torch: 2.9.1+cpu
     gymnasium: 1.3.0
     mujoco: 3.11.0
     numpy: 1.26.4
-  created_at: '2026-12-09T11:31:24+00:00'
+  created_at: '2026-12-12T08:01:46+00:00'

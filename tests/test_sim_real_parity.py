@@ -34,13 +34,15 @@ def setup():
         gripper_frame_to_grasp_center=sim_grasp_center_in_real_frame(cfg),
         wrist_yaw_mapping=SIM_JAW_AXIS_IN_REAL_FRAME,
         tool_pitch_rad=1.0, surface_z_m=float(cfg["model"]["surface_z_m"]),
-        joint_tolerance_rad=0.05, grasp_gripper_range_rad=[0.03, 0.45],
-        grasp_xy_tolerance_m=0.010, ready_joint_positions_rad=list(cfg["model"]["initial_qpos"]))
+        joint_tolerance_rad=0.05, grasp_gripper_range_rad=[0.03, 0.25],
+        grasp_xy_tolerance_m=float(cfg["real"]["grasp_xy_tolerance_m"]), ready_joint_positions_rad=list(cfg["model"]["initial_qpos"]))
     arm = Arm(real_cfg)
     arm.configure_policy()
     # 시뮬은 큐브를 잡은 각도(약 0.0)가 빈 닫힘 명령(0.0)과 같아서 설정 검사를 통과하는
     # 범위를 만들 수 없다. 검사 전용으로 시뮬에서 잡혀 있는 동안의 각도 범위를 직접 넣는다.
-    arm.grasp_range = np.array([-0.03, 0.13])
+    # 상한 0.11: 가로 jaw 고정(#41)에서는 움직이는 jaw가 조금 늦게 닿아 0.119 rad에서는 시뮬이 아직
+    # 양쪽 접촉 전이다(seed 3). 잡힌 동안 시뮬 각도는 0.00 근처, 닫히는 중 접촉 확인은 0.108 rad.
+    arm.grasp_range = np.array([-0.03, 0.11])
     env = PickPlaceEnv(config=cfg)
     yield cfg, real_cfg, arm, env
     env.close()
