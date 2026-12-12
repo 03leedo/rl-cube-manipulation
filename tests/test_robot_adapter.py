@@ -364,9 +364,9 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(trial.samples['cube'][0]['seq'], 3)
         self.assertEqual(self.events[-1][0], 'visible')
 
-    def test_occlusion_outside_grasp_phases_or_disabled_still_stops(self):
+    def test_occlusion_in_transport_or_disabled_still_stops(self):
         trial = self.policy_trial(.3)
-        trial.arm.controller.phase = Phase.APPROACH
+        trial.arm.controller.phase = Phase.TRANSPORT
         trial.receive_cube(self.occluded())
         self.assertIsNone(trial.started)
         self.assertIn('invalid cube', self.events[-1][1]['reason'])

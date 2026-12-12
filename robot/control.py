@@ -83,6 +83,7 @@ class ControllerConfig:
     # 기울여 내려가면(#48) 고정 jaw 끝이 큐브 윗모서리에 먼저 닿아 큐브를 밀고 다녔다.
     # 잡는 높이에 닿으면 원래 위치로 돌아온 뒤 닫는다. 0이면 기존 동작.
     descend_side_offset_m: float = 0.0
+    hold_clear_back_m: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -105,6 +106,8 @@ class ControllerConfig:
                 raise ValueError(f'{name} must be positive')
         if not 0.0 <= self.descend_side_offset_m < 0.02:
             raise ValueError('descend_side_offset_m must be in [0, 0.02)')
+        if not 0.0 <= self.hold_clear_back_m < 0.15:
+            raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
             raise ValueError('transport_action_smoothing must be in [0, 1)')
         if self.yaw_tolerance_rad >= math.pi / 4:
@@ -128,7 +131,8 @@ class ControllerConfig:
                     'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
-                    'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m'):
+                    'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
+                    'hold_clear_back_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -386,6 +390,11 @@ class PhaseController:
             applied = tuple(smoothing * p + (1.0 - smoothing) * a
                             for p, a in zip(self.previous_action_xy, applied))
         xy = self.goal_xy(state)
+        if self.phase == Phase.HOLD and cfg.hold_clear_back_m > 0.0:
+            # 놓은 뒤 그리퍼가 큐브 바로 위에 있으면 탑뷰에서 큐브를 가린다. 베이스 쪽으로 물러나 보이게 한다 (#50).
+            norm = math.hypot(xy[0], xy[1])
+            if norm > _EPS:
+                xy = (xy[0] - cfg.hold_clear_back_m * xy[0] / norm, xy[1] - cfg.hold_clear_back_m * xy[1] / norm)
         if (self.phase == Phase.ALIGN_DESCEND and cfg.descend_side_offset_m > 0.0
                 and state.eef_position_m[2] > cfg.grasp_height_m + cfg.z_tolerance_m):
             # gripper_yaw_rad = 닫힘축(고정 jaw → 움직이는 jaw) 방향. 반대로 비키면 고정 jaw가 큐브에서 멀어진다.

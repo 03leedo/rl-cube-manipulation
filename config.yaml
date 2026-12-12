@@ -76,6 +76,8 @@ control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
   # 하강 중에만 잡는 중심을 고정 jaw 반대쪽으로 4 mm 비켜 내려간다(잡는 높이에서 원위치 후 닫기).
   # 기울인 고정 jaw 끝이 큐브 윗모서리를 밀던 회차가 줄어 마찰 0.5에서도 30/30·8/8 (#48)
   descend_side_offset_m: 0.004
+  # 놓은 뒤 HOLD 동안 그리퍼를 베이스 쪽으로 6 cm 물려 탑뷰에서 큐브가 보이게 한다 (#50). HOLD 가림 55% → 2%
+  hold_clear_back_m: 0.06
   gripper_open_rad: 0.35            # 기울이면 벌린 움직이는 jaw가 아래로 처져 작업면·큐브에 닿는다. 0.6 → 0.35 (#48). 실물 벌림 각도와 확인
   gripper_closed_rad: 0.0           # 시뮬 잠정값 (-0.1이면 최대 토크로 jaw가 큐브를 파고들어 튕겨 나감, #5)
 training:  # 이도헌: 두 variant에 동일 적용할 시작안
@@ -129,9 +131,9 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   model_path: policies/policy_final.zip
   policy_config_path: policies/config_resolved.yaml
   observation_timeout_s: null  # 큐브는 촬영부터 PC 사용까지의 한도(초). PC·Jetson 시계 동기화 후 실측해 설정한다.
-  # 하강·닫기·들기 중 비전이 큐브를 놓쳐도(valid false) 마지막 유효 관측을 이만큼 더 쓴다(초).
-  # 0이면 기존처럼 무효 한 번에 멈춘다. 35° 하강에서도 닫기 직전 큐브가 41~100% 보인다 (#50)
-  occlusion_hold_s: 0.5
+  # 운반(TRANSPORT) 외 단계에서 비전이 큐브를 놓쳐도(valid false) 마지막 유효 관측을 이만큼 더 쓴다(초).
+  # 0이면 기존처럼 무효 한 번에 멈춘다. 시뮬 탑뷰 가림 측정에서 접근 중 가림이 최대 2.15 s (#50)
+  occlusion_hold_s: 2.5
   ready_joint_positions_rad: null
   gripper_frame_to_grasp_center: null  # gripperframe 기준 잡는 중심 [x,y,z] m
   wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]

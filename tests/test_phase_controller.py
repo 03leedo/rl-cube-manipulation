@@ -258,6 +258,25 @@ class PhaseControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PhaseController(config(grasp_axis_yaw_rad=math.pi / 2, grasp_axis_fixed_side='yes'))
 
+    def test_hold_clear_back_moves_toward_base_only_in_hold(self):
+        # #50: HOLD에서만 목표를 베이스 쪽으로 물린다(탑뷰 가림 방지).
+        cfg = config(hold_clear_back_m=0.06)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.HOLD)
+        px, py = controller.place_xy
+        st = state(eef_position_m=(px, py, controller.config.transport_height_m))
+        command, _ = controller.update(st, (0, 0), 0.05)
+        norm = math.hypot(px, py)
+        self.assertAlmostEqual(command.target_position_m[0], px - 0.06 * px / norm)
+        self.assertAlmostEqual(command.target_position_m[1], py - 0.06 * py / norm)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.RETREAT)               # 아직 올라가는 중: 큐브 바로 위로
+        low = replace(st, eef_position_m=(px, py, controller.config.place_height_m))
+        command, _ = controller.update(low, (0, 0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[0], px)
+        with self.assertRaises(ValueError):
+            PhaseController(config(hold_clear_back_m=-0.01))
+
     def test_descend_side_offset_moves_away_from_fixed_jaw_until_grasp_height(self):
         # #48: 하강 중에는 닫힘축(+90도 = base +Y) 반대로 4 mm 비키고, 잡는 높이에서는 큐브 위치로.
         cfg = config(descend_side_offset_m=0.004)

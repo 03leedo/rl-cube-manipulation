@@ -11,8 +11,10 @@ import numpy as np
 from robot.adapter import Arm, JOINTS, cube_packet, load_policy, positive, read_yaml, vector
 from robot.control import Phase
 
-# 그리퍼가 큐브 바로 위·옆에 있어 탑뷰에서 가려지기 쉬운 단계 (#50)
-OCCLUSION_PHASES = (Phase.ALIGN_DESCEND, Phase.CLOSE, Phase.LIFT)
+# 탑뷰에서 그리퍼가 큐브를 가려도 마지막 관측을 쓸 수 있는 단계 (#50).
+# 큐브가 가만히 있거나(접근·놓은 뒤) 잡는 중심과 XY가 같이 있는(하강·닫기·들기·내리기) 단계다.
+# TRANSPORT는 큐브가 그리퍼와 함께 수평 이동해 옛 XY로는 파지 판정이 틀리므로 뺀다.
+OCCLUSION_PHASES = tuple(phase for phase in Phase if phase != Phase.TRANSPORT)
 
 
 class Trial:
