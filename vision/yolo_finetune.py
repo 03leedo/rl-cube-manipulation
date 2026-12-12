@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fine-tune a configurable one-keypoint YOLO Pose model on the Jetson GPU."""
+"""Fine-tune the single-class purple cube YOLO Pose model on the Jetson GPU."""
 
 from __future__ import annotations
 import argparse
@@ -67,8 +67,14 @@ def fine_tune(args, config):
         labels = list((data.parent / "labels" / split).glob("*.txt"))
         if not labels:
             raise ValueError("train과 val 모두 이미지/라벨이 필요합니다. 두 장 이상 수집하세요.")
+        has_cube = False
         for label in labels:
-            validate_label_text(label.read_text(encoding="utf-8"), config)
+            text = label.read_text(encoding="utf-8")
+            validate_label_text(text, config)
+            if text.strip():
+                has_cube = True
+        if not has_cube:
+            raise ValueError(f"{split}에 purple_cube 라벨이 없습니다. 보라색 큐브를 추가 촬영하고 다시 분할하세요.")
     weights = args.weights.expanduser().resolve() if args.weights else config.path_for("weights")
     if not weights.is_file():
         raise FileNotFoundError(f"로컬 Pose 사전학습 가중치가 없습니다: {weights}. 조교에게 확인하세요.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect one object per configured class using the Week13 annotation workflow."""
+"""Label one purple cube per frame or save a background example with N."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 
 import cv2
 import numpy as np
@@ -316,7 +317,7 @@ def save_sample(frame, text, root, config):
     ensure_dataset(root, config)
     for folder in ("raw/images", "raw/labels"):
         (root / folder).mkdir(parents=True, exist_ok=True)
-    stem = time.strftime("frame_%Y%m%d_%H%M%S") + f"_{time.time_ns()%1_000_000_000:09d}"
+    stem = time.strftime("frame_%Y%m%d_%H%M%S_") + uuid.uuid4().hex
     image, label = root / "raw/images" / (stem+".jpg"), root / "raw/labels" / (stem+".txt")
     if not cv2.imwrite(str(image), sample_frame(frame, config)):
         raise RuntimeError(f"이미지 저장 실패: {image}")
@@ -343,12 +344,25 @@ def prepare_dataset(root, config):
     samples = valid_samples(root)
     if not samples:
         raise ValueError("학습용 이미지가 없습니다. 먼저 데이터를 수집하세요.")
+    positives = set()
     for image in samples:
-        validate_label_text((root / "raw/labels" / (image.stem+".txt")).read_text(encoding="utf-8"), config)
+        text = (root / "raw/labels" / (image.stem+".txt")).read_text(encoding="utf-8")
+        validate_label_text(text, config)
+        if text.strip():
+            positives.add(image)
     shuffled = samples.copy()
     random.Random(config.data["training"]["seed"]).shuffle(shuffled)
     ratio = config.data["training"]["validation_ratio"]
     count = max(1, min(len(samples)-1, round(len(samples)*ratio))) if len(samples)>1 else 0
+    # Keep both splits usable even when many frames contain only distractors.
+    if len(positives) >= 2:
+        indices = [i for i, image in enumerate(shuffled) if image in positives]
+        if indices[0] >= count:
+            i = indices[0]
+            shuffled[0], shuffled[i] = shuffled[i], shuffled[0]
+        elif indices[-1] < count:
+            i = indices[-1]
+            shuffled[-1], shuffled[i] = shuffled[i], shuffled[-1]
     val = {p.name for p in shuffled[:count]}
     for kind in ("images", "labels"):
         for split in ("train", "val"):

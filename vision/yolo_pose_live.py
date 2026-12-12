@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monitor configured cube/tip pixels without ROS or robot motion."""
+"""Monitor purple cube pixels without ROS or robot motion."""
 
 from __future__ import annotations
 import argparse

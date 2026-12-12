@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
-import re
 
 import cv2
 import numpy as np
@@ -52,16 +51,10 @@ def load_config(path, root=None):
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not data.get("classes"):
         raise ValueError("vision.yaml에 classes 목록이 필요합니다.")
-    names = []
-    for item in data["classes"]:
-        name = item.get("name", "")
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError("클래스 이름은 영문 소문자로 시작하는 소문자/숫자/_ 문자열이어야 합니다.")
-        if item.get("point_mode") not in ("box_center", "manual"):
-            raise ValueError(f"{name}: point_mode는 box_center 또는 manual이어야 합니다.")
-        names.append(name)
-    if len(names) != len(set(names)):
-        raise ValueError("클래스 이름이 중복되었습니다.")
+    classes = data["classes"]
+    if (len(classes) != 1 or classes[0].get("name") != "purple_cube"
+            or classes[0].get("point_mode") != "box_center"):
+        raise ValueError("보라색 큐브 전용 설정이 필요합니다 (ID 0: purple_cube, box_center).")
     for key in ("capture_width", "capture_height", "output_width", "output_height", "framerate", "publish_hz"):
         if float(data["camera"][key]) <= 0:
             raise ValueError(f"camera.{key}는 양수여야 합니다.")
@@ -70,7 +63,13 @@ def load_config(path, root=None):
     for key in ("confidence", "keypoint_confidence", "iou"):
         if not 0 <= float(data["inference"][key]) <= 1:
             raise ValueError(f"inference.{key}는 [0, 1] 범위여야 합니다.")
-    # Installed ROS nodes pass their share directory explicitly; scripts pass week7/.
+    hsv = data["inference"].get("purple_hsv", {})
+    lower, upper = hsv.get("lower", []), hsv.get("upper", [])
+    if (len(lower) != 3 or len(upper) != 3
+            or not all(0 <= lo <= hi <= limit for lo, hi, limit in zip(lower, upper, (179, 255, 255)))
+            or not 0 < hsv.get("min_fraction", 0) <= 1):
+        raise ValueError("inference.purple_hsv의 HSV 범위와 min_fraction을 확인하세요.")
+    # Installed ROS nodes pass their share directory explicitly; scripts pass vision/.
     return VisionConfig(path, Path(root).resolve() if root else path.parents[2], data)
 
 
@@ -168,47 +167,36 @@ def as_numpy(value):
     return np.asarray(value)
 
 
-def extract_detections(result, config):
-    """One instance per class; manual points must pass their own confidence."""
+def has_purple_pixels(frame, bbox, hsv):
+    """Reject lookalike cubes before choosing the highest-confidence box."""
+    x1, y1, x2, y2 = bbox
+    height, width = frame.shape[:2]
+    if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+        return False
+    roi = frame[int(y1):math.ceil(y2), int(x1):math.ceil(x2)]
+    mask = cv2.inRange(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), tuple(hsv["lower"]), tuple(hsv["upper"]))
+    return cv2.countNonZero(mask) >= mask.size * hsv["min_fraction"]
+
+
+def extract_detections(result, config, frame):
+    """Return a single confident purple cube, or no detection."""
     if result.boxes is None or len(result.boxes) == 0:
         return {}
     boxes = as_numpy(result.boxes.xyxy)
     confidence = as_numpy(result.boxes.conf)
     classes = as_numpy(result.boxes.cls).astype(int)
-    keypoints = getattr(result, "keypoints", None)
-    points = as_numpy(keypoints.xy) if keypoints is not None else np.empty((0, 1, 2))
-    point_conf = as_numpy(keypoints.conf) if keypoints is not None else np.empty((0, 1))
     settings = config.data["inference"]
-    detections = {}
-    width, height = config.size
-    for class_id, item in enumerate(config.classes):
-        candidates = sorted(np.flatnonzero(classes == class_id), key=lambda i: confidence[i], reverse=True)
-        for index in candidates:
-            bbox = boxes[index].astype(float)
-            if not np.isfinite(bbox).all() or not math.isfinite(float(confidence[index])):
-                continue
-            if confidence[index] < settings["confidence"] or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
-                continue
-            point = (bbox[:2] + bbox[2:]) / 2
-            keypoint_confidence = None
-            if item["point_mode"] == "manual":
-                if points.ndim != 3 or point_conf.ndim != 2 or index >= len(points) or index >= len(point_conf):
-                    continue
-                if points.shape[1] < 1 or point_conf.shape[1] < 1:
-                    continue
-                point = points[index, 0].astype(float)
-                keypoint_confidence = float(point_conf[index, 0])
-                if not math.isfinite(keypoint_confidence) or keypoint_confidence < settings["keypoint_confidence"]:
-                    continue
-            if not np.isfinite(point).all() or not (0 <= point[0] < width and 0 <= point[1] < height):
-                continue
-            detections[item["name"]] = {
-                "bbox": bbox, "point": point,
-                "confidence": float(confidence[index]),
-                "keypoint_confidence": keypoint_confidence,
-            }
-            break
-    return detections
+    for index in sorted(np.flatnonzero(classes == 0), key=lambda i: confidence[i], reverse=True):
+        score = float(confidence[index])
+        bbox = boxes[index].astype(float)
+        if not math.isfinite(score) or score < settings["confidence"]:
+            continue
+        if has_purple_pixels(frame, bbox, settings["purple_hsv"]):
+            return {"purple_cube": {
+                "bbox": bbox, "point": (bbox[:2] + bbox[2:]) / 2,
+                "confidence": score, "keypoint_confidence": None,
+            }}
+    return {}
 
 
 def predict(model, frame, config):
@@ -219,7 +207,7 @@ def predict(model, frame, config):
         max_det=s["max_detections"], verbose=False,
     )[0]
     validate_model(model, config)
-    return extract_detections(result, config)
+    return extract_detections(result, config, frame)
 
 
 def class_color(index):

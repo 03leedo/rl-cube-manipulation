@@ -13,7 +13,7 @@ def generate_launch_description():
     share = Path(get_package_share_directory("week07_vision_control"))
     return LaunchDescription([
         DeclareLaunchArgument("config_path", default_value=str(share / "config/vision.yaml")),
-        DeclareLaunchArgument("model_path", default_value=str(share / "models/vision_pose_best.pt")),
+        DeclareLaunchArgument("model_path", default_value=str(share / "models/purple_cube_best.pt")),
         DeclareLaunchArgument("python_executable", default_value=sys.executable),
         Node(
             package="week07_vision_control",

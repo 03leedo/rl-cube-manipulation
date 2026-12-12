@@ -1,14 +1,8 @@
-# 클래스 ID는 아래 목록의 순서(0, 1, 2, ...)이다.
+# 단일 클래스 ID 0. 이전 3종 데이터의 ID 0은 빨간색이므로 폴더를 분리한다.
 classes:
-  - name: red_cube
-    point_mode: box_center
-    description: "빨간색 큐브의 전체 Box 중심"
   - name: purple_cube
     point_mode: box_center
     description: "보라색 큐브의 전체 Box 중심"
-  - name: tip
-    point_mode: manual
-    description: "팀이 정한 도구 끝점 또는 EEF. 촬영 전에 기준을 구체적으로 적는다."
 
 camera:
   source: csi
@@ -20,12 +14,12 @@ camera:
   output_height: 480
   publish_hz: 20.0
 
-# 상대 경로는 이 파일 위치가 아니라 week7/을 기준으로 한다.
+# 촬영·학습 스크립트가 있는 vision/ 기준
 paths:
-  dataset: datasets/week7
+  dataset: datasets/purple_cube
   weights: yolo11n-pose.pt
   runs: runs
-  model: week07_vision_control/models/vision_pose_best.pt
+  model: week07_vision_control/models/purple_cube_best.pt
 
 training:
   epochs: 100
@@ -37,6 +31,7 @@ training:
   amp: false
   seed: 7
   validation_ratio: 0.20
+  hsv_h: 0.0  # 보라색을 구분할 수 있도록 학습 증강 시 색상각 유지
 
 inference:
   confidence: 0.35
@@ -44,3 +39,8 @@ inference:
   iou: 0.45
   device: "0"
   max_detections: 20
+  # OpenCV HSV(H 0~179, S/V 0~255) 초기값. 현장 조명에서 검출 박스 내 비율을 확인한다.
+  purple_hsv:
+    lower: [123, 40, 30]
+    upper: [164, 255, 255]
+    min_fraction: 0.25

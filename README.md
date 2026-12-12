@@ -6,14 +6,14 @@
 
 **MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.
 
-Jetson에서 팀 모델로 큐브 중심과 방향을 추정해 PC로 보낸다. 현장 보정점 측정, 정지 영상 검사, ROS 관측 발행 절차는 [실습서 7절](docs/practice.md#7-좌표-보정과-방향-추정-구현)을 따른다.
+Jetson에서 **보라색 큐브 한 종류(`purple_cube`, ID 0)**만 라벨링·학습하고 검출한 큐브의 중심과 방향을 PC로 보낸다. [실습실 안내서 1.4절](practice.md)에서 보라색 전용 데이터와 모델을 준비한다. 현장 보정점 측정, 정지 영상 검사, ROS 관측 발행 절차는 [실습서 7절](docs/practice.md#7-좌표-보정과-방향-추정-구현)을 따른다.
 
 먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
 
 ### 저장소 준비
 
 ```bash
-git clone https://github.com/03leedo/rl-cube-manipulation.git ~/term_project
+git clone --branch codex/purple-cube-only https://github.com/03leedo/rl-cube-manipulation.git ~/term_project
 cd ~/term_project
 ```
 

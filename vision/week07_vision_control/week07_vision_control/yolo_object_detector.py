@@ -23,7 +23,7 @@ class YoloObjectDetector(Node):
         self.declare_parameter("config_path", str(share / "config/vision.yaml"))
         self.declare_parameter("model_path", "")
         self._config = load_config(self.get_parameter("config_path").value, share)
-        model_path = self.get_parameter("model_path").value or str(share / "models/vision_pose_best.pt")
+        model_path = self.get_parameter("model_path").value or str(share / "models/purple_cube_best.pt")
         self._model = load_model(model_path, self._config)
         self._bridge = CvBridge()
         # rclpy.Node owns _publishers. Application publishers use another name.

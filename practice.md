@@ -2,7 +2,7 @@
 
 작성일 · 2026년 12월 11일
 
-두 장비에서 GitHub와 강의자료를 열 수 있고, 카메라·로봇팔·큐브는 실습 시간에 사용할 수 있다고 가정한다. **당일 목표는 임의 위치의 배정 큐브를 집어 목표 영역에 놓는 실물 예행과 최종 제출물 3종의 재실행 확인까지 마치는 것이다.** 실습 PC는 Git에서 받은 제어 정책(`policies/policy_final.zip`)을 실행한다. Jetson은 `vision/`에서 7주차 촬영·학습 소스, ROS 패키지, 시작 가중치(`yolo11n-pose.pt`)를 사용한다. Git 수록 여부에 따른 배치 방법은 1.4절 B에 있다. 팀 큐브 검출 모델은 현장 영상으로 학습하거나 이전 실습에서 검증한 모델을 복구한다.
+두 장비에서 GitHub와 강의자료를 열 수 있고, 카메라·로봇팔·큐브는 실습 시간에 사용할 수 있다고 가정한다. **당일 목표는 임의 위치의 보라색 큐브를 집어 목표 영역에 놓는 실물 예행과 최종 제출물 3종의 재실행 확인까지 마치는 것이다.** 실습 PC는 Git에서 받은 제어 정책(`policies/policy_final.zip`)을 실행한다. Jetson은 `vision/`에서 7주차 촬영·학습 소스, ROS 패키지, 시작 가중치(`yolo11n-pose.pt`)를 사용한다. 보라색 전용 모델은 1.4절 D에서 학습하거나 같은 설정으로 검증한 모델을 복구한다.
 
 ## 하루에 처음부터 끝까지 진행하는 순서
 
@@ -52,9 +52,9 @@ Ubuntu로 직접 부팅한 실습 PC에서는 터미널을 연다. 이후 **실�
 
 ### 1.2 실습 PC · Ubuntu와 Jetson · Ubuntu에서 각각 저장소 준비
 
-두 장비가 같은 원격 `main`을 받는다. 7주차 소스가 병합돼 있으면 Jetson에서 파일 확인만 한다. 아직 병합 전이면 1.4절 B에서 강의자료를 Jetson에 배치한다. 실습 PC의 제어·시뮬 준비는 어느 경우든 바로 진행할 수 있다.
+두 장비에서 아래 명령으로 같은 보라색 전용 브랜치(`codex/purple-cube-only`)를 받는다. `main`에 병합된 뒤에는 아래 명령의 브랜치 이름을 모두 `main`으로 바꿔도 된다.
 
-**양쪽에서 한 번씩.** 처음이면 아래 명령이 원격 `main`을 받는다. 기존 폴더가 있으면 그대로 사용한다. 기본 이름으로 clone한 사본이 홈에 있다면 안내서 경로에 연결한다.
+**양쪽에서 한 번씩.** 처음이면 아래 명령이 보라색 전용 브랜치을 받는다. 기존 폴더가 있으면 그대로 사용한다. 기본 이름으로 clone한 사본이 홈에 있다면 안내서 경로에 연결한다.
 
 ```bash
 # 실습 PC · Ubuntu / Jetson · Ubuntu에서 각각
@@ -63,7 +63,7 @@ if [ -d "$HOME/term_project_wen/.git" ]; then
 elif [ ! -e "$HOME/term_project_wen" ] && [ -d "$HOME/rl-cube-manipulation/.git" ]; then
   ln -s "$HOME/rl-cube-manipulation" "$HOME/term_project_wen"
 else
-  git clone --branch main https://github.com/03leedo/rl-cube-manipulation.git "$HOME/term_project_wen"
+  git clone --branch codex/purple-cube-only https://github.com/03leedo/rl-cube-manipulation.git "$HOME/term_project_wen"
 fi
 ```
 
@@ -74,24 +74,22 @@ fi
 (
   set -e
   cd ~/term_project_wen
-  git fetch origin refs/heads/main:refs/remotes/origin/main
-  if ! git cat-file -e origin/main:vision/yolo_finetune.py 2>/dev/null; then
-    echo '7주차 소스는 Jetson에서 1.4절 B의 강의자료 경로로 준비하세요.'
-  fi
-  if [ "$(git branch --show-current)" != main ]; then
+  branch=codex/purple-cube-only
+  git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+  if [ "$(git branch --show-current)" != "$branch" ]; then
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
       echo '작업 브랜치에 수정본이 있습니다. 6절에 보관한 뒤 전환하세요.'; exit 1
     fi
-    if git show-ref --verify --quiet refs/heads/main; then git switch main
-    else git switch --no-track -c main origin/main; fi
+    if git show-ref --verify --quiet "refs/heads/$branch"; then git switch "$branch"
+    else git switch --track -c "$branch" "origin/$branch"; fi
   fi
-  if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+  if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$branch")" ]; then
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
       echo '추적 파일 수정본이 있습니다. 아래의 실측값 보존 절차를 사용하세요.'; exit 1
     fi
-    git merge --ff-only origin/main
+    git merge --ff-only "origin/$branch"
   fi
-  test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+  test "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$branch")"
   git log -1 --oneline
   ls config.yaml perception/measure.py policies/policy_final.zip policies/config_resolved.yaml
 )
@@ -116,14 +114,15 @@ fi
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo '다른 추적 파일도 수정되었습니다. 보관 ID와 git status를 확인하세요.'; exit 1
   fi
-  if git show-ref --verify --quiet refs/heads/main; then git switch main
-  else git switch --no-track -c main origin/main; fi
-  git merge --ff-only origin/main
+  branch=codex/purple-cube-only
+  if git show-ref --verify --quiet "refs/heads/$branch"; then git switch "$branch"
+  else git switch --track -c "$branch" "origin/$branch"; fi
+  git merge --ff-only "origin/$branch"
   git stash apply "$saved"
 )
 ```
 
-두 장비의 `git branch --show-current`가 `main`이고 `git rev-parse --short HEAD`가 같은지 비교한다. 배포판·저장소 준비가 끝나면 **실습 PC는 1.3절**, **Jetson은 1.4절**을 진행한다.
+두 장비의 `git branch --show-current`가 `codex/purple-cube-only`이고 `git rev-parse --short HEAD`가 같은지 비교한다. 배포판·저장소 준비가 끝나면 **실습 PC는 1.3절**, **Jetson은 1.4절**을 진행한다.
 
 ### 1.3 실습 PC · Ubuntu에서 프로젝트용 Python 환경 만들기
 
@@ -182,7 +181,7 @@ ROS나 SDK를 찾지 못하면 6주차 강의자료의 수업 계정과 설치 �
 
 #### B. Jetson · Git에서 받은 7주차 파일 확인
 
-1.2절을 마친 **Jetson**에서 아래 명령을 실행한다. 촬영·학습·검증 스크립트, 시작 가중치, ROS 패키지 설정이 모두 표시되면 소스 배치가 끝났다. ZIP 압축 해제나 USB·SCP 전송 없이 C의 환경 확인으로 넘어간다.
+1.2절을 마친 **Jetson**에서 아래 명령으로 촬영·학습·검증 스크립트와 시작 가중치, 보라색 전용 설정을 확인한다.
 
 ```bash
 # Jetson · Ubuntu
@@ -191,21 +190,7 @@ cd ~/term_project_wen/vision &&
      week07_vision_control/{package.xml,config/vision.yaml}
 ```
 
-**파일이 없을 때만 · Jetson.** 강의자료의 7주차 제공파일 ZIP을 Jetson에서 내려받아 압축을 푼다. 안쪽의 `yolo_dataset_tool.py`가 보이는 `source_code` 폴더를 찾아 아래에 절대 경로를 입력한다. 기존 파일을 보존하면서 빠진 파일을 복사한다.
-
-```bash
-# Jetson · Ubuntu
-(
-  set -e
-  read -rp '압축을 푼 7주차 source_code 폴더의 절대 경로: ' src
-  test -f "$src/yolo_dataset_tool.py" && test -f "$src/week07_vision_control/package.xml" || exit 1
-  cd ~/term_project_wen/vision
-  cp -an "$src/." .
-  ls yolo_finetune.py yolo_pose_live.py yolo11n-pose.pt week07_vision_control/config/vision.yaml
-)
-```
-
-**촬영 전 한 번 확인한다.** 강의 원본에서 복사했다면 Jetson에서 `nano ~/term_project_wen/vision/week07_vision_control/config/vision.yaml`을 열고 `classes`의 세 항목을 순서대로 `red_cube`, `purple_cube`, `tip`으로 맞춘다. 큐브는 각각 빨간색·보라색으로 설명하고 점 지정 방식은 그대로 둔다. 설정과 일치하는 새 데이터셋으로 D를 진행한다.
+파일이 빠져 있으면 1.2절에서 브랜치와 커밋을 확인한다. 강의 원본의 다중 클래스 설정을 복사하면 클래스 번호가 달라진다. 이 버전은 `purple_cube` 하나만 사용한다.
 
 이 프로젝트에서는 Python 가상환경만 `~/week7/.venv`에 두고, 촬영·학습 스크립트는 `~/term_project_wen/vision`에서 실행한다. 팀이 촬영한 데이터와 본 학습 결과는 D에서 생성한다.
 
@@ -232,22 +217,22 @@ python3 -m pip install --no-deps -r requirements-training.txt
 
 #### D. Jetson · 현장 영상으로 첫 팀 모델 만들기
 
-**Jetson의 모니터와 카메라 앞에서** 진행한다. 이전 시간에 본 학습과 새 장면 검증을 끝냈다면 `~/term_project_wen/vision/week07_vision_control/models/`의 `vision_pose_best.pt`와 같은 학습에서 나온 `vision_pose_best.vision.json`, 촬영 때 쓴 설정을 확인한다. 클래스 이름·순서와 설명이 현재 설정과 일치하면 E로 간다. 이전 이름으로 학습했다면 현장 라벨의 색상 대응을 확인하고 새 설정으로 데이터셋을 준비해 다시 학습한다. 새로 clone한 직후에는 이 두 결과 파일이 없어도 정상이다. 처음에는 제공 가중치 `yolo11n-pose.pt`에서 시작한다.
+**Jetson의 모니터와 카메라 앞에서** 진행한다. 이 버전에서 검증한 `week07_vision_control/models/purple_cube_best.pt`와 같은 학습에서 생성한 `purple_cube_best.vision.json`이 있으면 아래 단독 검출 검사부터 진행한다. 처음에는 `yolo11n-pose.pt`에서 학습한다. 시험 학습도 보라색 모델과 JSON을 갱신하므로 재학습 전에 기존 결과를 보관한다.
 
-**Jetson · 촬영 및 라벨링.** 파일에서 `classes`의 이름과 순서는 유지하고 각 큐브의 실제 색과 도구 끝 기준점을 `description`에 기록한다. 카메라를 사용하는 다른 노드를 종료하고 실행한다.
+**Jetson · 촬영 및 라벨링.** `vision/datasets/purple_cube/`에 촬영한다. 기존 `datasets/week7/`에서 ID 0은 빨간색이었지만 새 ID 0은 보라색이다. 기존 라벨 파일을 그대로 복사하거나 이전 모델을 이름만 바꿔 사용하지 않는다. 카메라를 사용하는 다른 노드를 종료한다.
 
 ```bash
 # Jetson · Ubuntu
 cd ~/term_project_wen/vision
 source ~/ros2_base/install/setup.bash
 source ~/week7/.venv/bin/activate
-nano week07_vision_control/config/vision.yaml
+cat week07_vision_control/config/vision.yaml
 python3 yolo_dataset_tool.py
 ```
 
-Space로 화면을 정지하고 `red_cube`, `purple_cube`, `tip` 순서로 각각 박스를 그린 뒤 Space로 확정한다. 마지막으로 tip의 기준점을 클릭해 저장한다. 없는 대상은 N으로 건너뛴다. 위치·방향·그리퍼 가림·조명을 바꾸고 빈 작업판도 촬영한다. Q 또는 Esc로 종료한다.
+Space로 정지하고 **보라색 큐브 전체에만 박스 한 개**를 그려 Space로 저장한다. 중심은 자동으로 계산된다. 빨간색과 보라색이 같이 있어도 보라색만 표시한다. 보라색이 없는 빈 작업판이나 빨간색 큐브·그리퍼만 보이는 장면은 **N**으로 배경 샘플을 저장한다. 위치·방향·가림·조명을 바꿔 촬영한 뒤 실시간 화면에서 Q 또는 Esc로 종료한다.
 
-**Jetson · 분할, 시험 학습, 본 학습.** 같은 터미널에서 한 줄씩 진행한다. 분할 출력의 `train`과 `val`에 모두 데이터가 있어야 한다. 첫 학습은 GPU 동작 확인용이다. 본 학습이 끝난 뒤 출력된 모델을 사용한다.
+**Jetson · 분할, 시험 학습, 본 학습.** 같은 터미널에서 한 줄씩 진행한다. `train`과 `val`에 각각 보라색 큐브가 표시된 사진이 있어야 한다. 첫 학습으로 GPU 동작을 확인하고 본 학습의 `Installed model` 출력을 확인한다.
 
 ```bash
 # Jetson · Ubuntu
@@ -257,19 +242,21 @@ python3 yolo_finetune.py --epochs 1 --name environment_check
 python3 yolo_finetune.py --name week7_pose
 ```
 
-**Jetson · 본 학습 결과 확인.** 두 파일이 생성되고, 촬영에 쓰지 않은 장면에서 배정 큐브를 움직였을 때 올바른 박스가 따라오는지 본다. 빈 작업판·가림에서도 확인하고 Q 또는 Esc로 카메라를 놓아준다. 잘못 검출하면 실패한 조건을 추가 촬영한 뒤 분할과 본 학습을 반복한다.
+**Jetson · 본 학습 결과 확인.** JSON의 클래스가 `purple_cube` 하나인지 확인한다. 새 장면에서 보라색을 옮기면 박스가 따라가고, 빨간색만 놓거나 빈 작업판을 비추면 `purple_cube=NOT_DETECTED`여야 한다. 두 색을 함께 놓은 경우도 확인한다. Q 또는 Esc로 카메라를 해제한다.
 
 ```bash
 # Jetson · Ubuntu
 cd ~/term_project_wen/vision
-ls -lh week07_vision_control/models/vision_pose_best.{pt,vision.json}
-cat week07_vision_control/models/vision_pose_best.vision.json
+ls -lh week07_vision_control/models/purple_cube_best.{pt,vision.json}
+cat week07_vision_control/models/purple_cube_best.vision.json
 python3 yolo_pose_live.py
 ```
 
+검출 후보 중 박스 안의 보라색 픽셀이 25% 이상인 후보를 신뢰도 순으로 선택한다. `vision.yaml`의 `inference.purple_hsv`는 실측 전 초기값이다. 실제 조명에서 보라색이 누락되면 카메라 색감과 HSV 범위를 확인한다. 잘못 검출한 장면을 보강해 다시 학습할 때는 보라색이 없는 장면을 N으로 저장한다.
+
 #### E. Jetson · 학습 모델을 프로젝트에 연결
 
-**Jetson**에서 패키지를 빌드하고 프로젝트 설정을 연다.
+**Jetson**에서 패키지를 빌드하고 프로젝트 설정을 확인한다.
 
 ```bash
 # Jetson · Ubuntu
@@ -280,10 +267,10 @@ colcon build --base-paths week07_vision_control --symlink-install --packages-sel
   source install/setup.bash &&
   python3 -c "from week07_vision_control.vision_common import load_model; print('vision package OK')"
 cd ~/term_project_wen
-nano config.yaml
+grep -A 11 '^vision:' config.yaml
 ```
 
-기존 `vision:` 안에서 `model_path`를 `vision/week07_vision_control/models/vision_pose_best.pt`로, `target_class`를 실제 배정 큐브의 클래스 이름(빨간색은 `red_cube`, 보라색은 `purple_cube`)으로 설정한다. `detector_config`는 촬영 때 수정한 `vision/week07_vision_control/config/vision.yaml`이다. **실습 PC**에서 제어에 쓰는 `policies/policy_final.zip`은 Git에서 받은 별도 정책이다. 첫 객체 검출은 Jetson의 YOLO가 수행하고 OpenCV는 검출 결과의 윗면과 좌표를 처리한다.
+`vision.target_class`는 `purple_cube`, `vision.model_path`는 `vision/week07_vision_control/models/purple_cube_best.pt`, `vision.detector_config`는 `vision/week07_vision_control/config/vision.yaml`로 설정되어 있다. 이전 실측 파일을 복구한 경우에만 이 세 값을 대조해 수정한다. PC의 `real.model_path`는 `policies/policy_final.zip`을 유지한다.
 
 ### 1.5 실습 당일 · 새 터미널 열 때마다
 
@@ -360,7 +347,7 @@ ros2 topic echo /ee_pose --once
 
 ## 3. 큐브 한 개의 좌표를 PC까지 보내기
 
-1. **Jetson**에서 1.4절의 모델·설정·패키지 빌드 확인을 마친다. [설정](config.yaml)의 `vision.detector_config`, `vision.model_path`, `vision.target_class`가 실제 파일과 배정된 큐브 클래스를 가리키게 한다.
+1. **Jetson**에서 1.4절의 보라색 모델·설정·패키지 빌드 확인을 마친다.
 2. 카메라를 고정하고 **640×480 원본 영상의 큐브 윗면 중심**을 사용한다. [보정점 CSV](records/calibration_points.csv)에 서로 다른 위치의 픽셀 좌표와 실제 `base_link` XY(m)를 쓴다. Git 사본의 CSV에는 열 이름만 있다. Jetson에서 `nano ~/term_project_wen/records/calibration_points.csv`로 한 측정점당 한 행을 채운다. 작업 영역에 분산된 `fit` 4점 이상과 별도로 측정한 `validation` 1점 이상이 필요하다.
 3. Jetson 비전 터미널에서 다음을 실행한다. 보정 명령은 지정한 YAML과 오차 CSV를 다시 쓰므로 이전 실험을 보관할 때는 다른 출력 이름을 사용한다.
 
@@ -388,7 +375,7 @@ python3 -m week07_vision_control.top_camera_publisher --ros-args \
 ```
 
 ```bash
-# Jetson · Ubuntu · J5 · 배정 큐브 검출 및 로봇 기준 좌표 발행
+# Jetson · Ubuntu · J5 · 보라색 큐브 검출 및 로봇 기준 좌표 발행
 python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 ```
 
@@ -493,7 +480,7 @@ python3 -m robot.control --mode policy --config config.yaml \
 
 ### 실물 시험 후 제출용 파일 모으기
 
-**하루에 끝내는 경우:** 실물 4회 예행을 마치면 Jetson의 팀 모델(`vision_pose_best.pt`와 `vision_pose_best.vision.json`), 카메라 설정(`vision.yaml`), 보정값(`calibration.yaml`)과 Jetson용 `config.yaml`을 실습 PC의 제출용 폴더에 모은다. PC용 `config.yaml`과 Jetson용 설정은 구분해 둔다. 아래 백업·복구 명령은 건너뛰고 **7절에서 최종 시뮬레이션 10회 평가 → 영상 생성 → 코드 ZIP·보고서 PDF 확인** 순서로 진행한다.
+**하루에 끝내는 경우:** 실물 4회 예행을 마치면 Jetson의 팀 모델(`purple_cube_best.pt`와 `purple_cube_best.vision.json`), 카메라 설정(`vision.yaml`), 보정값(`calibration.yaml`)과 Jetson용 `config.yaml`을 실습 PC의 제출용 폴더에 모은다. PC용 `config.yaml`과 Jetson용 설정은 구분해 둔다. 아래 백업·복구 명령은 건너뛰고 **7절에서 최종 시뮬레이션 10회 평가 → 영상 생성 → 코드 ZIP·보고서 PDF 확인** 순서로 진행한다.
 
 ### 선택 사항 · 하루에 끝내지 못했을 때만 백업·복구
 

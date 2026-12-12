@@ -400,7 +400,7 @@ source ~/week7/.venv/bin/activate
 python3 yolo_pose_live.py --help
 ```
 
-수업에서 학습한 팀별 `vision_pose_best.pt`와 대응 `.vision.json`이 있으면 `vision/week07_vision_control/models/`에 한 쌍으로 복사한다. 시작용 `yolo11n-pose.pt`는 팀 큐브 검출 학습 완료 모델이 아니다.
+보라색 단일 클래스(`0: purple_cube`)로 학습한 `purple_cube_best.pt`와 대응 `purple_cube_best.vision.json`이 있으면 `vision/week07_vision_control/models/`에 한 쌍으로 복사한다. 새 학습에는 `yolo11n-pose.pt`를 시작 가중치로 사용한다.
 
 ### 6.2 모델이 부족한 경우만 데이터 보완
 
@@ -411,7 +411,7 @@ cd ~/term_project/vision
 python3 yolo_dataset_tool.py
 ```
 
-배정 큐브의 시작 영역 중앙·가장자리, 여러 방향, 접근 중 가림, 빈 작업판을 포함한다. 클래스 이름·순서·점 기준은 기존 모델과 일치시킨다. purple_cube 클래스가 있어도 실제 Advanced 과제에 목표 큐브를 추가하지 않는다. 없는 객체는 라벨링 도구의 N으로 제외한다.
+보라색 큐브 전체에 박스 하나만 그려 Space로 저장한다. 빈 작업판이나 빨간 큐브·그리퍼만 있는 장면은 N으로 저장한다. 새 데이터는 `vision/datasets/purple_cube/`에 기록된다. 기존 3종 라벨의 ID 0은 빨간색이므로 이전 라벨을 그대로 복사하지 않는다. [실습실 촬영·학습 순서](../practice.md)를 참고한다.
 
 새 데이터로 학습해야 할 때만 다음을 실행한다. 재실행할 때는 실행 이름을 바꿔 이전 결과를 보관한다.
 
@@ -440,19 +440,19 @@ export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 ros2 launch week07_vision_control object_detection.launch.py \
   python_executable:="$(command -v python3)" \
   config_path:="$HOME/term_project/vision/week07_vision_control/config/vision.yaml" \
-  model_path:="$HOME/term_project/vision/week07_vision_control/models/vision_pose_best.pt"
+  model_path:="$HOME/term_project/vision/week07_vision_control/models/purple_cube_best.pt"
 ```
 
 다른 Jetson 또는 WSL 터미널에서 확인한다.
 
 ```bash
-ros2 topic echo /vision/red_cube/detected
+ros2 topic echo /vision/purple_cube/detected
 ```
 
-조회 종료 후 다음을 확인한다. 배정 큐브가 purple_cube라면 이름을 바꾼다.
+조회를 종료한 후 보라색 큐브의 픽셀 좌표와 카메라 토픽을 확인한다.
 
 ```bash
-ros2 topic echo /vision/red_cube/pixel
+ros2 topic echo /vision/purple_cube/pixel
 ros2 topic info /top_cam --verbose
 ```
 
@@ -476,7 +476,7 @@ python3 -m perception.calibration --points records/calibration_points.csv \
 
 ### 7.2 팀 모델과 정지 영상 검사
 
-`config.yaml`의 `vision.target_class`에 배정 큐브의 학습 클래스 이름을, `vision.model_path`에 팀의 Pose 모델 경로를 입력한다. 대응하는 `.vision.json`은 모델 옆에 둔다. `vision.detector_config`는 그 모델을 학습할 때의 7주차 YAML을 가리킨다. 프로젝트 상대 경로는 저장소 루트 기준이다. `confidence_threshold: null`은 7주차 추론 설정의 신뢰도 기준을 사용한다.
+`config.yaml`에는 `vision.target_class: purple_cube`와 `vision.model_path: vision/week07_vision_control/models/purple_cube_best.pt`가 설정되어 있다. 대응하는 `.vision.json`은 모델 옆에 둔다. `vision.detector_config`는 그 모델을 학습할 때의 7주차 YAML을 가리킨다. 프로젝트 상대 경로는 저장소 루트 기준이다. `confidence_threshold: null`은 7주차 추론 설정의 신뢰도 기준을 사용한다.
 
 ```bash
 source ~/term_project/vision/install/setup.bash
