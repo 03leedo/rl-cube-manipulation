@@ -13,8 +13,8 @@ from robot.control import Phase
 
 # 탑뷰에서 그리퍼가 큐브를 가려도 마지막 관측을 쓸 수 있는 단계 (#50).
 # 큐브가 가만히 있거나(접근·놓은 뒤) 잡는 중심과 XY가 같이 있는(하강·닫기·들기·내리기) 단계다.
-# TRANSPORT는 큐브가 그리퍼와 함께 수평 이동해 옛 XY로는 파지 판정이 틀리므로 뺀다.
-OCCLUSION_PHASES = tuple(phase for phase in Phase if phase != Phase.TRANSPORT)
+# 잡은 동안(들기·운반·내리기)과 놓은 직후는 큐브 위치를 그리퍼에서 얻으므로(#53) 만료 없이 기다린다.
+OCCLUSION_PHASES = tuple(Phase)
 
 
 class Trial:
@@ -58,7 +58,11 @@ class Trial:
                 and self.arm.controller.phase in OCCLUSION_PHASES and 'cube' in self.samples)
 
     def cube_limit(self):
-        return self.timeout + (self.occlusion_hold if self.occlusion_allowed() else 0.0)
+        if not self.occlusion_allowed():
+            return self.timeout
+        if getattr(self.arm, 'held', None) is not None:
+            return math.inf
+        return self.timeout + self.occlusion_hold
 
     def receive_cube(self, data):
         if self.occlusion_allowed():
@@ -140,6 +144,7 @@ class Trial:
         else:
             controller = self.arm.controller
             controller.reset()
+            self.arm.reset_held()
             state = self.arm.state(fk, joints, cube)
             if not state.gripper_open or state.grasped:
                 raise ValueError('empty open gripper required')
@@ -189,7 +194,7 @@ class Trial:
         if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
             return
         state = self.arm.state(fk, q, cube)
-        if self.args.real and self.arm.bottom_z(cube) is None:
+        if self.args.real and not self.arm.height_known(cube):
             raise ValueError('missing cube height evidence')
         if controller.phase == Phase.CLOSE:
             # An empty gripper also crosses the calibrated contact-angle band

@@ -35,7 +35,8 @@ class RobotAdapterTests(unittest.TestCase):
                                 observation_timeout_s=.2, manual_step_limit_m=.005,
                                 manual_roll_limit_rad=.05, gripper_frame_to_grasp_center=[0, 0, 0],
                                 wrist_yaw_mapping=[1, 0, 0], surface_z_m=0., tool_pitch_rad=1.,
-                                grasp_gripper_range_rad=[.15, .25])
+                                grasp_gripper_range_rad=[.15, .25],
+                                gripper_open_rad=None, gripper_closed_rad=None)  # control 값 사용
         self.cfg['control'].update(action_scale_xy_m=.002, approach_height_m=.045,
                                    grasp_height_m=.025, transport_height_m=.055, place_height_m=.025,
                                    xy_tolerance_m=.002, z_tolerance_m=.001, gripper_open_rad=.8,
@@ -182,8 +183,10 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(obs.dtype, np.float32)
         np.testing.assert_array_equal(obs, [0,0,0,0,1,0,0,0,1,-.5,.5,-.5])
         arm = Arm(self.cfg)
+        # #54: 목표 중심 X=0.39에 놓을 수 있게 0.40까지. 그 너머는 여전히 거부한다.
+        check_workspace((.39, 0, .05), 1., arm.hardware['pose_range_limit'])
         with self.assertRaisesRegex(ValueError, 'X_LIMIT'):
-            check_workspace((.39, 0, .05), 1., arm.hardware['pose_range_limit'])
+            check_workspace((.405, 0, .05), 1., arm.hardware['pose_range_limit'])
 
     def test_shared_observation_rejects_incompatible_policy_inputs(self):
         for override in ({'version': 'unknown'}, {'size': 13},
@@ -224,15 +227,21 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'yaw_period'):
             solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=rotated, yaw_period=1.0)
 
-    def test_missing_depth_does_not_establish_lift_or_support(self):
+    def test_missing_depth_never_lifts_and_assumes_table_only_without_calibration(self):
         arm = Arm(self.cfg)
         arm.configure_policy()
         cube = dict(self.cube, bottom_z_m=None)
         state = arm.state(self.xyz, self.q, cube)
-        self.assertFalse(state.lifted or state.supported or state.released)
+        # #53: 면적 보정이 없으면 잡지 않은 큐브는 작업면에 놓였다고 본다. 들림은 절대 아니다.
+        self.assertFalse(state.lifted)
+        self.assertTrue(state.supported and state.released)
+        self.assertTrue(arm.height_known(cube))
         self.cfg['real']['top_face_height_calibration'] = dict(
             table_area_px2=100, raised_area_px2=144, raise_m=.04)
         arm.configure_policy()
+        state = arm.state(self.xyz, self.q, cube)             # 보정이 있는데 면적이 없으면 근거 없음
+        self.assertFalse(state.lifted or state.supported or state.released)
+        self.assertFalse(arm.height_known(cube))
         self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=144)), .04)
         self.assertAlmostEqual(arm.bottom_z(dict(cube, top_face_area_px2=100)), 0)
         # A 2 mm table measurement error exceeds motion tolerance (1 mm) but
@@ -250,7 +259,7 @@ class RobotAdapterTests(unittest.TestCase):
                 (-.003001, False, False), (-.003, True, False), (.003, True, False),
                 (.003001, False, False), (.004, False, False), (.006, False, False),
                 (.009999, False, False), (.010, False, True), (.010001, False, True),
-                (None, False, False)]:
+                (None, True, False)]:
             with self.subTest(bottom=bottom):
                 cube = dict(self.cube, x_m=self.xyz[0], bottom_z_m=bottom)
                 state = arm.state(self.xyz, held, cube)
@@ -364,13 +373,7 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(trial.samples['cube'][0]['seq'], 3)
         self.assertEqual(self.events[-1][0], 'visible')
 
-    def test_occlusion_in_transport_or_disabled_still_stops(self):
-        trial = self.policy_trial(.3)
-        trial.arm.controller.phase = Phase.TRANSPORT
-        trial.receive_cube(self.occluded())
-        self.assertIsNone(trial.started)
-        self.assertIn('invalid cube', self.events[-1][1]['reason'])
-        self.events.clear()
+    def test_occlusion_disabled_still_stops(self):
         trial = self.policy_trial(0)
         trial.arm.controller.phase = Phase.CLOSE
         trial.receive_cube(self.occluded())
@@ -378,3 +381,58 @@ class RobotAdapterTests(unittest.TestCase):
         self.cfg['real']['occlusion_hold_s'] = -.1
         with self.assertRaisesRegex(ValueError, 'occlusion_hold_s'):
             self.trial()
+
+    def test_real_gripper_angles_override_sim_control_values(self):
+        # #52: 실물 그리퍼는 시뮬보다 약 0.28 rad 닫힌 쪽이라 실물 전용 열림·닫힘을 쓴다.
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36])
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        self.assertAlmostEqual(arm.grip_angle(True), .63)
+        self.assertAlmostEqual(arm.grip_angle(False), .20)
+        self.cfg['real'].update(gripper_open_rad=.30)          # 잡힘 범위와 겹치면 거부
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            Arm(self.cfg).configure_policy()
+
+    def test_held_cube_follows_grasp_centre_until_vision_returns(self):
+        # #53: 들기·운반·내리기에서 잡힘 각도면 큐브는 잡는 중심과 같이 움직인다. 비전 없이도 들림을 안다.
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        held = self.q.copy()
+        held[5] = .20
+        grasp_h = self.cfg['control']['grasp_height_m']
+        stale = dict(self.cube, x_m=self.xyz[0] - .05, bottom_z_m=None, capture_stamp_sec=100.)
+        arm.controller.phase = Phase.LIFT
+        low = np.array([self.xyz[0], self.xyz[1], grasp_h + .005])
+        state = arm.state(low, held, stale)
+        self.assertTrue(state.grasped)
+        self.assertFalse(state.lifted)
+        self.assertAlmostEqual(state.cube_position_m[0], low[0])
+        high = np.array([self.xyz[0] + .03, self.xyz[1], grasp_h + .011])
+        arm.controller.phase = Phase.TRANSPORT
+        state = arm.state(high, held, stale)
+        self.assertTrue(state.grasped and state.lifted)
+        self.assertAlmostEqual(state.cube_position_m[0], high[0])
+        # 놓은 뒤(열림, RETREAT) 옛 촬영이면 마지막으로 잡고 있던 위치, 새 촬영이 오면 비전 위치.
+        arm.controller.phase = Phase.RETREAT
+        state = arm.state(high, self.q, stale)
+        self.assertAlmostEqual(state.cube_position_m[0], high[0])
+        self.assertTrue(state.supported)
+        fresh = dict(stale, x_m=self.xyz[0] + .02, capture_stamp_sec=100.5)
+        state = arm.state(high, self.q, fresh)
+        self.assertAlmostEqual(state.cube_position_m[0], self.xyz[0] + .02)
+        self.assertIsNone(arm.held)
+        # 잡기 전(CLOSE)에는 비전 위치로 판정한다.
+        arm.controller.phase = Phase.CLOSE
+        self.assertFalse(arm.state(low, held, stale).grasped)
+
+    def test_occlusion_while_holding_cube_never_expires(self):
+        # #53: 잡고 있는 동안 큐브 위치는 그리퍼에서 얻으므로 가려져도 만료되지 않는다.
+        trial = self.policy_trial(.3)
+        trial.arm.controller.phase = Phase.TRANSPORT
+        trial.arm.held = ((.3, 0.), 0., 0., 100.01)
+        trial.receive_cube(self.occluded())
+        self.assertIsNotNone(trial.started)
+        measured = trial.samples['cube'][1]
+        for key in ('joints', 'fk'):
+            trial.samples[key] = (trial.samples[key][0], measured + 5.)
+        trial.snapshot(measured + 5.)

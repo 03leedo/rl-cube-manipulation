@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from robot.control import ControllerState, PhaseController, _number
+from robot.control import ControllerState, Phase, PhaseController, _number
 from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import (
     check_workspace, heading, solve, unit_axis, vector,
 )
@@ -102,8 +102,10 @@ class Arm:
             raise ValueError('robot is outside ready pose')
 
     def grip_angle(self, opened):
+        # 실물 그리퍼 각도는 시뮬보다 약 0.28 rad 닫힌 쪽이다 (#52). real 값이 있으면 그것을 쓴다.
         key = 'gripper_open_rad' if opened else 'gripper_closed_rad'
-        return self.limit('gripper', _number(self.control[key], key))
+        value = self.real.get(key)
+        return self.limit('gripper', _number(self.control[key] if value is None else value, key))
 
     def manual(self, frame_xyz, q, args, initial):
         delta = vector(args.delta, 3, '--delta')
@@ -127,6 +129,7 @@ class Arm:
 
     def configure_policy(self):
         self.controller = PhaseController(self.cfg)
+        self.held = None
         self.offset = vector(self.real['gripper_frame_to_grasp_center'], 3, 'gripper_frame_to_grasp_center')
         self.axis = unit_axis(self.real['wrist_yaw_mapping'])
         self.pitch = _number(self.real['tool_pitch_rad'], 'tool_pitch_rad')
@@ -172,23 +175,45 @@ class Arm:
             raise ValueError('top face area outside calibrated height range')
         return self.surface + height
 
+    def reset_held(self):
+        self.held = None
+
+    def height_known(self, cube):
+        # 면적 보정이 없으면 잡지 않은 큐브는 작업면에 놓였다고 본다 (#53).
+        return self.area_reference is None or self.bottom_z(cube) is not None
+
     def state(self, frame_xyz, q, cube):
         rotation = forward_matrix(q[:5])[:3, :3]
         centre = frame_xyz + rotation @ self.offset
-        xy = (cube['x_m'], cube['y_m'])
-        bottom = self.bottom_z(cube)
+        xy, yaw = (cube['x_m'], cube['y_m']), cube['yaw_rad']
+        capture = cube.get('capture_stamp_sec')
+        in_band = self.grasp_range[0] <= q[5] <= self.grasp_range[1]
+        # #53: 잡은 뒤에는 탑뷰가 큐브 윗면을 가리고 면적 높이 추정도 잡음보다 작다.
+        # 들기·운반·내리기에서 잡힘 각도면 큐브가 잡는 중심과 같이 움직인다고 본다.
+        attached = in_band and self.controller.phase in (Phase.LIFT, Phase.TRANSPORT, Phase.LOWER_RELEASE)
+        if attached:
+            xy = (float(centre[0]), float(centre[1]))
+            bottom = self.surface + float(centre[2]) - self.control['grasp_height_m']
+            self.held = (xy, yaw, bottom, capture)
+        elif self.held is not None and (capture is None or capture <= self.held[3]):
+            # 놓은 뒤 새 촬영이 오기 전까지는 마지막으로 잡고 있던 위치를 쓴다(잡기 전 관측은 옛 위치).
+            xy, yaw, bottom = self.held[0], self.held[1], max(self.surface, min(self.held[2], self.surface))
+        else:
+            self.held = None
+            bottom = self.bottom_z(cube)
+            if bottom is None and self.area_reference is None:
+                bottom = self.surface
         opened = abs(q[5] - self.open_angle) <= self.joint_tol
-        grasped = (self.grasp_range[0] <= q[5] <= self.grasp_range[1]
-                   and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance)
+        grasped = in_band and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance
         supported = (bottom is not None
                      and self.surface - self.resting_tolerance <= bottom <= self.surface + self.resting_tolerance)
         lifted = grasped and bottom is not None and bottom >= self.surface + self.lift_min_height
         # Nominal table-height Z is used only for the mandatory position tuple.
         # The controller consumes cube XY; missing depth supplies no physical evidence.
         z = (self.surface if bottom is None else bottom) + self.cfg['task']['cube_size_m'] / 2
-        return ControllerState(tuple(centre), (*xy, z), cube['yaw_rad'], heading(rotation, self.axis),
+        return ControllerState(tuple(centre), (*xy, z), yaw, heading(rotation, self.axis),
                                bool(opened), bool(grasped), bool(lifted), bool(opened and supported),
-                               bool(supported), bottom_inside(xy, cube['yaw_rad'], self.cfg['task']))
+                               bool(supported), bottom_inside(xy, yaw, self.cfg['task']))
 
     def target(self, command, joints):
         solution = solve(joints[:5], command.target_position_m, self.pitch,
