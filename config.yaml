@@ -73,6 +73,9 @@ control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
   # 실물에서는 real.wrist_yaw_mapping을 고정 jaw → 움직이는 jaw 방향(부호 포함)으로 측정해야 한다.
   grasp_axis_yaw_rad: 1.5707963
   grasp_axis_fixed_side: true
+  # 하강 중에만 잡는 중심을 고정 jaw 반대쪽으로 4 mm 비켜 내려간다(잡는 높이에서 원위치 후 닫기).
+  # 기울인 고정 jaw 끝이 큐브 윗모서리를 밀던 회차가 줄어 마찰 0.5에서도 30/30·8/8 (#48)
+  descend_side_offset_m: 0.004
   gripper_open_rad: 0.35            # 기울이면 벌린 움직이는 jaw가 아래로 처져 작업면·큐브에 닿는다. 0.6 → 0.35 (#48). 실물 벌림 각도와 확인
   gripper_closed_rad: 0.0           # 시뮬 잠정값 (-0.1이면 최대 토크로 jaw가 큐브를 파고들어 튕겨 나감, #5)
 training:  # 이도헌: 두 variant에 동일 적용할 시작안

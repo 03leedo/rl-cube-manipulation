@@ -258,6 +258,25 @@ class PhaseControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PhaseController(config(grasp_axis_yaw_rad=math.pi / 2, grasp_axis_fixed_side='yes'))
 
+    def test_descend_side_offset_moves_away_from_fixed_jaw_until_grasp_height(self):
+        # #48: 하강 중에는 닫힘축(+90도 = base +Y) 반대로 4 mm 비키고, 잡는 높이에서는 큐브 위치로.
+        cfg = config(descend_side_offset_m=0.004)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        high = state(eef_position_m=(0.30, 0.0, 0.05), cube_position_m=(0.30, 0.0, 0.0125),
+                     gripper_yaw_rad=math.pi / 2, cube_yaw_rad=math.pi / 2)
+        command, _ = controller.update(high, (0, 0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[0], 0.30)
+        self.assertAlmostEqual(command.target_position_m[1], -0.004)
+        controller2 = PhaseController(cfg)
+        controller2._enter(Phase.ALIGN_DESCEND)
+        bottom = replace(high, eef_position_m=(0.30, -0.004, controller2.config.grasp_height_m))
+        command, phase = controller2.update(bottom, (0, 0), 0.05)
+        self.assertEqual(phase, Phase.ALIGN_DESCEND)                      # 아직 큐브 XY에서 4 mm 떨어져 닫지 않음
+        self.assertAlmostEqual(command.target_position_m[1], 0.0)
+        with self.assertRaises(ValueError):
+            PhaseController(config(descend_side_offset_m=-0.001))
+
     def test_default_grasp_axis_keeps_square_symmetry(self):
         controller = PhaseController(config())
         command, _ = controller.update(state(cube_yaw_rad=math.radians(10)), (0, 0), 0.05)
