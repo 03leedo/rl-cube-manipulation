@@ -28,7 +28,7 @@ def run_one(job):
     from learning.env import PickPlaceEnv, load_config
     from learning.evaluate import EDGE_CASE_PLACEMENTS
 
-    policy, noise, k, holdout = job
+    policy, noise, k, holdout = job      # holdout: None 또는 시작 seed
     policy = Path(policy)
     cfg = load_config(policy.with_name("config_resolved.yaml"))
     b, j, y = NOISE[noise]
@@ -39,9 +39,9 @@ def run_one(job):
     env = PickPlaceEnv(config=cfg, variant="smooth")
     env.model.geom_friction[:, 0] *= k
     model = SAC.load(policy, device="cpu")
-    if holdout:
-        # 선택에 쓰지 않은 배치(seed 300~399). 개발·경계·공식으로 고른 정책의 선택 편향을 확인한다.
-        groups = {"holdout": [(300 + s, None) for s in range(100)]}
+    if holdout is not None:
+        # 선택에 쓰지 않은 배치(seed holdout ~ holdout+99). 개발·경계·공식으로 고른 정책의 선택 편향을 확인한다.
+        groups = {"holdout": [(holdout + s, None) for s in range(100)]}
     else:
         groups = {"dev": [(100 + s, None) for s in range(30)],
                   "edge": [(1000 + i, p) for i, p in enumerate(EDGE_CASE_PLACEMENTS)],
@@ -78,8 +78,10 @@ def main():
     parser.add_argument("--noise", nargs="+", default=[n for n in NOISE if n != "harsh"])
     parser.add_argument("--friction", nargs="+", type=float, default=list(FRICTION))
     parser.add_argument("--holdout", action="store_true", help="seed 300~399 100개만 평가")
+    parser.add_argument("--holdout-start", type=int, default=None, help="홀드아웃 시작 seed (예: 400)")
     args = parser.parse_args()
-    jobs = [(p, n, k, args.holdout) for p in args.policies for n in args.noise for k in args.friction]
+    start = args.holdout_start if args.holdout_start is not None else (300 if args.holdout else None)
+    jobs = [(p, n, k, start) for p in args.policies for n in args.noise for k in args.friction]
     with Pool(args.jobs) as pool:
         for result in pool.imap(run_one, jobs):
             print(json.dumps(result, ensure_ascii=False), flush=True)
