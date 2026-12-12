@@ -327,3 +327,54 @@ class RobotAdapterTests(unittest.TestCase):
             trial.step()
         used = [(data['cube_session'], data['cube_seq']) for event, data in self.events if event == 'step']
         self.assertEqual(used, [('first', 1), ('second', 1)])
+
+    def policy_trial(self, hold):
+        # #50: 가림 유지 시험용. 관측 한도 0.2 s, 가림 유지 hold s.
+        self.args.mode = 'policy'
+        self.cfg['real']['occlusion_hold_s'] = hold
+        with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
+            trial = self.trial()
+        trial.ros_now_s = lambda: 100.1
+        trial.receive_cube(json.dumps(dict(self.cube, session_id='s', capture_stamp_sec=100.01)))
+        trial.start()
+        return trial
+
+    def occluded(self, stamp=100.05):
+        return json.dumps(dict(self.cube, valid=False, reason='no_target', session_id='s', seq=2,
+                               capture_stamp_sec=stamp))
+
+    def test_occlusion_keeps_last_cube_while_descending_then_expires(self):
+        trial = self.policy_trial(.3)
+        trial.arm.controller.phase = Phase.ALIGN_DESCEND
+        kept = trial.samples['cube']
+        trial.receive_cube(self.occluded())
+        self.assertIsNotNone(trial.started)
+        self.assertIs(trial.samples['cube'], kept)
+        self.assertEqual([e for e, _ in self.events].count('occluded'), 1)
+        trial.receive_cube(self.occluded(100.06))
+        self.assertEqual([e for e, _ in self.events].count('occluded'), 1)   # 연속 가림은 한 번만 알림
+        measured = kept[1]
+        for key in ('joints', 'fk'):
+            trial.samples[key] = (trial.samples[key][0], measured + .45)
+        trial.snapshot(measured + .45)                  # 0.2 + 0.3 안쪽은 마지막 관측 사용
+        with self.assertRaisesRegex(ValueError, 'stale cube'):
+            trial.snapshot(measured + .55)
+        # 다시 보이면 새 관측으로 바뀌고 가림 종료를 알린다.
+        trial.receive_cube(json.dumps(dict(self.cube, session_id='s', seq=3, capture_stamp_sec=100.08)))
+        self.assertEqual(trial.samples['cube'][0]['seq'], 3)
+        self.assertEqual(self.events[-1][0], 'visible')
+
+    def test_occlusion_outside_grasp_phases_or_disabled_still_stops(self):
+        trial = self.policy_trial(.3)
+        trial.arm.controller.phase = Phase.APPROACH
+        trial.receive_cube(self.occluded())
+        self.assertIsNone(trial.started)
+        self.assertIn('invalid cube', self.events[-1][1]['reason'])
+        self.events.clear()
+        trial = self.policy_trial(0)
+        trial.arm.controller.phase = Phase.CLOSE
+        trial.receive_cube(self.occluded())
+        self.assertIsNone(trial.started)
+        self.cfg['real']['occlusion_hold_s'] = -.1
+        with self.assertRaisesRegex(ValueError, 'occlusion_hold_s'):
+            self.trial()
