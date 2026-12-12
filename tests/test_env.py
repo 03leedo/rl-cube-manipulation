@@ -124,6 +124,50 @@ def test_observation_noise_changes_seen_cube_only_and_keeps_placement():
     clean_env.close(); noisy_env.close()
 
 
+def _greedy(obs):
+    """관측의 목표 오차 쪽으로 가는 단순 비례 행동 (정책 대신 쓰는 시험용)."""
+    error = obs[8:10] * CFG["observation"]["error_scale_m"]
+    return np.clip(error / CFG["control"]["action_scale_xy_m"], -1, 1).astype(np.float32)
+
+
+def _stages_seen(env, seed, limit=400):
+    obs, info = env.reset(seed=seed)
+    seen, phase_rewards = [info["stage"]], []
+    for _ in range(limit):
+        obs, reward, terminated, truncated, info = env.step(_greedy(obs))
+        seen.append(info["stage"])
+        phase_rewards.append(info["reward_terms"]["phase"])
+        assert obs[int(np.argmax(obs[:8]))] == 1.0
+        if terminated or truncated:
+            break
+    return seen, phase_rewards, info
+
+
+def test_default_policy_steps_skip_descend(env):
+    """#56: 기본 설정에서는 하강이 규칙 구간이라 정책 관측으로 돌려주지 않는다."""
+    seen, _, info = _stages_seen(env, seed=3)
+    assert "ALIGN_DESCEND" not in seen[:-1]
+    assert info["success"]
+
+
+def test_policy_descend_returns_descend_observations_and_phase_bonus():
+    """#56: policy_phases에 ALIGN_DESCEND를 넣으면 하강 중에도 정책 관측을 돌려주고,
+    접근을 끝낸 틱과 하강을 끝낸 틱에 단계 보너스를 각각 준다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"]["policy_phases"] = ["APPROACH", "ALIGN_DESCEND", "TRANSPORT"]
+    e = PickPlaceEnv(config=cfg)
+    try:
+        seen, phase_rewards, info = _stages_seen(e, seed=3)
+    finally:
+        e.close()
+    assert seen.count("ALIGN_DESCEND") >= 3
+    bonus = CFG["reward"]["phase_bonus"]
+    assert sum(r > 0 for r in phase_rewards) == 3            # 접근·하강·운반 완료
+    assert all(r in (0.0, bonus) for r in phase_rewards)
+    assert info["success"]
+
+
 def test_measurement_uses_current_joint_state(env):
     """틱 끝 측정이 현재 관절값 기준인지 (#18). mj_step만 하면 site 위치가 한 스텝 늦다."""
     import mujoco

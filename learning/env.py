@@ -112,7 +112,8 @@ def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = 
 # 실패 페널티를 주지 않는다. 급변 패널티는 정책 단계(APPROACH, TRANSPORT)에서만 계산하고,
 # 각 정책 구간이 시작될 때 직전 행동은 0이다.
 #
-# phase_bonus는 정책 단계(APPROACH, TRANSPORT)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
+# phase_bonus는 정책 단계(기본 APPROACH, TRANSPORT. control.policy_phases에 ALIGN_DESCEND를
+# 넣으면 하강도 포함, #56)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
 # 목표 근처에서는 거리 진행 보상이 수 mm × 10 = 0.0x로 작아서, 허용 오차 안으로 들어가는
 # 마지막 몇 mm를 줄일 동기가 약했다. 단계 완료 보너스가 그 동기를 준다. 두 변형에 같다.
 
@@ -150,7 +151,7 @@ class RewardStep:
     same_destination: bool       # 틱 동안 목적지가 바뀌었으면 False
     action: np.ndarray           # 이번 틱에 실제로 사용한 정규화 XY 행동 (정책 단계가 아니면 0)
     previous_action: np.ndarray  # 직전 행동 (정책 구간 시작 시 0)
-    policy_active: bool          # APPROACH/TRANSPORT 틱인지
+    policy_active: bool          # 정책 단계(control.policy_phases) 틱인지
     success: bool
     failure: bool
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
@@ -627,6 +628,8 @@ class SimRobot:
 #   [10:12] 직전에 실제로 채택된 XY 행동 (새 단계 진입 시 0)
 
 ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
+# 정책 단계는 control.policy_phases로 정한다 (#56). 기본은 접근·운반, 개선안은 하강 정렬도 포함.
+# 아래 값은 기본값 참고용이며, 환경은 PhaseController.policy_active를 따른다.
 POLICY_PHASES = (0, 4)       # Phase.APPROACH, Phase.TRANSPORT
 
 
@@ -882,7 +885,7 @@ class PickPlaceEnv(gym.Env):
             total += reward
             for key, value in terms.items():
                 terms_sum[key] += value
-            if self._done or int(self.controller.phase) in POLICY_PHASES:
+            if self._done or self.controller.policy_active:
                 break
             action = np.zeros(2)            # 규칙 단계: 정책 행동을 쓰지 않는다
         self._last_terms = terms_sum
@@ -932,7 +935,9 @@ class PickPlaceEnv(gym.Env):
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
-        step.phase_done = int(phase_before) in POLICY_PHASES and int(phase) not in POLICY_PHASES
+        # 정책 단계 하나를 끝내고 다음 단계로 넘어간 틱. 기본(접근·운반)에서는 기존과 같고,
+        # 하강도 정책이면 접근→하강, 하강→닫기에서 각각 준다 (#56).
+        step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
         reward, terms = compute_reward(step, self.reward_config)
         self._record(applied, previous_action, terms)
         return reward, terms
