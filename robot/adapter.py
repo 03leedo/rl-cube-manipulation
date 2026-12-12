@@ -107,6 +107,17 @@ class Arm:
         value = self.real.get(key)
         return self.limit('gripper', _number(self.control[key] if value is None else value, key))
 
+    def open_threshold(self):
+        # #57: 실물 그리퍼는 열림 목표 0.63까지 못 가고 0.618에서 멈춘다. 열림은 한쪽만 본다
+        # (목표 − 여유 이상이면 열림, 더 벌린 쪽도 열림). 시뮬 env도 같은 한쪽 판정이다.
+        tol = self.real.get('gripper_open_tolerance_rad')
+        if tol is None:
+            tol = self.real['joint_tolerance_rad']
+        return self.grip_angle(True) - positive(tol, 'gripper_open_tolerance_rad')
+
+    def is_open(self, angle):
+        return float(angle) >= self.open_threshold()
+
     def manual(self, frame_xyz, q, args, initial):
         delta = vector(args.delta, 3, '--delta')
         dr = _number(args.roll_delta, '--roll-delta')
@@ -121,7 +132,7 @@ class Arm:
         if not initial and (np.any(delta) or dr):
             solve(q[:5], xyz, pitch, roll=roll)
         grip = float(q[5])
-        opened = abs(grip - self.grip_angle(True)) <= positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
+        opened = self.is_open(grip)
         if not initial and args.grip != 'hold':
             opened = args.grip == 'open'
             grip = self.grip_angle(opened)
@@ -154,9 +165,9 @@ class Arm:
         self.limit('gripper', lo)
         self.limit('gripper', hi)
         self.joint_tol = positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
-        self.open_angle, closed = self.grip_angle(True), self.grip_angle(False)
-        if (lo > hi or lo - self.joint_tol <= self.open_angle <= hi + self.joint_tol
-                or lo <= closed <= hi):
+        self.open_min = self.open_threshold()
+        closed = self.grip_angle(False)
+        if lo > hi or self.open_min <= hi or lo <= closed <= hi:
             raise ValueError('measured cube grasp range overlaps open or empty closed position')
 
     def bottom_z(self, cube):
@@ -203,7 +214,7 @@ class Arm:
             bottom = self.bottom_z(cube)
             if bottom is None and self.area_reference is None:
                 bottom = self.surface
-        opened = abs(q[5] - self.open_angle) <= self.joint_tol
+        opened = q[5] >= self.open_min
         grasped = in_band and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance
         supported = (bottom is not None
                      and self.surface - self.resting_tolerance <= bottom <= self.surface + self.resting_tolerance)

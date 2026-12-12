@@ -393,6 +393,40 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'overlaps'):
             Arm(self.cfg).configure_policy()
 
+    def test_gripper_open_is_one_sided_with_its_own_tolerance(self):
+        # #57: 실물 그리퍼가 0.63까지 못 가고 0.618에서 멈춘다. 목표 − 여유 이상이면 열림.
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36],
+                                gripper_open_tolerance_rad=.05)
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        for angle, expected in ((.618, True), (.63, True), (.70, True), (.581, True), (.57, False), (.30, False)):
+            q = self.q.copy()
+            q[5] = angle
+            with self.subTest(angle=angle):
+                self.assertIs(arm.state(self.xyz, q, self.cube).gripper_open, expected)
+                self.assertIs(arm.manual(self.xyz, q, self.args, initial=True).opened, expected)
+
+    def test_gripper_open_tolerance_defaults_to_joint_tolerance(self):
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36])
+        self.cfg['real'].pop('gripper_open_tolerance_rad', None)
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        q = self.q.copy()
+        q[5] = .618                                           # joint_tolerance_rad 0.01보다 덜 열림
+        self.assertFalse(arm.state(self.xyz, q, self.cube).gripper_open)
+        q[5] = .625
+        self.assertTrue(arm.state(self.xyz, q, self.cube).gripper_open)
+
+    def test_gripper_open_threshold_must_clear_grasp_range(self):
+        # 열림 경계(0.63 − 여유)가 잡힘 범위 위 끝(0.36) 이하면 잡힌 그리퍼를 열림으로 볼 수 있다.
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36],
+                                gripper_open_tolerance_rad=.30)
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            Arm(self.cfg).configure_policy()
+        self.cfg['real']['gripper_open_tolerance_rad'] = -.01
+        with self.assertRaisesRegex(ValueError, 'gripper_open_tolerance_rad'):
+            Arm(self.cfg).configure_policy()
+
     def test_held_cube_follows_grasp_centre_until_vision_returns(self):
         # #53: 들기·운반·내리기에서 잡힘 각도면 큐브는 잡는 중심과 같이 움직인다. 비전 없이도 들림을 안다.
         arm = Arm(self.cfg)
