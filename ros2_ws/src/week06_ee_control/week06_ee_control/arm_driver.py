@@ -26,6 +26,19 @@ class ArmDriver(Node):
 
     def __init__(self, bus: FeetechBus) -> None:
         super().__init__("arm_driver")
+        self._bench = None
+        if self.declare_parameter("g15_reverse_roll", False).value:
+            from .gripper_check import WristReturnCheck
+            self._bench = WristReturnCheck(bus)
+            self.get_logger().warning("G15 reverse roll armed, waiting for torque request")
+        elif self.declare_parameter("g15_wrist_check", False).value:
+            from .gripper_check import WristCheck
+            self._bench = WristCheck(bus)
+            self.get_logger().warning("G15 wrist-only check armed, waiting for torque request")
+        elif self.declare_parameter("g15_gripper_check", False).value:
+            from .gripper_check import GripperCheck
+            self._bench = GripperCheck(bus)
+            self.get_logger().warning("G15 gripper-only check armed, waiting for torque request")
         self._bus = bus
         self._config = bus.config
 
@@ -56,6 +69,13 @@ class ArmDriver(Node):
             1.0 / self._config.control_hz,
             self._control_step,
         )
+
+    def stage_initial_target(self, rows) -> None:
+        """Initialize only the disabled driver. Never replay a previous session."""
+        if self._torque_enabled or self._torque_requested or self._bench is not None:
+            raise RuntimeError("initial target requires idle driver")
+        self._target = self._bus.initial_positions(rows)
+        self.get_logger().info(f"Initial software target (rad): {self._target}")
 
     def _read_and_publish_state(self) -> None:
         """Read measured joints and publish /joint_states."""
@@ -121,6 +141,8 @@ class ArmDriver(Node):
 
     def _on_torque(self, message: Bool) -> None:
         """Store a torque request; the control timer applies it."""
+        if self._bench and not message.data:
+            self._bench.done = True
         self._torque_requested = bool(message.data)
 
     def _apply_torque_request(self) -> bool:
@@ -147,9 +169,12 @@ class ArmDriver(Node):
             return False
 
         # 현재 자세를 첫 명령으로 기록한 뒤 토크를 켜서 갑작스러운 이동을 막는다.
+        self._torque_requested = False
+        self._measured = self._bus.checked_hold()
         self._bus.write_positions(
             self._measured, WRITE_SPEED, WRITE_ACCELERATION
         )
+        self._torque_requested = True
         self._torque_enabled = True
         self._target = list(self._measured)
         self._commanded = list(self._measured)
@@ -163,6 +188,27 @@ class ArmDriver(Node):
 
     def _control_step(self) -> None:
         """Apply torque requests and move one speed-limited step."""
+        if self._bench:
+            if self._bench.done and self._bench.goal is None:
+                return
+            if not self._torque_requested and self._bench.goal is None:
+                return
+            try:
+                if self._torque_requested and not self._bench.done:
+                    result = self._bench.step()
+                    if result is None:
+                        return
+                    self.get_logger().info(f"Bench axis reached {result} ticks")
+            except Exception as exc:
+                self.get_logger().error(f"Bench check aborted: {exc}")
+            self._torque_requested = False
+            try:
+                rows = self._bench.stop()
+                self._bench.goal = None
+                self.get_logger().warning(f"Bench check torque off: {rows}")
+            except Exception as exc:
+                self.get_logger().error(f"Check power immediately: {exc}")
+            return
         try:
             if not self._apply_torque_request():
                 return
@@ -243,6 +289,20 @@ def main(args=None) -> None:
         bus.disable_torque()
         node = ArmDriver(bus)
         node.get_logger().warning("Servo torque disabled on startup")
+        try:
+            rows = bus.inspect_hold()
+            node.get_logger().info(f"STS (mode, torque, goal, actual) {rows}")
+            if node._bench is None:
+                node.stage_initial_target(rows)
+                # Read-only diagnostic. The torque callback must still re-check.
+                try:
+                    bus.checked_hold()
+                except RuntimeError as exc:
+                    node.get_logger().warning(f"Startup hold check failed: {exc}")
+                else:
+                    node.get_logger().info("Startup hold check passed, torque remains off")
+        except Exception as exc:
+            node.get_logger().error(f"STS inspection failed: {exc}")
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass

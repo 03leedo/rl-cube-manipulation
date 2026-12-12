@@ -10,6 +10,7 @@ import numpy as np
 
 from robot.adapter import Arm, JOINTS, cube_packet, load_policy, positive, read_yaml, vector
 from robot.control import Phase
+from robot import ready
 
 # 탑뷰에서 그리퍼가 큐브를 가려도 마지막 관측을 쓸 수 있는 단계 (#50).
 # 큐브가 가만히 있거나(접근·놓은 뒤) 잡는 중심과 XY가 같이 있는(하강·닫기·들기·내리기) 단계다.
@@ -35,6 +36,8 @@ class Trial:
         self.started = None
         self.target = None
         self.predict = None
+        self.preparing = False
+        self.prepare_first = args.mode == 'policy' and getattr(args, 'prepare_first', False)
         self.pending = {}
         # 가림 동안 마지막 유효 큐브 관측을 더 쓰는 시간(초). 없거나 0이면 기존처럼 무효 한 번에 멈춘다.
         hold = config['real'].get('occlusion_hold_s') or 0.0
@@ -54,7 +57,7 @@ class Trial:
             self.report('finished', elapsed_s=elapsed, reason=reason, success=success)
 
     def occlusion_allowed(self):
-        return (self.occlusion_hold > 0.0 and self.started is not None and self.predict is not None
+        return (not self.preparing and self.occlusion_hold > 0.0 and self.started is not None and self.predict is not None
                 and self.arm.controller.phase in OCCLUSION_PHASES and 'cube' in self.samples)
 
     def cube_limit(self):
@@ -111,7 +114,7 @@ class Trial:
                 self.cube_session = session
                 self.seq, self.capture = value['seq'], value['capture_stamp_sec']
             self.samples[key] = (value, measured_at)
-            if (self.started is not None and self.predict is not None
+            if (not self.preparing and self.started is not None and self.predict is not None
                     and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
                 q, fk, cube = self.snapshot(now)
                 state = self.arm.state(fk, q, cube)
@@ -134,22 +137,35 @@ class Trial:
         if self.started is not None:
             raise ValueError('trial already running')
         now = time.monotonic()
-        self.timeout = positive(self.cfg['real']['observation_timeout_s'], 'observation_timeout_s')
+        timeout = self.cfg['real']['observation_timeout_s']
+        self.preparing = self.args.mode == 'ready' or self.prepare_first
+        if self.preparing and not self.args.real and timeout is None:
+            timeout = .30  # Preview only. Real control always requires a configured timeout.
+        self.timeout = positive(timeout, 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
-        self.arm.ready(joints)
-        if self.predict is None:
+        if self.preparing:
+            self.arrival_time = None
+            if self.prepare_first:
+                self._check_policy_start(fk, joints, cube)
+            self.path = ready.plan(self.arm, joints, fk, self.period)
+            if time.monotonic() - now > self.timeout:
+                raise ValueError('ready preflight expired, no commands sent')
+            self.index = 0
+            self.first_ack = None
+            self.settled = 0
+            self.last_ready_sample = None
+            self.waypoint_since = now
+            self.target = self.path[0][1]
+            self.report('ready_plan', points=len(self.path), start=joints.tolist(),
+                        goal=self.path[-1][0].tolist(), **asdict(self.path[-1][1]))
+        else:
+            self.arm.ready(joints)
+        if self.args.mode == 'manual':
             self.initial = self.arm.manual(fk, joints, self.args, initial=True)
             self.manual = self.arm.manual(fk, joints, self.args, initial=False)
             self.target = self.initial
-        else:
-            controller = self.arm.controller
-            controller.reset()
-            self.arm.reset_held()
-            state = self.arm.state(fk, joints, cube)
-            if not state.gripper_open or state.grasped:
-                raise ValueError('empty open gripper required')
-            if self.args.real and not state.supported:
-                raise ValueError('initial cube support unconfirmed: check height evidence')
+        elif self.args.mode == 'policy' and not self.preparing:
+            self._check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
         self.occluded_since = None
@@ -159,6 +175,16 @@ class Trial:
         self.first_sent = None
         self.pending.clear()
         self.report('started', mode=self.args.mode, real=self.args.real)
+
+    def _check_policy_start(self, fk, joints, cube):
+        controller = self.arm.controller
+        controller.reset()
+        self.arm.reset_held()
+        state = self.arm.state(fk, joints, cube)
+        if not state.gripper_open or state.grasped:
+            raise ValueError('empty open gripper required')
+        if self.args.real and not state.supported:
+            raise ValueError('initial cube support unconfirmed: check height evidence')
 
     def feedback(self, payload):
         if self.started is None:
@@ -170,6 +196,8 @@ class Trial:
             self.stop('IK: ' + str(payload.get('reason', 'rejected')))
         else:
             self.ack_at = time.monotonic()
+            if self.preparing and self.first_ack is None:
+                self.first_ack = self.ack_at
             self.pending = {k: v for k, v in self.pending.items() if k > stamp}
 
     def check(self, now):
@@ -180,11 +208,61 @@ class Trial:
             raise ValueError('IK feedback timeout')
         return values
 
+    def ready_step(self, now, q, fk):
+        # A dry run previews the validated plan, never reports physical arrival.
+        if not self.args.real:
+            self.report('planned', **asdict(self.target))
+            if self.index == len(self.path) - 1:
+                self.stop('ready_preview_complete')
+                return
+        else:
+            ready.check_pose(self.arm, q, fk)
+            if now - self.waypoint_since > 1.0:
+                raise ValueError('ready waypoint timeout')
+            sample = self.samples['fk'][1]
+            if self.first_ack is None or sample <= self.first_ack or sample == self.last_ready_sample:
+                return
+            self.last_ready_sample = sample
+            error = np.max(np.abs(q - self.path[self.index][0]))
+            if error > self.arm.real['joint_tolerance_rad']:
+                self.settled = 0
+                self.arrival_time = None
+                return
+            if self.index == len(self.path) - 1:
+                self.arm.ready(q)
+                self.settled += 1
+                if self.settled >= 3:
+                    if not self.prepare_first:
+                        self.stop('ready_reached', success=True)
+                        return
+                    # Never substitute a planned pose or a pre-arrival cube observation.
+                    if self.arrival_time is None:
+                        self.arrival_time = now
+                        self.report('ready_reached', joints=q.tolist())
+                    if self.samples['cube'][1] <= self.arrival_time:
+                        return
+                    self._check_policy_start(fk, q, self.samples['cube'][0])
+                    self.target = None
+                    self.pending.clear()
+                    self.first_sent = self.ack_at = None
+                    self.last_update = self.generated = now
+                    self.preparing = False
+                    self.report('policy_started', cube_seq=self.seq)
+                return
+        self.index += 1
+        self.target = self.path[self.index][1]
+        self.generated = self.waypoint_since = now
+        self.pending.clear()
+        self.first_sent = self.ack_at = self.first_ack = None
+
     def step(self):
         if self.started is None:
             return
         now = time.monotonic()
         q, fk, cube = self.check(now)
+        if self.preparing:
+            self.ready_step(now, q, fk)
+            return
         if self.predict is None:
             if self.ack_at is not None or not self.args.real:
                 self.target = self.manual
@@ -224,6 +302,11 @@ class Trial:
             return None
         now = time.monotonic()
         self.check(now)
+        if self.preparing and self.args.real:
+            q, xyz, _ = self.snapshot(now)
+            ready.check_pose(self.arm, q, xyz)
+            if np.max(np.abs(q - self.path[self.index][0])) > 3 * self.arm.real['joint_tolerance_rad']:
+                raise ValueError('ready tracking error')
         if self.target is not None and now - self.generated > self.timeout:
             raise ValueError('expired control command')
         return self.target
@@ -321,8 +404,11 @@ def run(args):
             except (KeyError, ValueError, TypeError):
                 trial.stop('invalid IK feedback')
 
-        node.create_subscription(JointState, topics['joint_states_topic'], joints, 1)
-        node.create_subscription(PoseStamped, topics['ee_pose_topic'], pose, 1)
+        # Keep matching timestamps available during the ready preview. Real
+        # commands still consume only the latest sample from each stream.
+        depth = 10 if (args.mode == 'ready' or trial.prepare_first) and not args.real else 1
+        node.create_subscription(JointState, topics['joint_states_topic'], joints, depth)
+        node.create_subscription(PoseStamped, topics['ee_pose_topic'], pose, depth)
         node.create_subscription(String, config['vision']['observation_topic'],
                                  lambda msg: trial.receive_cube(msg.data), 1)
         node.create_subscription(String, '/g15/ik_status', ik, 10)
@@ -336,7 +422,7 @@ def run(args):
             try:
                 trial.start()
                 response.success, response.message = True, 'started'
-            except (ValueError, KeyError, TypeError) as exc:
+            except (ValueError, KeyError, TypeError, ArithmeticError, np.linalg.LinAlgError) as exc:
                 response.success, response.message = False, str(exc)
             return response
 
@@ -345,15 +431,23 @@ def run(args):
             response.success, response.message = True, 'stopped'
             return response
 
-        node.create_service(Trigger, topics['start_service'], start)
+        start_name = '/g15/ready/start' if args.mode == 'ready' else topics['start_service']
+        node.create_service(Trigger, start_name, start)
         node.create_service(Trigger, '/g15/stop', stop)
 
         def publish():
+            if (args.mode == 'ready' or trial.prepare_first) and args.real and trial.started is not None:
+                if any(node.count_publishers(name) > 1 for name in
+                       (topics['target_pose_topic'], topics['wrist_roll_topic'],
+                        topics['gripper_open_topic'], '/g15/command_cycle')):
+                    trial.stop('conflicting command publisher')
+                    return
             target = trial.output()
             if target is None:
                 return
             if not args.real:
-                report('planned', **asdict(target))
+                if not trial.preparing:
+                    report('planned', **asdict(target))
                 return
             msg = PoseStamped()
             stamp = node.get_clock().now()

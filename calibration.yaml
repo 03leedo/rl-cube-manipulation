@@ -1,10 +1,23 @@
-# 보정점·독립 검증점을 실측한 뒤 perception.calibration으로 생성한다.
-calibrated: false
-version: null
+calibrated: true
+version: 1
 frame_id: base_link
-image_size: [640, 480]
+image_size:
+- 640
+- 480
 plane: cube_top
-method: null
-pixel_to_base_transform: null
-validation_error_mm: null
-validation_records: null
+method: homography_px_to_m
+pixel_to_base_transform:
+- - 0.0005457831993994985
+  - 0.0023548835611054875
+  - -0.409284937881246
+- - 0.002740877682159002
+  - 2.7137402793653616e-05
+  - -0.8332539527791304
+- - 0.0017360363890826778
+  - 0.0007284687093349965
+  - 1.0
+validation_error_mm:
+  mean: 0.9451378261071937
+  max: 0.9451378261071937
+  count: 1
+validation_records: records/calibration_errors.csv

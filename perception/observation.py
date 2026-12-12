@@ -27,7 +27,7 @@ def square_pose(pixel_corners, matrix, side_m, side_tolerance):
     return corners.mean(axis=0), float(np.angle(vote) / 4)
 
 
-def estimate_pose(frame, bbox, matrix, side_m, side_tolerance):
+def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
     width, height = IMAGE_SIZE
     x1, y1, x2, y2 = bbox
     if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
@@ -53,6 +53,40 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance):
         pose = square_pose(points, matrix, side_m, side_tolerance)
         if pose is not None:
             poses.append((*pose, float(cv2.contourArea(polygon))))
+    if not poses and purple:
+        # A checkerboard edge can interrupt the Canny contour. Require a closed
+        # purple component and apply the same metric square checks as above.
+        b, g, r = cv2.split(roi.astype(np.int16))
+        mask = ((b - g > 24) & (r - g > 10)).astype(np.uint8)
+        # Thin colour fringes along grid lines add spurious corners. Retry
+        # the raw mask for rotated faces whose corners the opening cuts off.
+        cleaned = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        # In shadow the top edge loses blue contrast. Only extend the
+        # silhouette if most of its interior still has strong purple colour.
+        extended = ((b - g > 16) & (r - g > 10)).astype(np.uint8)
+        shadow = cv2.morphologyEx(extended, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        for candidate, support in ((cleaned, mask), (mask, mask), (shadow, extended)):
+            components, _ = cv2.findContours(candidate, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for contour in components:
+                x, y, w, h = cv2.boundingRect(contour)
+                if x == 0 or y == 0 or x+w >= roi.shape[1] or y+h >= roi.shape[0]:
+                    continue
+                polygon = cv2.approxPolyDP(contour, 0.04 * cv2.arcLength(contour, True), True)
+                if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+                    continue
+                inside = cv2.fillConvexPoly(np.zeros_like(mask), polygon, 1)
+                if (np.sum(support & inside) < 0.90 * inside.sum()
+                        or np.sum(mask & inside) < 0.65 * inside.sum()):
+                    continue
+                points = polygon.reshape(4, 2) + [left, top]
+                u, v = points.mean(axis=0)
+                if not (x1 <= u <= x2 and y1 <= v <= y2):
+                    continue
+                pose = square_pose(points, matrix, side_m, side_tolerance)
+                if pose is not None:
+                    poses.append((*pose, float(cv2.contourArea(polygon))))
+            if poses:
+                break
     if not poses:
         return None
     # Canny finds both sides of a line. Distinct cube-sized faces are ambiguous.
@@ -64,7 +98,7 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance):
 
 
 def build_cube_packet(frame, detection, matrix, seq, stamp_sec, *, confidence_threshold,
-                      side_m, side_tolerance):
+                      side_m, side_tolerance, target_class=None):
     packet = invalid_packet(seq, stamp_sec, "no_target")
     if detection is None:
         return packet
@@ -75,7 +109,7 @@ def build_cube_packet(frame, detection, matrix, seq, stamp_sec, *, confidence_th
     if (not confidence_threshold <= score <= 1 or bbox.shape != (4,)
             or not np.isfinite(bbox).all()):
         return {**packet, "reason": "invalid_detection"}
-    pose = estimate_pose(frame, bbox, matrix, side_m, side_tolerance)
+    pose = estimate_pose(frame, bbox, matrix, side_m, side_tolerance, purple=target_class == "purple_cube")
     if pose is None:
         return {**packet, "reason": "unreliable_face"}
     (x, y), yaw, area_px2 = pose

@@ -77,7 +77,7 @@ def run(config_path, calibration_path, image_path):
             return invalid_packet(seq, stamp, "image_format")
         detection = predict(model, frame, course).get(target)
         return build_cube_packet(frame, detection, matrix, seq, stamp, confidence_threshold=threshold,
-                                 side_m=side, side_tolerance=tolerance)
+                                 side_m=side, side_tolerance=tolerance, target_class=target)
 
     if image_path:
         frame = cv2.imread(str(project_path(image_path)))

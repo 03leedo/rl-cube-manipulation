@@ -119,10 +119,10 @@ vision:  # 박한별: Jetson 모델·보정·검출 설정
   calibration_path: calibration.yaml
   image_topic: /top_cam
   detector_config: vision/week07_vision_control/config/vision.yaml
-  target_class: purple_cube  # 15조 배정 큐브(보라색). vision.yaml의 classes와 같은 이름
+  target_class: purple_cube   # 현장의 배정 큐브 클래스
   max_frame_age_s: 0.40  # 개발 기본값. Jetson 추론 지연과 제어 담당의 timeout을 함께 확인
   side_tolerance_ratio: 0.22  # 큐브 윗면을 변환한 뒤 변 길이의 상대 오차 허용
-  model_path: null
+  model_path: vision/week07_vision_control/models/vision_pose_best.pt
   image_width: 640
   image_height: 480
   confidence_threshold: null
@@ -134,7 +134,8 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   # 운반(TRANSPORT) 외 단계에서 비전이 큐브를 놓쳐도(valid false) 마지막 유효 관측을 이만큼 더 쓴다(초).
   # 0이면 기존처럼 무효 한 번에 멈춘다. 시뮬 탑뷰 가림 측정에서 접근 중 가림이 최대 2.15 s (#50)
   occlusion_hold_s: 2.5
-  ready_joint_positions_rad: null
+  # 6주차 초기 목표 [0.20, 0, 0.10, 1.00]의 IK 후보. 손목 회전과 빈 그리퍼 열림은 최근 실측값. 실물 반복 검증 전.
+  ready_joint_positions_rad: [-0.049979932, -1.058686979, 0.810606808, 1.248080171, 1.507903114, 1.081456455]
   gripper_frame_to_grasp_center: null  # gripperframe 기준 잡는 중심 [x,y,z] m
   wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]
   tool_pitch_rad: null  # 6주차 shoulder_lift + elbow_flex + wrist_flex

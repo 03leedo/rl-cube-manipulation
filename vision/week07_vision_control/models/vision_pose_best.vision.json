@@ -1,0 +1,27 @@
+{
+  "classes": [
+    {
+      "name": "red_cube",
+      "point_mode": "box_center",
+      "description": "빨간색 큐브의 전체 Box 중심"
+    },
+    {
+      "name": "purple_cube",
+      "point_mode": "box_center",
+      "description": "보라색 큐브의 전체 Box 중심"
+    },
+    {
+      "name": "tip",
+      "point_mode": "manual",
+      "description": "팀이 정한 도구 끝점 또는 EEF. 촬영 전에 기준을 구체적으로 적는다."
+    }
+  ],
+  "kpt_shape": [
+    1,
+    3
+  ],
+  "image_size": [
+    640,
+    480
+  ]
+}

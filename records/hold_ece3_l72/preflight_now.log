@@ -1,0 +1,4 @@
+[WARN] [1797080693.307845221] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797080693.320069222] [arm_driver]: STS (mode, torque, goal, actual) {'shoulder_pan': (0, 0, 0, 2059), 'shoulder_lift': (0, 0, 0, 997), 'elbow_flex': (0, 0, 0, 3092), 'wrist_flex': (0, 0, 0, 2493), 'wrist_roll': (0, 0, 2950, 2954), 'gripper': (0, 0, 2459, 2451)}
+[INFO] [1797080693.320966006] [arm_driver]: Initial software target (rad): [0.01687378866674205, -1.6122138080678088, 1.6014759425526093, 0.6826214506091103, 1.389786593824391, 0.6181942575179133]
+[WARN] [1797080693.329786360] [arm_driver]: Startup hold check failed: hold refused: shoulder_pan goal=0 actual=2059

@@ -108,6 +108,39 @@ class ObservationTests(unittest.TestCase):
         self.assertLess(abs(math.remainder(packet["yaw_rad"] - 0.5, math.pi/2)), 0.045)
 
 
+    def test_purple_face_crossing_checkerboard_boundary(self):
+        frame = np.full((480, 640, 3), 85, np.uint8)
+        frame[:353, :300] = frame[353:, 300:] = 220
+        frame[343:364, 292:309] = (125, 85, 108)
+        matrix = np.diag([0.025/16, 0.025/20, 1.])
+        det = {"bbox": [290, 341, 310, 365], "confidence": 0.92}
+
+        def packet(target):
+            return build_cube_packet(frame, det, matrix, 1, 0, confidence_threshold=0.6,
+                                     side_m=0.025, side_tolerance=0.22, target_class=target)
+
+        self.assertFalse(packet("red_cube")["valid"])
+        self.assertTrue(packet("purple_cube")["valid"])
+        # A narrow colour fringe at a checkerboard edge adds two corners.
+        frame[351:354, 309:313] = (125, 85, 108)
+        self.assertTrue(packet("purple_cube")["valid"])
+        frame[353:, 292:309] = 85
+        self.assertFalse(packet("purple_cube")["valid"])
+
+    def test_shadow_edge_requires_strong_purple_interior(self):
+        frame = np.full((480, 640, 3), 85, np.uint8)
+        frame[343:364, 292:309] = (105, 85, 105)
+        det = {"bbox": [290, 341, 310, 365], "confidence": 0.92}
+
+        def packet():
+            return build_cube_packet(frame, det, np.diag([0.025/16, 0.025/20, 1.]),
+                                     1, 0, confidence_threshold=0.6, side_m=0.025,
+                                     side_tolerance=0.22, target_class="purple_cube")
+
+        self.assertFalse(packet()["valid"])
+        frame[343:364, 297:309] = (125, 85, 108)
+        self.assertTrue(packet()["valid"])
+
     def test_unreliable_views_publish_nulls(self):
         good = self.frame(0)
         partial = good.copy()

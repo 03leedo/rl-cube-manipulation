@@ -1,0 +1,17 @@
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+....................................
+min pitch at grasp height: (0.27, -0.06): 35 deg; (0.27, 0.06): 35 deg; (0.33, -0.06): 35 deg; (0.33, 0.06): 35 deg; (0.3, 0.0): 35 deg; (0.39, 0.0): 35 deg
+.................................... [ 97%]
+......                                                                   [100%]
+=============================== warnings summary ===============================
+tests/test_env.py::test_gym_api_and_shapes
+tests/test_env.py::test_gym_api_and_shapes
+  Warning: The value of the smallest subnormal for <class 'numpy.float32'> type is zero.
+
+tests/test_vision.py::CalibrationTests::test_cli_writes_reloadable_calibration_and_held_out_error
+tests/test_vision.py::CalibrationTests::test_cli_writes_reloadable_calibration_and_held_out_error
+  Warning: The value of the smallest subnormal for <class 'numpy.float64'> type is zero.
+
+-- Docs: https://docs.pytest.org/en/stable/warnings.html
+222 passed, 4 warnings in 55.92s

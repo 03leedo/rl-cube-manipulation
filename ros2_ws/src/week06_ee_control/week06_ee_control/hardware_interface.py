@@ -161,3 +161,81 @@ class FeetechBus:
     def disable_torque(self) -> None:
         """Release every servo torque."""
         self._controller.disable_all_servos()
+
+    def inspect_hold(self):
+        """Read STS registers without changing torque, mode or goals."""
+        import scservo_sdk as sdk
+        if self.config.servo_type != "sts":
+            raise RuntimeError("Unsupported servo type for hold check")
+        handler = self._controller.packet_handler
+
+        def read(method, motor, address):
+            value, result, error = method(motor, address)
+            if result != sdk.COMM_SUCCESS or error:
+                raise RuntimeError(f"motor={motor} register={address} comm={result} error={error}")
+            return value
+
+        rows = {}
+        for name in self.config.joint_names:
+            motor = self.config.servo_id[name]
+            rows[name] = (
+                read(handler.read1ByteTxRx, motor, sdk.SMS_STS_MODE),
+                read(handler.read1ByteTxRx, motor, sdk.SMS_STS_TORQUE_ENABLE),
+                read(handler.read2ByteTxRx, motor, sdk.SMS_STS_GOAL_POSITION_L),
+                read(handler.read2ByteTxRx, motor, sdk.SMS_STS_PRESENT_POSITION_L),
+            )
+        return rows
+
+    def initial_positions(self, rows):
+        """Prepare a software hold from actual encoder values, without a bus write."""
+        if set(rows) != set(self.config.joint_names):
+            raise RuntimeError("incomplete initial position sample")
+        positions = []
+        for name in self.config.joint_names:
+            mode, torque, _, actual = rows[name]
+            angle = self.tick_to_rad(name, actual)
+            low, high = self.config.limit_rad[name]
+            if (mode != 0 or torque != 0 or not 0 <= actual < self.config.ticks_per_rev
+                    or not low <= angle <= high):
+                raise RuntimeError(f"invalid initial state: {name} {mode=} {torque=} {actual=}")
+            positions.append(angle)
+        return positions
+
+    def checked_hold(self):
+        """Re-sample before enabling. A software target cannot prime STS registers."""
+        rows = self.inspect_hold()
+        measured = self.initial_positions(rows)
+        for name, (_, _, goal, actual) in rows.items():
+            if goal != actual:
+                raise RuntimeError(f"hold refused: {name} {goal=} {actual=}")
+        return measured
+
+    def gripper_step(self, tick):
+        """Send one speed-limited STS position command to the bench gripper only."""
+        import scservo_sdk as sdk
+        if self.config.servo_id["gripper"] != 6 or not 2365 <= tick <= 2459:
+            raise RuntimeError("unexpected gripper ID or position")
+        result, error = self._controller.packet_handler.WritePosEx(6, tick, 60, 1)
+        if result != sdk.COMM_SUCCESS or error:
+            raise RuntimeError(f"gripper write failed {result=} {error=}")
+
+    def wrist_step(self, tick):
+        """Restricted wrist roll test at the measured G15 pose."""
+        self._checked_roll(tick, 3032, 3067)
+
+    def wrist_return_step(self, tick):
+        """Restrict the reverse trial to its own measured interval."""
+        self._checked_roll(tick, 2950, 3063)
+
+    def _checked_roll(self, tick, first, last):
+        import scservo_sdk as sdk
+        if (self.config.servo_id.get("wrist_roll") != 5 or
+                list(self.config.servo_id.values()).count(5) != 1 or
+                not first <= tick <= last):
+            raise RuntimeError("unexpected wrist ID or position")
+        low, high = self.config.limit_rad["wrist_roll"]
+        if not low <= self.tick_to_rad("wrist_roll", tick) <= high:
+            raise RuntimeError("wrist limit")
+        result, error = self._controller.packet_handler.WritePosEx(5, tick, 60, 1)
+        if result != sdk.COMM_SUCCESS or error:
+            raise RuntimeError(f"wrist write failed {result=} {error=}")

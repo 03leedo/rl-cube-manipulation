@@ -1,0 +1,89 @@
+{
+  "trials": [
+    {
+      "folder": "grip_2ulzbzsk",
+      "open": {
+        "count": 151,
+        "median_rad": 1.081456455459377,
+        "min_rad": 1.081456455459377,
+        "max_rad": 1.081456455459377,
+        "within_limits": true
+      },
+      "closed": {
+        "count": 151,
+        "median_rad": -0.01687378866674205,
+        "min_rad": -0.01687378866674205,
+        "max_rad": -0.01687378866674205,
+        "within_limits": true
+      },
+      "cube": {
+        "count": 151,
+        "median_rad": 0.3129320807286708,
+        "min_rad": 0.3129320807286708,
+        "max_rad": 0.3129320807286708,
+        "within_limits": true
+      }
+    },
+    {
+      "folder": "grip_orqnh69r",
+      "open": {
+        "count": 151,
+        "median_rad": 2.210466315343209,
+        "min_rad": 2.210466315343209,
+        "max_rad": 2.210466315343209,
+        "within_limits": false
+      },
+      "closed": {
+        "count": 151,
+        "median_rad": -0.01227184630308513,
+        "min_rad": -0.01227184630308513,
+        "max_rad": -0.010737865515199488,
+        "within_limits": true
+      },
+      "cube": {
+        "count": 151,
+        "median_rad": 0.3098641191528995,
+        "min_rad": 0.3098641191528995,
+        "max_rad": 0.3098641191528995,
+        "within_limits": true
+      }
+    },
+    {
+      "folder": "grip_q5jjuouj",
+      "open": {
+        "count": 151,
+        "median_rad": 2.2748935084344057,
+        "min_rad": 2.2748935084344057,
+        "max_rad": 2.2748935084344057,
+        "within_limits": false
+      },
+      "closed": {
+        "count": 151,
+        "median_rad": -0.019941750242513337,
+        "min_rad": -0.019941750242513337,
+        "max_rad": -0.019941750242513337,
+        "within_limits": true
+      },
+      "cube": {
+        "count": 151,
+        "median_rad": 0.3052621767892426,
+        "min_rad": 0.3052621767892426,
+        "max_rad": 0.3052621767892426,
+        "within_limits": true
+      }
+    }
+  ],
+  "limits_rad": [
+    -0.174533,
+    1.74533
+  ],
+  "observed_contact_rad": [
+    0.3052621767892426,
+    0.3129320807286708
+  ],
+  "candidate_contact_rad": [
+    0.305,
+    0.313
+  ],
+  "note": "Passive contact only. Open trials 2 and 3 outside configured limits. No controller values applied."
+}

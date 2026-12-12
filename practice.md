@@ -295,6 +295,7 @@ cd ~/term_project_wen
 source /opt/ros/humble/setup.bash
 source .venv/bin/activate
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+source ~/term_project_wen/ros2_ws/setup_env.sh
 ```
 
 **Jetson의 새 터미널마다** 수업에서 사용한 ROS 환경을 적용한다. 아래는 수업의 기본 경로다.

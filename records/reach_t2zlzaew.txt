@@ -1,0 +1,19 @@
+Offline only. mm, nominal offset [-16.5,0,-10], axis [-1,0,0], yaw pi/2, pitch 1 rad. Workspace check only.
+270 -60 60 ok
+270 -60 19 ok
+270 -60 20 ok
+270 60 60 ok
+270 60 19 ok
+270 60 20 ok
+330 -60 60 ok
+330 -60 19 ok
+330 -60 20 ok
+330 60 60 ok
+330 60 19 ok
+330 60 20 ok
+390 0 60 X_LIMIT: 0.39454 outside [0.05, 0.35]
+390 0 19 X_LIMIT: 0.39505 outside [0.05, 0.35]
+390 0 20 X_LIMIT: 0.39535 outside [0.05, 0.35]
+386 3 60 X_LIMIT: 0.39116 outside [0.05, 0.35]
+386 3 19 X_LIMIT: 0.39129 outside [0.05, 0.35]
+386 3 20 X_LIMIT: 0.39139 outside [0.05, 0.35]

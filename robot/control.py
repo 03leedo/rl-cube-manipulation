@@ -429,7 +429,9 @@ class PhaseController:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=['manual', 'policy'], required=True)
+    parser.add_argument('--mode', choices=['manual', 'policy', 'ready'], required=True)
+    parser.add_argument('--prepare-first', action='store_true',
+                        help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')
     parser.add_argument('--config', default='config.yaml')
     parser.add_argument('--model')
     parser.add_argument('--record')
@@ -441,6 +443,10 @@ def main():
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
     args = parser.parse_args()
+    if args.prepare_first and args.mode != 'policy':
+        parser.error('--prepare-first requires --mode policy')
+    if args.mode == 'ready' and (args.model or any(args.delta) or args.roll_delta or args.grip != 'hold'):
+        parser.error('ready uses only the configured ready pose')
     if args.mode == 'policy':
         if not args.model:
             parser.error('--mode policy requires --model')
