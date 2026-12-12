@@ -279,7 +279,8 @@ class RobotAdapterTests(unittest.TestCase):
         arm = Arm(self.cfg)
         arm.configure_policy()
         self.q[5] = .20
-        for offset, expected in [(.0054, True), (.010, True), (.010001, False)]:
+        tolerance = self.cfg['real']['grasp_xy_tolerance_m']
+        for offset, expected in [(.0054, True), (tolerance, True), (tolerance + 1e-6, False)]:
             with self.subTest(offset=offset):
                 cube = dict(self.cube, x_m=self.xyz[0], y_m=self.xyz[1] + offset)
                 self.assertEqual(arm.state(self.xyz, self.q, cube).grasped, expected)

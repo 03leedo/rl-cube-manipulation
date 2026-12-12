@@ -75,6 +75,10 @@ class ControllerConfig:
     # 현재 손목과 가장 가까운 쪽(기존 동작). pi/2면 닫힘축을 base Y(탑뷰 화면 가로)에 가깝게 잡아
     # 그리퍼가 큐브를 덜 가린다 (#41). 한 번 고른 방향은 회차 동안 유지해 90도씩 뒤집히지 않게 한다.
     grasp_axis_yaw_rad: Optional[float] = None
+    # True면 닫힘축의 부호까지 고정한다: 닫힘축 +방향(고정 jaw → 움직이는 jaw로 측정한 축)이 항상
+    # grasp_axis_yaw_rad 쪽을 향한다. 고정 jaw가 매 회차 같은 쪽에 와서 잡힌 큐브의 치우침이
+    # 일정해지므로 놓는 위치 보정(place_offset_xy_m)을 한 번에 맞출 수 있다. grasp_axis_yaw_rad 필요.
+    grasp_axis_fixed_side: bool = False
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -82,6 +86,10 @@ class ControllerConfig:
     def __post_init__(self):
         for name in self.__dataclass_fields__:
             if name == 'grasp_axis_yaw_rad' and getattr(self, name) is None:
+                continue
+            if name == 'grasp_axis_fixed_side':
+                if not isinstance(self.grasp_axis_fixed_side, bool):
+                    raise ValueError('grasp_axis_fixed_side must be true or false')
                 continue
             if name in ('goal_center_xy_m', 'place_offset_xy_m'):
                 object.__setattr__(self, name, _vector(getattr(self, name), 2, name))
@@ -101,6 +109,8 @@ class ControllerConfig:
             raise ValueError('transport height must be at least approach height')
         if self.transport_height_m <= self.place_height_m + self.z_tolerance_m:
             raise ValueError('transport height must be above place height')
+        if self.grasp_axis_fixed_side and self.grasp_axis_yaw_rad is None:
+            raise ValueError('grasp_axis_fixed_side needs grasp_axis_yaw_rad')
         if self.hold_time_s > min(self.time_limit_s, self.phase_timeout_s):
             raise ValueError('hold time must fit within both timeout limits')
 
@@ -112,7 +122,7 @@ class ControllerConfig:
                     'transport_height_m', 'place_height_m', 'xy_tolerance_m', 'z_tolerance_m')
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
-                    'grasp_axis_yaw_rad'):
+                    'grasp_axis_yaw_rad', 'grasp_axis_fixed_side'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -247,6 +257,8 @@ class PhaseController:
             reference = state.gripper_yaw_rad
         elif self._approach_yaw is not None:
             reference = self._approach_yaw
+        elif self.config.grasp_axis_fixed_side:
+            reference = preferred                       # 부호까지 고정: 고정 jaw가 항상 같은 쪽
         else:
             # 닫힘축은 +/-가 같은 방향이므로 선호 축의 두 방향 중 현재 손목에 가까운 쪽에서 시작한다.
             reference = preferred
@@ -263,7 +275,8 @@ class PhaseController:
             error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
         else:
             # 닫힘축은 180도 돌려도 같은 선이다(고정·움직이는 jaw 위치만 바뀜). 명령 주기와 같게 pi로 본다.
-            error = math.remainder(self._approach_target_yaw(state) - state.gripper_yaw_rad, math.pi)
+            error = math.remainder(self._approach_target_yaw(state) - state.gripper_yaw_rad,
+                                   2 * math.pi if self.config.grasp_axis_fixed_side else math.pi)
         return abs(error) <= self.config.yaw_tolerance_rad
 
     def _enter(self, phase):
@@ -384,7 +397,7 @@ class PhaseController:
             yaw = self._approach_target_yaw(state)
         period = math.pi / 2
         if cfg.grasp_axis_yaw_rad is not None and self.phase <= Phase.CLOSE:
-            period = math.pi
+            period = 2 * math.pi if cfg.grasp_axis_fixed_side else math.pi
         open_gripper = (self.phase in (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.RETREAT, Phase.HOLD)
                         or (self.phase == Phase.LOWER_RELEASE and self._releasing))
         self.previous_action_xy = applied

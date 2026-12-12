@@ -237,6 +237,27 @@ class PhaseControllerTests(unittest.TestCase):
         _, phase = controller.update(replace(moved, gripper_yaw_rad=math.radians(-40)), (0, 0), 0.05)
         self.assertEqual(phase, Phase.ALIGN_DESCEND)
 
+    def test_fixed_side_keeps_closing_axis_sign(self):
+        # #41: 부호까지 고정하면 손목이 반대(-90도)에 가까워도 +90도 쪽으로 돌리고, 명령 주기는 2pi.
+        controller = PhaseController(config(grasp_axis_yaw_rad=math.pi / 2, grasp_axis_fixed_side=True))
+        cube = state(eef_position_m=(0.30, 0.0, 0.12), cube_yaw_rad=math.radians(10),
+                     gripper_yaw_rad=math.radians(-80))
+        command, phase = controller.update(cube, (0, 0), 0.05)
+        self.assertEqual(phase, Phase.APPROACH)
+        self.assertAlmostEqual(math.degrees(command.grasp_yaw_rad), 100.0)
+        self.assertAlmostEqual(command.grasp_yaw_period_rad, 2 * math.pi)
+        # 180도 반대(-80도)는 정렬로 보지 않는다. +100도면 정렬.
+        _, phase = controller.update(replace(cube, gripper_yaw_rad=math.radians(-80)), (0, 0), 0.05)
+        self.assertEqual(phase, Phase.APPROACH)
+        _, phase = controller.update(replace(cube, gripper_yaw_rad=math.radians(100)), (0, 0), 0.05)
+        self.assertEqual(phase, Phase.ALIGN_DESCEND)
+
+    def test_fixed_side_requires_axis_and_bool(self):
+        with self.assertRaises(ValueError):
+            PhaseController(config(grasp_axis_fixed_side=True))
+        with self.assertRaises(ValueError):
+            PhaseController(config(grasp_axis_yaw_rad=math.pi / 2, grasp_axis_fixed_side='yes'))
+
     def test_default_grasp_axis_keeps_square_symmetry(self):
         controller = PhaseController(config())
         command, _ = controller.update(state(cube_yaw_rad=math.radians(10)), (0, 0), 0.05)
