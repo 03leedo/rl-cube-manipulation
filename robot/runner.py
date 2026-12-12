@@ -11,6 +11,11 @@ import numpy as np
 from robot.adapter import Arm, JOINTS, cube_packet, load_policy, positive, read_yaml, vector
 from robot.control import Phase
 
+# 탑뷰에서 그리퍼가 큐브를 가려도 마지막 관측을 쓸 수 있는 단계 (#50).
+# 큐브가 가만히 있거나(접근·놓은 뒤) 잡는 중심과 XY가 같이 있는(하강·닫기·들기·내리기) 단계다.
+# TRANSPORT는 큐브가 그리퍼와 함께 수평 이동해 옛 XY로는 파지 판정이 틀리므로 뺀다.
+OCCLUSION_PHASES = tuple(phase for phase in Phase if phase != Phase.TRANSPORT)
+
 
 class Trial:
     def __init__(self, args, config, report, ros_now_s):
@@ -31,6 +36,12 @@ class Trial:
         self.target = None
         self.predict = None
         self.pending = {}
+        # 가림 동안 마지막 유효 큐브 관측을 더 쓰는 시간(초). 없거나 0이면 기존처럼 무효 한 번에 멈춘다.
+        hold = config['real'].get('occlusion_hold_s') or 0.0
+        if not isinstance(hold, (int, float)) or isinstance(hold, bool) or not math.isfinite(hold) or hold < 0:
+            raise ValueError('occlusion_hold_s must be a non-negative number')
+        self.occlusion_hold = float(hold)
+        self.occluded_since = None
         if args.mode == 'policy':
             self.arm.configure_policy()
             self.predict = load_policy(args.model, Path(args.config), config)
@@ -42,14 +53,37 @@ class Trial:
             self.pending.clear()
             self.report('finished', elapsed_s=elapsed, reason=reason, success=success)
 
+    def occlusion_allowed(self):
+        return (self.occlusion_hold > 0.0 and self.started is not None and self.predict is not None
+                and self.arm.controller.phase in OCCLUSION_PHASES and 'cube' in self.samples)
+
+    def cube_limit(self):
+        return self.timeout + (self.occlusion_hold if self.occlusion_allowed() else 0.0)
+
     def receive_cube(self, data):
+        if self.occlusion_allowed():
+            try:
+                packet = json.loads(data)
+            except (TypeError, ValueError):
+                packet = None
+            if isinstance(packet, dict) and packet.get('valid') is False:
+                # 가려진 프레임은 버리고 마지막 유효 관측을 유지한다. 만료는 cube_limit()가 지킨다.
+                if self.occluded_since is None:
+                    self.occluded_since = time.monotonic()
+                    self.report('occluded', phase=self.arm.controller.phase.name,
+                                reason=str(packet.get('reason', '')))
+                return
         self.receive('cube', lambda: cube_packet(data, self.seq, self.capture,
                                                  self.cube_session, self.retired_cube_sessions))
+        if self.occluded_since is not None and 'cube' in self.samples:
+            self.report('visible', occluded_s=time.monotonic() - self.occluded_since)
+            self.occluded_since = None
 
     def receive(self, key, reader, stamp=None):
         try:
             now = time.monotonic()
-            if self.started is not None and key in self.samples and now - self.samples[key][1] > self.timeout:
+            if (self.started is not None and key in self.samples
+                    and now - self.samples[key][1] > (self.cube_limit() if key == 'cube' else self.timeout)):
                 self.stop(f'stale {key}')
             if stamp is not None:
                 ns = stamp.sec * 10**9 + stamp.nanosec
@@ -86,7 +120,8 @@ class Trial:
 
     def snapshot(self, now):
         for key in ('joints', 'fk', 'cube'):
-            if key not in self.samples or now - self.samples[key][1] > self.timeout:
+            limit = self.cube_limit() if key == 'cube' else self.timeout
+            if key not in self.samples or now - self.samples[key][1] > limit:
                 raise ValueError(f'missing or stale {key}')
         joints = self.samples['joints'][0] if self.fk_joints is None else self.fk_joints
         return joints, self.samples['fk'][0], self.samples['cube'][0]
@@ -112,6 +147,7 @@ class Trial:
                 raise ValueError('initial cube support unconfirmed: check height evidence')
             self.target = None
         self.started = self.last_update = self.generated = now
+        self.occluded_since = None
         self.grasp_sample = None
         self.last_hold_capture = None
         self.ack_at = None
