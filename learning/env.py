@@ -737,6 +737,17 @@ class PickPlaceEnv(gym.Env):
 
         self.model = mujoco.MjModel.from_xml_path(str(resolve_path(cfg["model"]["scene"])))
         self.data = mujoco.MjData(self.model)
+        # 마찰 도메인 랜덤화 (#56 6차). [하한, 상한]이면 reset마다 모든 geom 미끄럼 마찰에 같은 배율을 곱한다.
+        # 기준값에서 곱하므로 누적되지 않는다. 기본 null(끔).
+        self._base_friction = self.model.geom_friction[:, 0].copy()
+        scale_range = (cfg.get("training") or {}).get("friction_scale_range")
+        self.friction_scale_range = None
+        if scale_range is not None:
+            lo, hi = (float(v) for v in scale_range)
+            if not 0.0 < lo <= hi:
+                raise ConfigError(f"training.friction_scale_range는 0 < 하한 <= 상한이어야 한다: {scale_range}")
+            self.friction_scale_range = (lo, hi)
+        self.friction_scale = 1.0
         self.robot = SimRobot(self.model, self.data, IKConfig.from_dict(cfg["model"].get("ik")))
         self.frame_skip = int(round(float(cfg["control"]["policy_period_s"]) / self.model.opt.timestep))
         self.dt = self.frame_skip * self.model.opt.timestep
@@ -847,6 +858,10 @@ class PickPlaceEnv(gym.Env):
             # 노이즈는 배치 3번 추출 뒤 별도 RNG로 → 같은 seed면 배치는 노이즈 유무와 무관하게 같다.
             self._noise_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
             self._noise_bias = self._noise_rng.normal(0.0, noise.cube_xy_bias_std_m, 2)
+        if self.friction_scale_range is not None:
+            # 배치·노이즈 추출 뒤에 뽑는다 → 같은 seed면 배치와 노이즈는 랜덤화 유무와 무관하게 같다.
+            self.friction_scale = float(self.np_random.uniform(*self.friction_scale_range))
+            self.model.geom_friction[:, 0] = self._base_friction * self.friction_scale
 
         mj = self._mj
         mj.mj_resetData(self.model, self.data)

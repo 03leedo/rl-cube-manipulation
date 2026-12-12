@@ -221,3 +221,27 @@ def test_place_center_reward_given_once_when_released():
     assert info["success"]
     hits = [c for c in place if c != 0.0]
     assert len(hits) == 1 and 0.0 < hits[0] <= 3.0
+
+
+def test_friction_randomization_scales_from_base_and_keeps_placement():
+    """#56 6차: training.friction_scale_range가 있으면 reset마다 마찰 배율을 뽑는다. 배치는 그대로."""
+    import copy
+    plain = PickPlaceEnv(config=copy.deepcopy(CFG), variant="smooth")
+    cfg = copy.deepcopy(CFG)
+    cfg["training"]["friction_scale_range"] = [0.3, 0.3]
+    rand = PickPlaceEnv(config=cfg, variant="smooth")
+    try:
+        base = plain.model.geom_friction[:, 0].copy()
+        o1, _ = plain.reset(seed=5)
+        o2, _ = rand.reset(seed=5)
+        np.testing.assert_allclose(rand.model.geom_friction[:, 0], 0.3 * base)
+        np.testing.assert_allclose(plain.model.geom_friction[:, 0], base)
+        np.testing.assert_allclose(o1, o2)
+        rand.reset(seed=6)                                    # 두 번째 reset도 기준값에서 배율 (누적 아님)
+        np.testing.assert_allclose(rand.model.geom_friction[:, 0], 0.3 * base)
+        cfg["training"]["friction_scale_range"] = [0.0, 1.0]
+        with pytest.raises(Exception):
+            PickPlaceEnv(config=cfg, variant="smooth")
+    finally:
+        plain.close()
+        rand.close()
