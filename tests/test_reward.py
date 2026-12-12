@@ -85,3 +85,18 @@ def test_grasp_center_config_defaults_off():
     cfg["reward"].update(grasp_center_weight=3.0, grasp_center_scale_m=0.004)
     loaded = RewardConfig.from_config(cfg, "smooth")
     assert (loaded.grasp_center_weight, loaded.grasp_center_scale_m) == (3.0, 0.004)
+
+
+def test_place_center_term_rewards_cube_released_near_goal_centre():
+    # #56 4차: 놓기를 마친 틱에 w * max(0, 1 - 큐브 중심과 목표 중심 XY 거리 / scale)
+    config = RewardConfig(variant="smooth", place_center_weight=3.0, place_center_scale_m=0.01)
+    assert compute_reward(step(place_offset_m=0.0), config)[1]["place_center"] == pytest.approx(3.0)
+    assert compute_reward(step(place_offset_m=0.005), config)[1]["place_center"] == pytest.approx(1.5)
+    assert compute_reward(step(place_offset_m=0.02), config)[1]["place_center"] == 0.0
+    assert compute_reward(step(), config)[1]["place_center"] == 0.0
+    assert compute_reward(step(place_offset_m=0.0), SMOOTH)[1]["place_center"] == 0.0   # 기본 0
+    from learning.env import load_config
+    cfg = load_config("config.yaml")
+    cfg["reward"].update(place_center_weight=2.0, place_center_scale_m=0.008)
+    loaded = RewardConfig.from_config(cfg, "smooth")
+    assert (loaded.place_center_weight, loaded.place_center_scale_m) == (2.0, 0.008)

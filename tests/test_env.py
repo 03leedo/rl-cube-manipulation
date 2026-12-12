@@ -200,3 +200,24 @@ def test_measurement_uses_current_joint_state(env):
     xpos = env.data.site_xpos.copy()
     mujoco.mj_forward(env.model, env.data)
     assert np.abs(env.data.site_xpos - xpos).max() < 1e-9
+
+
+def test_place_center_reward_given_once_when_released():
+    """#56 4차: 놓기 보상은 LOWER_RELEASE→RETREAT 전환 틱에 한 번, 큐브가 목표 중심 가까이면 양수."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["reward"].update(place_center_weight=3.0, place_center_scale_m=0.01)
+    e = PickPlaceEnv(config=cfg, variant="smooth")
+    place = []
+    try:
+        obs, info = e.reset(seed=3)
+        for _ in range(400):
+            obs, _, terminated, truncated, info = e.step(_greedy(obs))
+            place.append(info["reward_terms"]["place_center"])
+            if terminated or truncated:
+                break
+    finally:
+        e.close()
+    assert info["success"]
+    hits = [c for c in place if c != 0.0]
+    assert len(hits) == 1 and 0.0 < hits[0] <= 3.0
