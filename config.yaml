@@ -130,7 +130,7 @@ vision:  # 박한별: Jetson 모델·보정·검출 설정
 real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   model_path: policies/policy_final.zip
   policy_config_path: policies/config_resolved.yaml
-  observation_timeout_s: null  # 큐브는 촬영부터 PC 사용까지의 한도(초). PC·Jetson 시계 동기화 후 실측해 설정한다.
+  observation_timeout_s: null  # 새 관측 없이 버티는 한도(초, 워치독). 큐브도 PC가 받은 순간부터 잰다 → 시계 동기화 불필요 (#58). 12/12 Jetson 지연 p95 84 ms·최대 104 ms → 0.2 예정
   # 운반(TRANSPORT) 외 단계에서 비전이 큐브를 놓쳐도(valid false) 마지막 유효 관측을 이만큼 더 쓴다(초).
   # 0이면 기존처럼 무효 한 번에 멈춘다. 시뮬 탑뷰 가림 측정에서 접근 중 가림이 최대 2.15 s (#50)
   occlusion_hold_s: 2.5

@@ -18,11 +18,10 @@ OCCLUSION_PHASES = tuple(Phase)
 
 
 class Trial:
-    def __init__(self, args, config, report, ros_now_s):
+    def __init__(self, args, config, report):
         self.args = args
         self.cfg = config
         self.report = report
-        self.ros_now_s = ros_now_s
         self.arm = Arm(config)
         self.period = positive(config['control']['policy_period_s'], 'policy_period_s')
         self.limit = positive(config['task']['time_limit_s'], 'time_limit_s')
@@ -97,14 +96,10 @@ class Trial:
             value = reader()
             measured_at = now
             if key == 'cube':
-                # Camera and PC share ROS time. Carry the age at reception into
-                # the steady clock so inference and DDS delay count toward expiry.
-                age = self.ros_now_s() - value['capture_stamp_sec']
-                if not math.isfinite(age) or age < 0:
-                    raise ValueError('invalid cube capture time: check clock synchronization')
-                if self.started is not None and age > self.timeout:
-                    raise ValueError('stale cube capture')
-                measured_at -= age
+                # #58: 관측 나이는 PC가 받은 순간(단조 시계)부터 잰다. PC·Jetson 시계를 비교하지 않으므로
+                # 시계 동기화가 필요 없다. 새 관측이 observation_timeout_s 동안 없으면 snapshot이 멈춘다(워치독).
+                # 늦은 프레임은 Jetson(perception/vision.py max_age_s)이 거르고, 순서·재전송·세션 검사는
+                # cube_packet이 Jetson 촬영 시각끼리 비교한다.
                 session = value.get('session_id')
                 if self.cube_session is not None and session != self.cube_session:
                     self.retired_cube_sessions.add(self.cube_session)
@@ -267,7 +262,7 @@ def run(args):
             if event in ('started', 'finished', 'monitor'):
                 node.get_logger().info(line)
 
-        trial = Trial(args, config, report, lambda: node.get_clock().now().nanoseconds / 1e9)
+        trial = Trial(args, config, report)
 
         # FK echoes the driver's original stamp. Pair by measurement time
         # even when DDS delivers the derived pose before the raw joints.

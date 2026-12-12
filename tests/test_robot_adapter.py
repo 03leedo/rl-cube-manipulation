@@ -50,8 +50,7 @@ class RobotAdapterTests(unittest.TestCase):
         self.events = []
 
     def trial(self):
-        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)),
-                      ros_now_s=lambda: 100.)
+        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)))
         trial.receive('joints', lambda: self.q)
         trial.receive('fk', lambda: self.xyz)
         trial.receive('cube', lambda: self.cube)
@@ -98,32 +97,41 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertIsNone(trial.output())
         self.assertEqual(self.events[-1][1]['reason'], 'stale fk')
 
-    def test_delayed_cube_expires_from_capture(self):
+    def test_cube_expires_from_pc_reception_watchdog(self):
+        # #58: 큐브 관측 나이는 PC가 받은 순간(단조 시계)부터 잰다. 촬영 시각과 PC 시각은 비교하지 않는다.
         trial = self.trial()
-        trial.ros_now_s = lambda: 100.16
-        trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=100.01))
+        trial.receive_cube(json.dumps(dict(self.cube, seq=2, capture_stamp_sec=100.01)))
+        self.assertEqual(trial.samples['cube'][1], 100.0)          # 받은 시각 (patch된 monotonic)
         trial.start()
-        trial.snapshot(100.04)
+        for key in ('joints', 'fk'):                               # 팔 관측은 계속 새로 온다고 둔다
+            trial.samples[key] = (trial.samples[key][0], 100.3)
+        trial.snapshot(100.19)
         with self.assertRaisesRegex(ValueError, 'stale cube'):
-            trial.snapshot(100.06)
-        trial.ros_now_s = lambda: 100.4
-        trial.receive('cube', lambda: dict(self.cube, seq=3, capture_stamp_sec=100.05))
-        self.assertIsNone(trial.output())
+            trial.snapshot(100.21)
+
+    def test_clock_offset_between_pc_and_jetson_is_accepted(self):
+        # 시계가 몇 초 어긋나도(촬영 시각이 PC보다 앞서거나 한참 뒤여도) 순서만 맞으면 받는다.
+        trial = self.trial()
+        trial.start()
+        send = lambda **kw: trial.receive_cube(json.dumps(dict(self.cube, **kw)))
+        send(seq=2, capture_stamp_sec=103.)                       # PC보다 3 s 앞선 촬영 시각
+        self.assertIsNotNone(trial.output())
+        self.assertEqual((trial.seq, trial.capture), (2, 103.))
+        send(seq=3, capture_stamp_sec=103.05)
+        self.assertEqual(trial.seq, 3)
+        # 순서 뒤바뀜·재전송은 Jetson 시계끼리 비교라 그대로 거부한다.
+        send(seq=4, capture_stamp_sec=103.05)
+        self.assertIsNone(trial.started)
         self.assertNotIn('cube', trial.samples)
 
-    def test_future_cube_does_not_advance_sequence(self):
-        trial = self.trial()
-        trial.start()
-        trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=101.))
-        self.assertIsNone(trial.output())
-        self.assertNotIn('cube', trial.samples)
-        self.assertEqual((trial.seq, trial.capture), (1, 100.))
+    def test_no_ros_clock_dependency(self):
+        trial = Trial(self.args, self.cfg, lambda event, **kw: None)
+        self.assertFalse(hasattr(trial, 'ros_now_s'))
 
     def test_vision_restart_accepts_first_fresh_frame_and_rejects_replays(self):
         from perception.vision import FrameStream
 
         trial = self.trial()
-        trial.ros_now_s = lambda: 101.0
         def send(stream, stamp):
             ns = round(stamp * 1e9)
             packet = stream.process(ns, lambda: ns, lambda seq, t: dict(self.cube, seq=seq, capture_stamp_sec=t))
@@ -150,14 +158,13 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(trial.seq, 2)
         self.assertIn('cube', trial.samples)
 
-    def test_session_switch_does_not_bypass_invalid_or_stale_guard(self):
+    def test_session_switch_does_not_bypass_invalid_or_order_guard(self):
         trial = self.trial()
         trial.start()
-        trial.ros_now_s = lambda: 100.1
         trial.receive_cube(json.dumps(dict(self.cube, session_id="first", seq=1, capture_stamp_sec=100.05)))
         self.assertIsNotNone(trial.started)
-        trial.ros_now_s = lambda: 100.5
-        trial.receive_cube(json.dumps(dict(self.cube, session_id="second", seq=1, capture_stamp_sec=100.07)))
+        # 새 세션이어도 촬영 시각은 직전 유효 관측보다 늦어야 한다 (#58 뒤에도 남는 순서 검사).
+        trial.receive_cube(json.dumps(dict(self.cube, session_id="second", seq=1, capture_stamp_sec=100.04)))
         self.assertIsNone(trial.started)
         self.assertNotIn('cube', trial.samples)
         self.assertEqual(trial.cube_session, "first")
@@ -324,7 +331,6 @@ class RobotAdapterTests(unittest.TestCase):
         self.args.mode = 'policy'
         with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
             trial = self.trial()
-        trial.ros_now_s = lambda: 100.1
         trial.receive_cube(json.dumps(dict(self.cube, session_id='first', capture_stamp_sec=100.01)))
         trial.start()
         trial.arm.controller.phase = Phase.HOLD
@@ -343,7 +349,6 @@ class RobotAdapterTests(unittest.TestCase):
         self.cfg['real']['occlusion_hold_s'] = hold
         with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
             trial = self.trial()
-        trial.ros_now_s = lambda: 100.1
         trial.receive_cube(json.dumps(dict(self.cube, session_id='s', capture_stamp_sec=100.01)))
         trial.start()
         return trial

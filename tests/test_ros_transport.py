@@ -82,8 +82,10 @@ class TransportTests(unittest.TestCase):
             mkpub('/joint_states').publish(joints)
             cube = dict(seq=1, capture_stamp_sec=3., valid=True, frame_id='base_link',
                         x_m=.3, y_m=0., yaw_rad=0., confidence=.9)
+            # 촬영 시각(3 s)이 PC ROS 시각(7 s)보다 4 s 늦어도 받는다. 나이는 PC 수신 기준이다 (#58).
             mkpub('/g15/cube_observation').publish(Msg(data=json.dumps(cube)))
-            self.assertFalse(services['/g15/start'](None, Msg()).success)
+            timers[node.name][2]()                                   # monitor: 받은 표본 보고
+            self.assertIn('cube', json.loads(messages['/g15/status'][-1].data)['samples'])
             cube.update(seq=2, capture_stamp_sec=7.)
             mkpub('/g15/cube_observation').publish(Msg(data=json.dumps(cube)))
             step, publish, monitor = timers[node.name]
