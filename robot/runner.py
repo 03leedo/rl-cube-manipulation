@@ -140,10 +140,10 @@ class Trial:
         now = time.monotonic()
         self.timeout = positive(self.cfg['real']['observation_timeout_s'], 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
-        if self.predict is not None:
-            # 정책은 첫 명령에서 접근 높이로 크게 움직이므로 준비 자세 근처에서만 시작한다 (#59).
-            # 수동 이동은 현재 자세에서 manual_step_limit_m 이내라 어느 자세에서든 시작한다.
-            self.arm.ready(joints)
+        warning = self.arm.ready_warning(joints) if self.predict is not None else None
+        if warning:
+            # 정책은 첫 명령에서 접근 높이로 크게 움직인다. 준비 자세가 권장이지만 막지 않고 알린다 (#59).
+            self.report('ready_warning', problems=warning)
         if self.predict is None:
             self.initial = self.arm.manual(fk, joints, self.args, initial=True)
             self.manual = self.arm.manual(fk, joints, self.args, initial=False)

@@ -113,11 +113,15 @@ class Arm:
         return [f'{name} {d:+.3f} rad' for name, d in zip(JOINTS[:5], np.asarray(joints[:5]) - target[:5])
                 if abs(d) > tol]
 
-    def ready(self, joints):
+    def ready_warning(self, joints):
+        """준비 자세에서 벗어났으면 설명 문자열, 아니면 None. 시작을 막지 않는다(#59): 드라이버가 관절
+        속도를 제한하므로 어디서 시작해도 천천히 움직이고, 시작 검사 때문에 팔이 못 움직이는 일을 없앤다."""
+        if self.real.get('ready_joint_positions_rad') is None:
+            return 'ready_joint_positions_rad not set: start pose unchecked'
         problems = self.ready_problems(joints)
         if problems:
-            raise ValueError(f'robot is outside ready pose: {", ".join(problems)} '
-                             f'(tolerance {self.ready_tolerance():.3f})')
+            return f'outside ready pose: {", ".join(problems)} (tolerance {self.ready_tolerance():.3f})'
+        return None
 
     def grip_angle(self, opened):
         # 실물 그리퍼 각도는 시뮬보다 약 0.28 rad 닫힌 쪽이다 (#52). real 값이 있으면 그것을 쓴다.

@@ -123,21 +123,27 @@ class RobotAdapterTests(unittest.TestCase):
         trial.start()
         return trial
 
-    def test_policy_ready_check_uses_arm_joints_and_names_the_offender(self):
-        # #59: 정책 모드는 팔 관절 5개를 ready_tolerance_rad로 보고, 실패하면 관절별 차이를 알려준다.
+    def ready_warnings(self):
+        return [kw['problems'] for event, kw in self.events if event == 'ready_warning']
+
+    def test_policy_starts_anywhere_and_only_warns_outside_ready_pose(self):
+        # #59: 준비 자세는 막지 않고 경고만 한다(시작 검사 때문에 못 움직이는 일 방지). 관절별 차이를 알려준다.
         self.cfg['real']['ready_tolerance_rad'] = .10
         q = self.q.copy()
         q[1] += .08
         q[3] -= .09
         self.assertIsNotNone(self.policy_start(q).started)
-        q[1] = self.q[1] + .142
-        with self.assertRaisesRegex(ValueError, r'outside ready pose: shoulder_lift \+0\.142 rad \(tolerance 0\.100\)'):
-            self.policy_start(q)
+        self.assertEqual(self.ready_warnings(), [])
         q = self.q.copy()
         q[0] -= .2
-        q[4] += .15
-        with self.assertRaisesRegex(ValueError, r'shoulder_pan -0\.200.*wrist_roll \+0\.150'):
-            self.policy_start(q)
+        q[1] += .142
+        self.assertIsNotNone(self.policy_start(q).started)
+        self.assertRegex(self.ready_warnings()[-1], r'shoulder_pan -0\.200.*shoulder_lift \+0\.142.*tolerance 0\.100')
+
+    def test_policy_starts_without_configured_ready_pose(self):
+        self.cfg['real']['ready_joint_positions_rad'] = None
+        self.assertIsNotNone(self.policy_start(self.q.copy()).started)
+        self.assertIn('not set', self.ready_warnings()[-1])
 
     def test_policy_start_accepts_any_empty_gripper(self):
         # #59: 그리퍼는 열림·빈 닫힘·중간 어디든 시작한다(접근 단계에서 제어기가 연다). 시뮬도 0.2로 닫힌 채 시작.
@@ -158,8 +164,8 @@ class RobotAdapterTests(unittest.TestCase):
         self.cfg['real'].pop('ready_tolerance_rad', None)
         q = self.q.copy()
         q[2] += .02                                            # joint_tolerance_rad 0.01 초과
-        with self.assertRaisesRegex(ValueError, 'elbow_flex'):
-            self.policy_start(q)
+        self.assertIsNotNone(self.policy_start(q).started)
+        self.assertRegex(self.ready_warnings()[-1], r'elbow_flex.*tolerance 0\.010')
 
     def test_no_ack_or_new_observation_cannot_extend_trial(self):
         trial = self.trial()

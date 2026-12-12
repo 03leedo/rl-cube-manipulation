@@ -56,7 +56,8 @@ class ReadyPoseTests(unittest.TestCase):
         now[1] += .2
         lines = report(self.cfg, now)
         self.assertTrue(any(line.strip().startswith('shoulder_lift') and '벗어남' in line for line in lines))
-        self.assertEqual(lines[-1], '정책 시작 불가 (위 항목 확인)')
+        self.assertTrue(any('go_ready' in line for line in lines))
+        self.assertEqual(lines[-1], '정책 시작 가능')             # 벗어나도 경고만 (#59)
 
 
 if __name__ == '__main__':

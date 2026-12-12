@@ -14,10 +14,9 @@ import numpy as np
 
 from robot.adapter import JOINTS, Arm, read_yaml
 
-# 모드별로 null이면 시작하지 못하는 real 설정 키
+# 모드별로 null이면 시작하지 못하는 real 설정 키. 준비 자세는 권장일 뿐 시작을 막지 않는다(#59).
 MANUAL_KEYS = ('observation_timeout_s', 'manual_step_limit_m', 'manual_roll_limit_rad')
-POLICY_KEYS = MANUAL_KEYS + ('ready_joint_positions_rad', 'gripper_frame_to_grasp_center',
-                             'wrist_yaw_mapping', 'tool_pitch_rad', 'surface_z_m')
+POLICY_KEYS = MANUAL_KEYS + ('gripper_frame_to_grasp_center', 'wrist_yaw_mapping', 'tool_pitch_rad', 'surface_z_m')
 
 
 def average_joints(samples):
@@ -59,8 +58,7 @@ def report(config, joints):
             ok = False
     real = config['real']
     if real.get('ready_joint_positions_rad') is None:
-        lines.append('준비 자세: 설정 없음 → 위 줄을 config.yaml real 절에 붙인다')
-        ok = False
+        lines.append('준비 자세: 설정 없음 → 위 줄을 config.yaml real 절에 붙인다 (없어도 시작은 된다)')
     else:
         try:
             target = np.asarray(real['ready_joint_positions_rad'], dtype=np.float64)
@@ -71,11 +69,10 @@ def report(config, joints):
                 lines.append(f'  {name:14s} 현재 {now:+.4f}  설정 {want:+.4f}  차이 {diff:+.4f} '
                              f'({math.degrees(diff):+.1f}°)  {"OK" if abs(diff) <= tol else "벗어남"}')
             lines.append(f'  {"gripper":14s} 현재 {joints[5]:+.4f}  (참고. 열림·닫힘 모두 시작 가능)')
-            problems = arm.ready_problems(joints)
-            ok = ok and not problems
+            if arm.ready_problems(joints):
+                lines.append('  → 준비 자세에서 벗어남. 시작은 되지만 첫 이동이 커진다. robot.go_ready 권장')
         except (ValueError, KeyError, TypeError) as exc:
             lines.append(f'준비 자세 비교 불가: {exc}')
-            ok = False
     for mode, keys in (('수동', MANUAL_KEYS), ('정책', POLICY_KEYS)):
         missing = missing_keys(config, keys)
         lines.append(f'{mode} 모드에 필요한 null 설정: {", ".join(missing) if missing else "없음"}')
