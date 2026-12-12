@@ -44,6 +44,12 @@ def report(config, joints):
     joints = np.asarray(joints, dtype=np.float64)
     arm = Arm(config)
     lines = ['ready_joint_positions_rad: [' + ', '.join(f'{v:.4f}' for v in joints) + ']', '']
+    # 그리퍼 기울기 = shoulder_lift + elbow_flex + wrist_flex (6주차 pitch). 하강은 tool_pitch_rad로 고정이라
+    # 시작 기울기가 가까울수록 첫 이동에서 손목이 덜 돈다.
+    pitch = float(sum(joints[1:4]))
+    tool = (config.get('real') or {}).get('tool_pitch_rad')
+    lines.append(f'그리퍼 기울기(관절 합) {pitch:.3f} rad ({math.degrees(pitch):.1f}°)'
+                 + (f', 하강 기울기 {float(tool):.3f} rad와 차이 {pitch - float(tool):+.3f}' if tool is not None else ''))
     ok = True
     for name, angle in zip(JOINTS, joints):
         try:
@@ -59,14 +65,12 @@ def report(config, joints):
         try:
             target = np.asarray(real['ready_joint_positions_rad'], dtype=np.float64)
             tol = arm.ready_tolerance()
-            lines.append(f'준비 자세 비교 (허용 ±{tol:.3f} rad, 그리퍼는 열림 판정)')
+            lines.append(f'준비 자세 비교 (팔 관절 허용 ±{tol:.3f} rad, 그리퍼는 상태 무관)')
             for name, now, want in zip(JOINTS[:5], joints[:5], target[:5]):
                 diff = now - want
                 lines.append(f'  {name:14s} 현재 {now:+.4f}  설정 {want:+.4f}  차이 {diff:+.4f} '
                              f'({math.degrees(diff):+.1f}°)  {"OK" if abs(diff) <= tol else "벗어남"}')
-            opened = arm.is_open(joints[5])
-            lines.append(f'  {"gripper":14s} 현재 {joints[5]:+.4f}  열림 기준 ≥ {arm.open_threshold():.4f}  '
-                         f'{"OK" if opened else "덜 열림"}')
+            lines.append(f'  {"gripper":14s} 현재 {joints[5]:+.4f}  (참고. 열림·닫힘 모두 시작 가능)')
             problems = arm.ready_problems(joints)
             ok = ok and not problems
         except (ValueError, KeyError, TypeError) as exc:

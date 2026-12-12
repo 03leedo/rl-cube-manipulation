@@ -46,9 +46,13 @@ class ReadyPoseTests(unittest.TestCase):
                     manual_roll_limit_rad=.05, gripper_frame_to_grasp_center=[0, 0, 0],
                     wrist_yaw_mapping=[1, 0, 0], tool_pitch_rad=.96, surface_z_m=0.)
         now = list(CANDIDATE)
-        now[5] = .618                                          # 덜 열린 그리퍼도 OK
+        for grip in (.618, -.017):                             # 그리퍼는 열림·닫힘 모두 OK
+            now[5] = grip
+            self.assertEqual(report(self.cfg, now)[-1], '정책 시작 가능')
         lines = report(self.cfg, now)
-        self.assertEqual(lines[-1], '정책 시작 가능')
+        pitch_line = next(line for line in lines if line.startswith('그리퍼 기울기'))
+        self.assertIn('1.000 rad', pitch_line)                 # -1.0723 + 0.8529 + 1.2195
+        self.assertIn('하강 기울기 0.960', pitch_line)
         now[1] += .2
         lines = report(self.cfg, now)
         self.assertTrue(any(line.strip().startswith('shoulder_lift') and '벗어남' in line for line in lines))

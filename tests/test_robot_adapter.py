@@ -139,15 +139,19 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'shoulder_pan -0\.200.*wrist_roll \+0\.150'):
             self.policy_start(q)
 
-    def test_policy_ready_gripper_uses_one_sided_open(self):
-        # #57·#59: 덜 열린 그리퍼(0.618)도 준비 자세 통과. 닫힌 그리퍼는 거부.
+    def test_policy_start_accepts_any_empty_gripper(self):
+        # #59: 그리퍼는 열림·빈 닫힘·중간 어디든 시작한다(접근 단계에서 제어기가 연다). 시뮬도 0.2로 닫힌 채 시작.
+        # 큐브를 문 채(잡힘 각도 + 잡는 중심 가까이)로는 시작하지 않는다.
         self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36],
                                 gripper_open_tolerance_rad=.05)
+        for angle in (.618, .63, -.017, .20, .50):
+            q = self.q.copy()
+            q[5] = angle
+            with self.subTest(angle=angle):
+                self.assertIsNotNone(self.policy_start(q).started)
         q = self.q.copy()
-        q[5] = .618
-        self.assertIsNotNone(self.policy_start(q).started)
-        q[5] = .30
-        with self.assertRaisesRegex(ValueError, 'gripper'):
+        q[5] = .30                                             # 잡힘 범위 + 큐브가 10 mm 앞
+        with self.assertRaisesRegex(ValueError, 'grasp'):
             self.policy_start(q)
 
     def test_ready_tolerance_defaults_to_joint_tolerance(self):

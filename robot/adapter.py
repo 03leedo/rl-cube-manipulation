@@ -104,16 +104,14 @@ class Arm:
     def ready_problems(self, joints):
         """정책 시작 전 준비 자세 점검 (#59). 어긋난 항목 목록을 돌려준다(비면 통과).
 
-        팔 관절 5개는 준비 자세 ± ready_tolerance_rad, 그리퍼는 한쪽 열림 판정(#57)으로 본다.
-        ready_joint_positions_rad의 6번째(그리퍼) 값은 기록용이며 비교하지 않는다.
+        팔 관절 5개만 준비 자세 ± ready_tolerance_rad로 본다. 그리퍼는 열림·닫힘 어느 쪽이든 된다
+        (접근 단계에서 제어기가 연다. 시뮬도 0.2 rad로 닫힌 채 시작한다). 큐브를 문 채 시작하는 것은
+        Trial.start가 잡힘 판정으로 막는다. ready_joint_positions_rad의 6번째(그리퍼) 값은 기록용이다.
         """
         target = vector(self.real['ready_joint_positions_rad'], 6, 'ready_joint_positions_rad')
         tol = self.ready_tolerance()
-        problems = [f'{name} {d:+.3f} rad' for name, d in zip(JOINTS[:5], np.asarray(joints[:5]) - target[:5])
-                    if abs(d) > tol]
-        if not self.is_open(joints[5]):
-            problems.append(f'gripper {float(joints[5]):.3f} rad not open (needs >= {self.open_threshold():.3f})')
-        return problems
+        return [f'{name} {d:+.3f} rad' for name, d in zip(JOINTS[:5], np.asarray(joints[:5]) - target[:5])
+                if abs(d) > tol]
 
     def ready(self, joints):
         problems = self.ready_problems(joints)

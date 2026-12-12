@@ -153,8 +153,9 @@ class Trial:
             controller.reset()
             self.arm.reset_held()
             state = self.arm.state(fk, joints, cube)
-            if not state.gripper_open or state.grasped:
-                raise ValueError('empty open gripper required')
+            if state.grasped:
+                # 그리퍼 열림 여부는 보지 않는다(#59). 큐브를 문 채로만 시작하지 않는다.
+                raise ValueError('cube already grasped: start with an empty gripper')
             if self.args.real and not state.supported:
                 raise ValueError('initial cube support unconfirmed: check height evidence')
             self.target = None
