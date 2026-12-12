@@ -82,10 +82,14 @@ class Trial:
             self.report('visible', occluded_s=time.monotonic() - self.occluded_since)
             self.occluded_since = None
 
+    def needs_cube(self):
+        # #59: 수동 모드는 큐브를 쓰지 않는다. 비전이 없거나 끊겨도 측정용 수동 이동은 계속한다.
+        return self.predict is not None
+
     def receive(self, key, reader, stamp=None):
         try:
             now = time.monotonic()
-            if (self.started is not None and key in self.samples
+            if (self.started is not None and key in self.samples and (key != 'cube' or self.needs_cube())
                     and now - self.samples[key][1] > (self.cube_limit() if key == 'cube' else self.timeout)):
                 self.stop(f'stale {key}')
             if stamp is not None:
@@ -115,15 +119,20 @@ class Trial:
                     self.arm.controller.interrupt_hold()
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             self.samples.pop(key, None)
+            if key == 'cube' and not self.needs_cube():
+                self.report('cube_rejected', reason=str(exc))       # 수동 모드는 멈추지 않는다 (#59)
+                return
             self.stop(f'invalid {key}: {exc}')
 
     def snapshot(self, now):
-        for key in ('joints', 'fk', 'cube'):
+        keys = ('joints', 'fk', 'cube') if self.needs_cube() else ('joints', 'fk')
+        for key in keys:
             limit = self.cube_limit() if key == 'cube' else self.timeout
             if key not in self.samples or now - self.samples[key][1] > limit:
                 raise ValueError(f'missing or stale {key}')
         joints = self.samples['joints'][0] if self.fk_joints is None else self.fk_joints
-        return joints, self.samples['fk'][0], self.samples['cube'][0]
+        cube = self.samples['cube'][0] if self.needs_cube() else None
+        return joints, self.samples['fk'][0], cube
 
     def start(self):
         if self.started is not None:
@@ -131,7 +140,10 @@ class Trial:
         now = time.monotonic()
         self.timeout = positive(self.cfg['real']['observation_timeout_s'], 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
-        self.arm.ready(joints)
+        if self.predict is not None:
+            # 정책은 첫 명령에서 접근 높이로 크게 움직이므로 준비 자세 근처에서만 시작한다 (#59).
+            # 수동 이동은 현재 자세에서 manual_step_limit_m 이내라 어느 자세에서든 시작한다.
+            self.arm.ready(joints)
         if self.predict is None:
             self.initial = self.arm.manual(fk, joints, self.args, initial=True)
             self.manual = self.arm.manual(fk, joints, self.args, initial=False)

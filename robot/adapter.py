@@ -95,11 +95,31 @@ class Arm:
             raise ValueError(f'{name} outside limits: {angle}')
         return float(angle)
 
-    def ready(self, joints):
+    def ready_tolerance(self):
+        tol = self.real.get('ready_tolerance_rad')
+        if tol is None:
+            tol = self.real['joint_tolerance_rad']
+        return positive(tol, 'ready_tolerance_rad')
+
+    def ready_problems(self, joints):
+        """정책 시작 전 준비 자세 점검 (#59). 어긋난 항목 목록을 돌려준다(비면 통과).
+
+        팔 관절 5개는 준비 자세 ± ready_tolerance_rad, 그리퍼는 한쪽 열림 판정(#57)으로 본다.
+        ready_joint_positions_rad의 6번째(그리퍼) 값은 기록용이며 비교하지 않는다.
+        """
         target = vector(self.real['ready_joint_positions_rad'], 6, 'ready_joint_positions_rad')
-        tol = positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
-        if np.max(np.abs(joints - target)) > tol:
-            raise ValueError('robot is outside ready pose')
+        tol = self.ready_tolerance()
+        problems = [f'{name} {d:+.3f} rad' for name, d in zip(JOINTS[:5], np.asarray(joints[:5]) - target[:5])
+                    if abs(d) > tol]
+        if not self.is_open(joints[5]):
+            problems.append(f'gripper {float(joints[5]):.3f} rad not open (needs >= {self.open_threshold():.3f})')
+        return problems
+
+    def ready(self, joints):
+        problems = self.ready_problems(joints)
+        if problems:
+            raise ValueError(f'robot is outside ready pose: {", ".join(problems)} '
+                             f'(tolerance {self.ready_tolerance():.3f})')
 
     def grip_angle(self, opened):
         # 실물 그리퍼 각도는 시뮬보다 약 0.28 rad 닫힌 쪽이다 (#52). real 값이 있으면 그것을 쓴다.

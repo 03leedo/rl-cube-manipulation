@@ -80,10 +80,82 @@ class RobotAdapterTests(unittest.TestCase):
             trial.start()
         self.args.delta = [0, 0, 0]
         trial.start()
+        # 수동 모드는 큐브를 쓰지 않으므로 잘못된 큐브 패킷에 멈추지 않고 기록만 한다 (#59).
         trial.receive('cube', lambda: cube_packet('{"valid":false}', 1, 100.))
-        self.assertIsNone(trial.output())
+        self.assertIsNotNone(trial.output())
+        self.assertEqual(self.events[-1][0], 'cube_rejected')
+        # 정책 모드는 그대로 멈추고, 큐브 없이 시작하지 않는다.
+        policy = self.policy_start(self.q)
+        policy.receive('cube', lambda: cube_packet('{"valid":false}', 1, 100.))
+        self.assertIsNone(policy.output())
         with self.assertRaisesRegex(ValueError, 'cube'):
-            trial.start()
+            policy.start()
+
+    def arm_only(self, q):
+        """관절 q의 FK로 팔 관측만 넣은 Trial (큐브 관측 없음)."""
+        trial = Trial(self.args, self.cfg, lambda event, **kw: self.events.append((event, kw)))
+        trial.receive('joints', lambda: q)
+        trial.receive('fk', lambda: forward_matrix(q)[:3, 3])
+        return trial
+
+    def test_manual_starts_outside_ready_pose_without_cube(self):
+        # #59: 수동 이동은 현재 자세에서 5 mm 이내라 준비 자세·큐브 관측 없이도 시작한다.
+        q = self.q.copy()
+        q[0] += .3                                             # 준비 자세에서 0.3 rad 벗어남 (베이스 회전)
+        q[5] = .3                                              # 그리퍼도 닫힌 쪽
+        trial = self.arm_only(q)
+        trial.start()
+        target = trial.output()
+        self.assertIsNotNone(target)
+        self.assertNotIn('cube', trial.samples)
+        trial.step()
+        self.assertIsNotNone(trial.started)
+        # 큰 이동은 그대로 거부한다
+        self.args.delta = [.1, 0, 0]
+        with self.assertRaisesRegex(ValueError, 'step limit'):
+            self.arm_only(q).start()
+
+    def policy_start(self, q):
+        self.args.mode = 'policy'
+        with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
+            trial = self.arm_only(q)
+        trial.receive('cube', lambda: self.cube)
+        trial.start()
+        return trial
+
+    def test_policy_ready_check_uses_arm_joints_and_names_the_offender(self):
+        # #59: 정책 모드는 팔 관절 5개를 ready_tolerance_rad로 보고, 실패하면 관절별 차이를 알려준다.
+        self.cfg['real']['ready_tolerance_rad'] = .10
+        q = self.q.copy()
+        q[1] += .08
+        q[3] -= .09
+        self.assertIsNotNone(self.policy_start(q).started)
+        q[1] = self.q[1] + .142
+        with self.assertRaisesRegex(ValueError, r'outside ready pose: shoulder_lift \+0\.142 rad \(tolerance 0\.100\)'):
+            self.policy_start(q)
+        q = self.q.copy()
+        q[0] -= .2
+        q[4] += .15
+        with self.assertRaisesRegex(ValueError, r'shoulder_pan -0\.200.*wrist_roll \+0\.150'):
+            self.policy_start(q)
+
+    def test_policy_ready_gripper_uses_one_sided_open(self):
+        # #57·#59: 덜 열린 그리퍼(0.618)도 준비 자세 통과. 닫힌 그리퍼는 거부.
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36],
+                                gripper_open_tolerance_rad=.05)
+        q = self.q.copy()
+        q[5] = .618
+        self.assertIsNotNone(self.policy_start(q).started)
+        q[5] = .30
+        with self.assertRaisesRegex(ValueError, 'gripper'):
+            self.policy_start(q)
+
+    def test_ready_tolerance_defaults_to_joint_tolerance(self):
+        self.cfg['real'].pop('ready_tolerance_rad', None)
+        q = self.q.copy()
+        q[2] += .02                                            # joint_tolerance_rad 0.01 초과
+        with self.assertRaisesRegex(ValueError, 'elbow_flex'):
+            self.policy_start(q)
 
     def test_no_ack_or_new_observation_cannot_extend_trial(self):
         trial = self.trial()
@@ -99,10 +171,10 @@ class RobotAdapterTests(unittest.TestCase):
 
     def test_cube_expires_from_pc_reception_watchdog(self):
         # #58: 큐브 관측 나이는 PC가 받은 순간(단조 시계)부터 잰다. 촬영 시각과 PC 시각은 비교하지 않는다.
-        trial = self.trial()
+        self.cfg['real']['occlusion_hold_s'] = 0                   # 가림 유지(#50) 없이 워치독만 본다
+        trial = self.policy_start(self.q)                          # 큐브는 정책 모드에서만 쓴다 (#59)
         trial.receive_cube(json.dumps(dict(self.cube, seq=2, capture_stamp_sec=100.01)))
         self.assertEqual(trial.samples['cube'][1], 100.0)          # 받은 시각 (patch된 monotonic)
-        trial.start()
         for key in ('joints', 'fk'):                               # 팔 관측은 계속 새로 온다고 둔다
             trial.samples[key] = (trial.samples[key][0], 100.3)
         trial.snapshot(100.19)
@@ -111,11 +183,10 @@ class RobotAdapterTests(unittest.TestCase):
 
     def test_clock_offset_between_pc_and_jetson_is_accepted(self):
         # 시계가 몇 초 어긋나도(촬영 시각이 PC보다 앞서거나 한참 뒤여도) 순서만 맞으면 받는다.
-        trial = self.trial()
-        trial.start()
+        trial = self.policy_start(self.q)
         send = lambda **kw: trial.receive_cube(json.dumps(dict(self.cube, **kw)))
         send(seq=2, capture_stamp_sec=103.)                       # PC보다 3 s 앞선 촬영 시각
-        self.assertIsNotNone(trial.output())
+        self.assertIsNotNone(trial.started)
         self.assertEqual((trial.seq, trial.capture), (2, 103.))
         send(seq=3, capture_stamp_sec=103.05)
         self.assertEqual(trial.seq, 3)
@@ -159,8 +230,7 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertIn('cube', trial.samples)
 
     def test_session_switch_does_not_bypass_invalid_or_order_guard(self):
-        trial = self.trial()
-        trial.start()
+        trial = self.policy_start(self.q)
         trial.receive_cube(json.dumps(dict(self.cube, session_id="first", seq=1, capture_stamp_sec=100.05)))
         self.assertIsNotNone(trial.started)
         # 새 세션이어도 촬영 시각은 직전 유효 관측보다 늦어야 한다 (#58 뒤에도 남는 순서 검사).
