@@ -1,11 +1,14 @@
 # 클래스 ID는 아래 목록의 순서(0, 1, 2, ...)이다.
-# 15조는 보라색 큐브만 집으므로 촬영·라벨링·검출 대상도 purple_cube 하나다.
-# 사진마다 박스 1개만 그리면 된다. red_cube·tip은 제어에 쓰지 않아 뺐다
-# (다시 필요하면 이 목록에 추가한 뒤 촬영·학습을 처음부터 다시 한다).
 classes:
+  - name: red_cube
+    point_mode: box_center
+    description: "빨간색 큐브의 전체 Box 중심"
   - name: purple_cube
     point_mode: box_center
     description: "보라색 큐브의 전체 Box 중심"
+  - name: tip
+    point_mode: manual
+    description: "팀이 정한 도구 끝점 또는 EEF. 촬영 전에 기준을 구체적으로 적는다."
 
 camera:
   source: csi
