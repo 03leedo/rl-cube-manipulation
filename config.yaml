@@ -139,7 +139,11 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]
   tool_pitch_rad: null  # 6주차 shoulder_lift + elbow_flex + wrist_flex
   joint_tolerance_rad: null  # 준비 자세와 그리퍼 개방 판정 오차
-  grasp_gripper_range_rad: null  # 큐브를 실제 잡았을 때의 관측 각도 범위
+  # [12/12 실측 기반 잠정값] 실물은 큐브를 물면 0.305~0.313 rad, 빈 닫힘 -0.017 rad.
+  # 시뮬 접촉은 0.03 rad라 같은 각도도 실물이 약 0.28 rad 더 닫혀 있다 (#52). 미끄러짐·벌림 확인 후 곽동헌 확정
+  gripper_open_rad: 0.63          # 시뮬 0.35(접촉 + 0.32)와 같은 여유
+  gripper_closed_rad: 0.20        # 접촉보다 0.11 rad 더 조임(빈 그리퍼는 여기서 멈춰 잡힘 범위 밖)
+  grasp_gripper_range_rad: [0.26, 0.36]  # 큐브를 실제 잡았을 때의 관측 각도 범위
   grasp_xy_tolerance_m: 0.015  # 잡는 중심과 관측된 큐브 중심 사이 거리. 시뮬에서 잡힌 큐브는 고정 jaw 쪽으로 밀려 최대 9.5 mm(세로)·11.1 mm(가로 고정) 떨어져 10 mm에서 15 mm로 올림 (#41). 실측 후 조정
   surface_z_m: null  # base_link 기준 작업면
   top_face_height_calibration: null  # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}

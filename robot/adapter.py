@@ -102,8 +102,10 @@ class Arm:
             raise ValueError('robot is outside ready pose')
 
     def grip_angle(self, opened):
+        # 실물 그리퍼 각도는 시뮬보다 약 0.28 rad 닫힌 쪽이다 (#52). real 값이 있으면 그것을 쓴다.
         key = 'gripper_open_rad' if opened else 'gripper_closed_rad'
-        return self.limit('gripper', _number(self.control[key], key))
+        value = self.real.get(key)
+        return self.limit('gripper', _number(self.control[key] if value is None else value, key))
 
     def manual(self, frame_xyz, q, args, initial):
         delta = vector(args.delta, 3, '--delta')

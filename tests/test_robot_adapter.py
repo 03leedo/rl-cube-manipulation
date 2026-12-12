@@ -35,7 +35,8 @@ class RobotAdapterTests(unittest.TestCase):
                                 observation_timeout_s=.2, manual_step_limit_m=.005,
                                 manual_roll_limit_rad=.05, gripper_frame_to_grasp_center=[0, 0, 0],
                                 wrist_yaw_mapping=[1, 0, 0], surface_z_m=0., tool_pitch_rad=1.,
-                                grasp_gripper_range_rad=[.15, .25])
+                                grasp_gripper_range_rad=[.15, .25],
+                                gripper_open_rad=None, gripper_closed_rad=None)  # control 값 사용
         self.cfg['control'].update(action_scale_xy_m=.002, approach_height_m=.045,
                                    grasp_height_m=.025, transport_height_m=.055, place_height_m=.025,
                                    xy_tolerance_m=.002, z_tolerance_m=.001, gripper_open_rad=.8,
@@ -378,3 +379,14 @@ class RobotAdapterTests(unittest.TestCase):
         self.cfg['real']['occlusion_hold_s'] = -.1
         with self.assertRaisesRegex(ValueError, 'occlusion_hold_s'):
             self.trial()
+
+    def test_real_gripper_angles_override_sim_control_values(self):
+        # #52: 실물 그리퍼는 시뮬보다 약 0.28 rad 닫힌 쪽이라 실물 전용 열림·닫힘을 쓴다.
+        self.cfg['real'].update(gripper_open_rad=.63, gripper_closed_rad=.20, grasp_gripper_range_rad=[.26, .36])
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        self.assertAlmostEqual(arm.grip_angle(True), .63)
+        self.assertAlmostEqual(arm.grip_angle(False), .20)
+        self.cfg['real'].update(gripper_open_rad=.30)          # 잡힘 범위와 겹치면 거부
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            Arm(self.cfg).configure_policy()
