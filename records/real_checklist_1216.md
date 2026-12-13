@@ -30,3 +30,10 @@
 - 준비 자세가 아니어도 시작한다. `ready_warning` 이벤트에 관절별 차이만 남긴다.
 - 그리퍼 상태는 보지 않는다. 큐브를 문 채 시작하는 경우만 막는다.
 - 준비 자세에서 멀수록 첫 이동이 크므로, 가능하면 `go_ready`를 먼저 실행한다.
+
+## 4. 정책 (#56)
+- 기본 정책은 `policies/descend_ftpc_n_s12/policy.zip`이다. 정책이 하강 정렬도 맡는다(규칙 목표점 + 잔차 ±2 mm).
+  `python3 -m robot.control --mode policy --config config.yaml --model policies/descend_ftpc_n_s12/policy.zip --real --record records/policy_01`
+- 이상하면 이전 정책으로 되돌린다. 방법은 `policies/descend_ftpc_n_s12/README.md`의 "되돌리기"를 따른다.
+  - config.yaml control에서 두 줄을 지운다.
+  - `--model policies/policy_final.zip`으로 실행한다.
