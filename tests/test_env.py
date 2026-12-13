@@ -143,9 +143,17 @@ def _stages_seen(env, seed, limit=400):
     return seen, phase_rewards, info
 
 
-def test_default_policy_steps_skip_descend(env):
-    """#56: 기본 설정에서는 하강이 규칙 구간이라 정책 관측으로 돌려주지 않는다."""
-    seen, _, info = _stages_seen(env, seed=3)
+def test_default_policy_steps_skip_descend():
+    """#56: policy_phases가 없으면(기본 접근·운반) 하강이 규칙 구간이라 정책 관측으로 돌려주지 않는다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"].pop("policy_phases", None)
+    cfg["control"].pop("descend_residual_scale_m", None)
+    e = PickPlaceEnv(config=cfg)
+    try:
+        seen, _, info = _stages_seen(e, seed=3)
+    finally:
+        e.close()
     assert "ALIGN_DESCEND" not in seen[:-1]
     assert info["success"]
 

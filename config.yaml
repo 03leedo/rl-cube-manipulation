@@ -80,6 +80,10 @@ control:  # 곽동헌: 주기 시작안, 나머지 값은 실측 후 확정
   hold_clear_back_m: 0.06
   gripper_open_rad: 0.35            # 기울이면 벌린 움직이는 jaw가 아래로 처져 작업면·큐브에 닿는다. 0.6 → 0.35 (#48). 실물 벌림 각도와 확인
   gripper_closed_rad: 0.0           # 시뮬 잠정값 (-0.1이면 최대 토크로 jaw가 큐브를 파고들어 튕겨 나감, #5)
+  # 정책이 맡는 단계 (#56). 하강 정렬은 규칙 목표점 + 정책 잔차 ±2 mm(행동 0이면 규칙 하강과 같다).
+  # 현재 정책(policies/policy_final.zip)으로 되돌리려면 이 두 줄을 지우고 real.model_path·policy_config_path를 되돌린다.
+  policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
+  descend_residual_scale_m: 0.002
 training:  # 이도헌: 두 variant에 동일 적용할 시작안
   algorithm: SAC
   policy: MlpPolicy
@@ -128,8 +132,8 @@ vision:  # 박한별: Jetson 모델·보정·검출 설정
   confidence_threshold: null
   observation_topic: /g15/cube_observation
 real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
-  model_path: policies/policy_final.zip
-  policy_config_path: policies/config_resolved.yaml
+  model_path: policies/descend_ftpc_n_s12/policy.zip  # #56 새 정책. 이전: policies/policy_final.zip
+  policy_config_path: policies/descend_ftpc_n_s12/config_resolved.yaml  # 이전: policies/config_resolved.yaml
   observation_timeout_s: 0.2  # 새 관측 없이 버티는 한도(초, 워치독). 큐브도 PC가 받은 순간부터 잰다 → 시계 동기화 불필요 (#58). 12/12 Jetson 지연 p95 84 ms·최대 104 ms → 0.2 예정
   # 운반(TRANSPORT) 외 단계에서 비전이 큐브를 놓쳐도(valid false) 마지막 유효 관측을 이만큼 더 쓴다(초).
   # 0이면 기존처럼 무효 한 번에 멈춘다. 시뮬 탑뷰 가림 측정에서 접근 중 가림이 최대 2.15 s (#50)
