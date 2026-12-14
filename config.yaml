@@ -136,8 +136,9 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   occlusion_hold_s: 2.5
   # 12/12 준비 경로 후보 (손목 200, 0, 95 mm). 마지막 값은 기록용. 이동 중 열린 그리퍼는 그대로 유지.
   ready_joint_positions_rad: [-0.050621366, -1.072252571, 0.852893318, 1.219514726, 1.507903114, 0.630466104]
-  gripper_frame_to_grasp_center: null  # gripperframe 기준 잡는 중심 [x,y,z] m
-  wrist_yaw_mapping: null  # gripperframe에서 측정한 잡는 방향의 축 [x,y,z]
+  # 모델 기반 초기값. G15 실측 전에는 파지 중심과 집게 방향을 현장에서 대조한다.
+  gripper_frame_to_grasp_center: [-0.0165, 0.0, -0.010]  # model.grasp_center_offset_m을 6주차 FK 좌표계로 변환 [-z, y, x] (m)
+  wrist_yaw_mapping: [-1.0, 0.0, 0.0]  # 고정 집게에서 움직이는 집게로 향하는 로컬 축
   tool_pitch_rad: 0.9599310885968813  # 정책 학습의 model.ik.fixed_joint_pitch_rad와 동일
   joint_tolerance_rad: 0.01  # 준비 경로 추종 오차
   ready_tolerance_rad: 0.05  # 정책 시작 시 팔 5축의 준비 자세 오차
@@ -148,7 +149,7 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   gripper_closed_rad: 0.20        # 접촉보다 0.11 rad 더 조임(빈 그리퍼는 여기서 멈춰 잡힘 범위 밖)
   grasp_gripper_range_rad: [0.26, 0.36]  # 큐브를 실제 잡았을 때의 관측 각도 범위
   grasp_xy_tolerance_m: 0.015  # 잡는 중심과 관측된 큐브 중심 사이 거리. 시뮬에서 잡힌 큐브는 고정 jaw 쪽으로 밀려 최대 9.5 mm(세로)·11.1 mm(가로 고정) 떨어져 10 mm에서 15 mm로 올림 (#41). 실측 후 조정
-  surface_z_m: null  # base_link 기준 작업면
+  surface_z_m: -0.0048495945  # 11·12주차 task.surface_z_m, base_link 기준 작업면 공칭 높이 (m)
   # 수직 카메라 면적 보정 {table_area_px2, raised_area_px2, raise_m}. 12/12 실측에서 25 mm 들어도 면적 범위가 겹쳐 null로 둔다.
   # null이면 잡지 않은 큐브는 작업면에 놓였다고 보고, 잡은 뒤 높이는 그리퍼에서 얻는다 (#53)
   top_face_height_calibration: null

@@ -431,6 +431,8 @@ python3 -m robot.control --mode manual --config config.yaml --dry-run \
 
 실측값은 PC 실행기가 읽는 [config.yaml](config.yaml)에 입력한다. 길이는 m, 각도는 rad, 시간은 s다. 저장한 설정은 실행기를 다시 띄울 때 읽힌다.
 
+**실물 시험 전 확인** — 파지 중심 오프셋, 손목 방향 축, 작업면 높이에는 [수업자료와 시뮬레이션에서 가져온 초기값](records/g15_hold_ready.md#수업자료와-시뮬레이션에서-가져온-초기값)이 들어 있다. 세 항목이 채워져 있어 정책의 설정 검사를 통과할 수 있다. 실제 장비의 파지 중심·집게 방향·작업면을 별도로 대조한다.
+
 | 무엇을 측정하나 | 설정 키 | 판정에 쓰이는 방식 |
 |---|---|---|
 | 빈 그리퍼 준비 자세와 편차 | `real.ready_joint_positions_rad`, `real.ready_tolerance_rad`, `real.joint_tolerance_rad` | 앞 5개는 팔 관절이다. 일반 정책 시작 오차는 0.05 rad, 준비 경로 추종 오차는 0.01 rad로 설정했다. 여섯째 값은 기록용이다. |

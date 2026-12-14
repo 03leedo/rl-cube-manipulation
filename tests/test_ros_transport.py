@@ -2,6 +2,7 @@
 from collections import defaultdict
 import importlib
 import json
+import math
 import sys
 from types import SimpleNamespace as Msg
 import unittest
@@ -10,8 +11,9 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from robot.adapter import JOINTS, PACKAGE, read_yaml
+from robot.adapter import JOINTS, PACKAGE, bottom_inside, read_yaml
 from robot.runner import run
+from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import heading
 from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
 from tests.fake_arm import ROOT, VirtualSTS
 
@@ -27,8 +29,61 @@ class Joints:
         self.header = Msg()
 
 
+class VirtualCube:
+    """Ideal contact and release driven by measured ticks, independent of trial phase."""
+    def __init__(self, cfg, contact_rad):
+        log = ROOT / 'records/hold_ece3_l72/policy_check.json'
+        placement = json.loads(log.read_text(encoding='utf-8'))['placement']
+        self.xy = np.array([placement['x_m'], placement['y_m']])
+        self.yaw = placement['yaw_rad']
+        self.contact_rad = contact_rad
+        self.surface = cfg['model']['surface_z_m']
+        self.bottom = self.surface
+        self.max_lift = 0.
+        self.attached = False
+        self.cfg = cfg
+
+    def follow(self, sim):
+        q = sim.bus.read_positions()
+        if self.contact_rad is None or q[5] > self.contact_rad:
+            self.attached = False
+            self.bottom = self.surface
+            return
+        frame = forward_matrix(q[:5])
+        rotation = frame[:3, :3]
+        # Use the simulation geometry to check the actual adapter transform.
+        x, y, z = self.cfg['model']['grasp_center_offset_m']
+        centre = frame[:3, 3] + rotation @ [-z, y, x]
+        angle = heading(rotation, [-1., 0., 0.])
+        if not self.attached:
+            control = self.cfg['control']
+            if (math.dist(centre[:2], self.xy) > control['xy_tolerance_m']
+                    or abs(centre[2] - control['grasp_height_m']) > control['z_tolerance_m']
+                    or abs(math.remainder(angle - self.yaw, math.pi / 2)) > control['yaw_tolerance_rad']):
+                return
+            self.attached = True
+            self.delta = self.xy - centre[:2]
+            self.grasp_z = centre[2]
+            self.initial_yaw = self.yaw
+            self.initial_angle = angle
+        # Obstruction limits measured closure only. Leave the commanded tick intact.
+        sim.reg[6][56] = sim.bus.rad_to_tick('gripper', self.contact_rad)
+        turn = angle - self.initial_angle
+        c, s = math.cos(turn), math.sin(turn)
+        self.xy = centre[:2] + np.array([[c, -s], [s, c]]) @ self.delta
+        self.yaw = self.initial_yaw + turn
+        lift = max(0., centre[2] - self.grasp_z)
+        self.bottom = self.surface + lift
+        self.max_lift = max(self.max_lift, lift)
+
+    def capture(self, seq, stamp):
+        return json.dumps(dict(seq=seq, capture_stamp_sec=stamp, frame_id='base_link',
+                               valid=True, confidence=.9, x_m=self.xy[0], y_m=self.xy[1],
+                               yaw_rad=self.yaw))
+
+
 class TransportTests(unittest.TestCase):
-    def exercise(self, real, mode='manual'):
+    def exercise(self, real, mode='manual', *, contact_rad=None, auto_enable=True):
         listeners, messages = defaultdict(list), defaultdict(list)
         services, timers = {}, defaultdict(list)
         emitted = []
@@ -74,15 +129,11 @@ class TransportTests(unittest.TestCase):
                 pass
 
         q = [0., -.5, .9, .6, 0., .8]
-        args = Msg(mode=mode, config=ROOT / 'config.yaml', real=real, record=None,
-                   model=ROOT / 'policies/policy_final.zip', prepare_first=mode == 'policy',
+        config = ROOT / 'config.yaml'
+        cfg = read_yaml(config)
+        args = Msg(mode=mode, config=config, real=real, record=None,
+                   model=ROOT / cfg['real']['model_path'], prepare_first=mode == 'policy',
                    delta=(.002, 0, 0), roll_delta=0, grip='hold')
-        cfg = read_yaml(args.config)
-        if mode == 'policy':
-            # Only the virtual policy rehearsal uses unmeasured model estimates.
-            draft = read_yaml(ROOT / 'config_real_draft.yaml')['real']
-            for key in ('gripper_frame_to_grasp_center', 'wrist_yaw_mapping', 'surface_z_m'):
-                cfg['real'][key] = draft[key]
 
         def replay(node, ik):
             nonlocal elapsed_ms
@@ -104,15 +155,18 @@ class TransportTests(unittest.TestCase):
             assert result.success, result.message
             events = []
             ready_ms = None
-            for elapsed_ms in range(30, 30000, 10):
+            cube = VirtualCube(cfg, contact_rad) if args.prepare_first else None
+            frames = {}
+            first_target = None
+            for elapsed_ms in range(30, int(cfg['task']['time_limit_s'] * 1000) + 30, 10):
                 if elapsed_ms % 20 == 0:
                     driver._read_and_publish_state()
-                if ready_ms is not None and elapsed_ms == ready_ms + 80:
-                    # The first valid cube is only delivered after arrival.
-                    packet = dict(seq=1, capture_stamp_sec=12 + elapsed_ms / 1000 - .04,
-                                  frame_id='base_link', valid=True, confidence=.9,
-                                  x_m=.32852, y_m=-.00235, yaw_rad=-.13271)
-                    listeners['/g15/cube_observation'][0](Msg(data=json.dumps(packet)))
+                if ready_ms is not None and (elapsed_ms - ready_ms) % 50 == 0:
+                    # 20 Hz camera, 12/12 Jetson p95 latency rounded up to a 10 ms tick.
+                    seq = (elapsed_ms - ready_ms) // 50
+                    frames[elapsed_ms + 90] = cube.capture(seq, 12 + elapsed_ms / 1000)
+                if elapsed_ms in frames:
+                    listeners['/g15/cube_observation'][0](Msg(data=frames.pop(elapsed_ms)))
                 if elapsed_ms % 50 == 0:
                     step()
                 if elapsed_ms % 40 == 0:
@@ -121,30 +175,30 @@ class TransportTests(unittest.TestCase):
                     ik._tick()
                 driver._control_step()
                 sim.follow()
+                if ready_ms is not None:
+                    cube.follow(sim)
                 for msg in messages['/g15/status'][len(events):]:
                     event = json.loads(msg.data)
                     events.append(event)
                     if event['event'] == 'ready_reached':
                         ready_ms = elapsed_ms
+                    if event['event'] == 'published' and ready_ms is not None and first_target is None:
+                        assert events[-2]['event'] == 'step'
+                        first_target = messages['/joint_targets'][-1].position
+                        assert driver._target == first_target
+                        assert sim.reg[6][42] == sim.bus.rad_to_tick('gripper', first_target[5])
                 if ready_ms is None or elapsed_ms <= ready_ms:
                     assert sim.reg[6][42] == initial[6]  # no extra gripper motion
-                if events[-1]['event'] == 'finished' or (
-                        events[-1]['event'] == 'published' and events[-2]['event'] == 'step'):
+                if events[-1]['event'] == 'finished':
                     break
             assert events[0]['points'] == 151
             assert len(messages['/joint_targets']) >= 151, (events[-3:], emitted[-3:])
             assert all(json.loads(m.data)['ok'] for m in messages['/g15/ik_status'])
             assert not messages['/safety/torque_enable']
             if args.prepare_first:
-                assert ready_ms and elapsed_ms >= ready_ms + 80, events[-3:]
-                assert [e['event'] for e in events if e['event'] != 'published'][-3:] == [
-                    'ready_reached', 'policy_started', 'step'], events[-3:]
-                action = next(e for e in events if e['event'] == 'step')
-                assert action['phase'] == 'APPROACH' and np.linalg.norm(action['action_xy']) > 0
-                assert events[-1]['event'] == 'published'
-                assert messages['/joint_targets'][-1].position[5] == .63
-                assert sim.reg[6][42] == sim.bus.rad_to_tick('gripper', .63)
-                assert driver._target == messages['/joint_targets'][-1].position
+                assert first_target is not None, (events[-3:], emitted[-3:])
+                assert first_target[5] == cfg['real']['gripper_open_rad']
+                self.check_policy_replay(cfg, events, cube)
             else:
                 assert not listeners['/g15/cube_observation']
                 assert events[-1]['reason'] == 'ready_reached' and events[-1]['success'], events[-1]
@@ -213,7 +267,7 @@ class TransportTests(unittest.TestCase):
         }
         with pytest.MonkeyPatch.context() as monkeypatch:
             if mode != 'manual':
-                sim = VirtualSTS(monkeypatch)
+                sim = VirtualSTS(monkeypatch, auto_enable=auto_enable)
             # Restore ROS imports only. Unloading SAC's native dependencies
             # (notably cv2) after a run breaks subsequent tests in this process.
             for name, module in modules.items():
@@ -224,12 +278,42 @@ class TransportTests(unittest.TestCase):
                 monkeypatch.delitem(sys.modules, f'{package.__name__}.{node}', raising=False)
                 monkeypatch.delattr(package, node, raising=False)
             try:
-                with patch('robot.runner.read_yaml', return_value=cfg):
-                    run(args)
+                run(args)
             finally:
                 for node in nodes:
                     sys.modules.pop(f'{package.__name__}.{node}', None)
                     vars(package).pop(node, None)
+
+    @staticmethod
+    def check_policy_replay(cfg, events, cube):
+        sequence = [e for e in events if e['event'] != 'published']
+        assert [e['event'] for e in sequence[:5]] == [
+            'ready_plan', 'started', 'ready_reached', 'policy_started', 'step']
+        # The first post-arrival image needs one frame period plus delivery time.
+        assert sequence[3]['monotonic_s'] - sequence[2]['monotonic_s'] >= .14 - 1e-9
+        steps = [e for e in sequence if e['event'] == 'step']
+        phases = list(dict.fromkeys(e['phase'] for e in steps))
+        end = events[-1]
+        assert end['event'] == 'finished', events[-3:]
+        print(f"contact={cube.contact_rad} ready={sequence[2]['monotonic_s']:.2f}s "
+              f"elapsed={end['elapsed_s']:.2f}s result={end['reason']} "
+              f"lift={cube.max_lift * 1000:.1f}mm xy_mm={np.round(cube.xy * 1000, 2)} "
+              f"phases={phases}")
+        assert not cube.attached and cube.bottom == cube.surface
+        if cube.contact_rad is None:
+            assert not end['success'] and end['reason'] == 'phase_timeout:CLOSE'
+            assert phases == ['APPROACH', 'ALIGN_DESCEND', 'CLOSE']
+            assert cube.max_lift == 0
+            return
+        assert end['success'], events[-3:]
+        assert end['elapsed_s'] <= cfg['task']['time_limit_s']
+        assert phases == cfg['observation']['stage_order']
+        retreat = next(e for e in steps if e['phase'] == 'RETREAT')
+        assert end['monotonic_s'] - retreat['monotonic_s'] >= cfg['task']['hold_time_s'] - 1e-9
+        for phase in ('APPROACH', 'TRANSPORT'):
+            assert any(np.linalg.norm(e['action_xy']) > 0 for e in steps if e['phase'] == phase)
+        assert cube.max_lift >= cfg['task']['lift_min_height_m']
+        assert bottom_inside(cube.xy, cube.yaw, cfg['task'])
 
     def test_dry_run_has_no_motor_publishers(self):
         self.exercise(False)
@@ -241,4 +325,10 @@ class TransportTests(unittest.TestCase):
         self.exercise(True, mode='ready')
 
     def test_logged_pose_through_ready_to_deployed_sac(self):
-        self.exercise(True, mode='policy')
+        # Three manual contact measurements from records/g15_arm_measurements_20261212.md.
+        for contact, auto in ((.312932, True), (.309864, False), (.305262, True)):
+            with self.subTest(contact=contact, auto_enable=auto):
+                self.exercise(True, mode='policy', contact_rad=contact, auto_enable=auto)
+
+    def test_policy_cannot_lift_without_contact(self):
+        self.exercise(True, mode='policy', contact_rad=None)

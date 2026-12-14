@@ -142,9 +142,6 @@ class ReadyTest(unittest.TestCase):
         self.assertIsNone(self.t.output())
 
     def policy_trial(self, real=True):
-        self.cfg['real'].update(gripper_frame_to_grasp_center=[-.0165,0,-.01],
-                                wrist_yaw_mapping=[-1,0,0], surface_z_m=-.00485,
-                                tool_pitch_rad=.96, grasp_gripper_range_rad=[.26,.36])
         args = SimpleNamespace(mode='policy', prepare_first=True, real=real,
                                config='config.yaml', model='unused')
         with patch('robot.runner.load_policy') as loader:
