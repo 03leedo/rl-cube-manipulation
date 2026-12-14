@@ -482,7 +482,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
+    mode.add_argument('--check-start', action='store_true',
+                      help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
     args = parser.parse_args()
+    if args.check_start and (args.mode != 'policy' or args.prepare_first):
+        parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':
         parser.error('--prepare-first requires --mode policy')
     if args.ready_pose and args.mode == 'manual':

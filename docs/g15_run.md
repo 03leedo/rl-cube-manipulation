@@ -1,260 +1,342 @@
 # G15 실물 로봇팔 실행 순서
 
-Jetson에서 카메라·모터·FK·IK를 실행하고 Ubuntu 실습 PC에서 SAC 정책을 실행한다. 이 안내서에서는 [팀원 PR #62](https://github.com/03leedo/rl-cube-manipulation/pull/62)의 모델을 선택한다. 기존 정책도 같은 절차로 실행할 수 있다. **실물 동작은 아직 검증하지 않았다.** 한 블록씩 실행하고 다음 단계의 확인 조건을 읽는다.
+Jetson과 Ubuntu 실습 PC에서 **새 Bash 터미널**을 연 상태를 기준으로 한다. 두 장치는 같은 ROS 2 네트워크를 사용한다. 수업용 ROS와 Jetson의 7주차 카메라 환경은 설치되어 있어야 한다. Windows PowerShell에서 실행하는 명령은 없다.
 
-| 터미널 | 역할 |
-|---|---|
-| Jetson J1, J2, J3 | 드라이버, FK, IK |
-| Jetson J4, J5 | 카메라, 큐브 관측 |
-| Jetson J6 | 토크 요청 및 해제 |
-| 실습 PC P1 | 준비 자세 측정, 미리보기, 준비 또는 정책 실행기 중 하나 |
-| 실습 PC P2, P3 | 시작·정지 서비스, 상태 확인 |
+**처음에는 1~6절 순서대로 진행한다.** 한 번에 한 블록만 입력하고 다음 확인 조건을 읽는다. J1~J5는 실행 상태로 두고, J6은 토크 요청과 해제에 사용한다. PC에서는 P1 실행기, P2 시작·정지, P3 상태 표시를 사용한다. 장치 이름이 바뀔 때만 다른 컴퓨터로 이동한다.
 
-## 0. 같은 소스 준비
+실물에서 검증하기 전이다. 작업 반경과 작업면을 확인하고 비상정지 수단을 확보한다. 드라이버 시작과 종료, 토크 해제 시 팔이 내려올 수 있어 팔을 지지한다. **[중단과 해제 명령](#6-중단과-토크-해제)을 먼저 확인한다.** 가상 시험과 달리 실물에서는 모터 동작, 기계적 간섭, 통신 지연을 직접 확인해야 한다.
 
-현재 브랜치는 로컬 전용이다. PC와 Jetson에 같은 버전의 코드를 준비한다. 수업 환경이 이미 구성된 경우 아래 모든 터미널의 프로젝트 경로를 실제 경로로 맞춘다. 기본 경로는 `~/term_project_wen`이다. 설치는 [실습 안내서](../practice.md)의 1절을 참고한다.
+## 1. 두 장비에 같은 코드 준비
 
-선택 사항으로 Windows 저장소 루트의 PowerShell에서 커밋한 코드를 압축할 수 있다. GitHub에 올리지 않고 두 장치의 별도 빈 폴더에 같은 사본을 배치할 때 사용한다. 장비별 보정값은 따로 보존한다.
+### 1-1. Jetson과 PC에서 각각 한 번
 
-```powershell
-git log -1 --oneline
-git -c core.autocrlf=false archive --format=tar.gz --output="$env:USERPROFILE\Downloads\g15-$(git rev-parse --short HEAD).tar.gz" HEAD
-```
-
-## 1. 매 터미널의 공통 환경
-
-**Jetson J1~J6**에서 각각 실행한다.
+기존 `~/term_project_wen`에 남은 현장 자료와 빌드 결과를 보존하기 위해 별도 경로 `~/g15-run`을 사용한다. 이미 같은 브랜치를 이 경로에 받았다면 바로 다음 블록으로 이동한다.
 
 ```bash
-cd ~/term_project_wen
-source ~/ros2_base/install/setup.bash
-export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+cd ~
+git clone --single-branch --branch codex/g15-hold-and-ready \
+  https://github.com/03leedo/rl-cube-manipulation.git "$HOME/g15-run"
 ```
 
-**실습 PC P1~P3**에서 각각 실행한다. PC의 가상환경은 ROS 2 Humble의 Python 패키지를 불러올 수 있어야 한다.
+두 장비에서 아래를 실행한다. 출력된 브랜치가 `codex/g15-hold-and-ready`이며 마지막 커밋이 양쪽에서 같아야 한다. 기존 사본에 로컬 수정이 있으면 보존한 후 차이를 확인한다. 업데이트는 해당 브랜치의 변경 없는 사본에서만 `git pull --ff-only`로 수행한다.
 
 ```bash
-cd ~/term_project_wen
-source /opt/ros/humble/setup.bash
-source .venv/bin/activate
-export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-python3 -c 'import rclpy, torch, stable_baselines3, mujoco, yaml'
+cd ~/g15-run && git status --short --branch && git log -1 --oneline
 ```
 
-**PC P1**에서 정책을 선택한다. 이후 P1에서 실행기를 교체할 때 이 터미널을 유지한다. 새 터미널이면 공통 환경과 이 블록을 다시 적용한다.
+### 1-2. Jetson 빌드 터미널
+
+소스를 새로 받거나 변경한 뒤 한 번씩 실행한다. 카메라용 가상환경을 켜지 않은 새 터미널에서 시작한다.
 
 ```bash
-MODEL=policies/descend_ftpc_n_s12/policy.zip
-READY_ARGS=()
-test -s "$MODEL" && test -s "$(dirname "$MODEL")/config_resolved.yaml" && echo "모델 확인 $MODEL"
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+command -v ros2 && command -v colcon &&
+python3 -c 'import rclpy, scservo_sdk, vassar_feetech_servo_sdk, yaml, numpy; from importlib.metadata import version; print("servo SDK", version("vassar-feetech-servo-sdk"))' &&
+test -r /dev/ttyACM0 && test -w /dev/ttyACM0 && echo '모터 포트 접근 가능'
 ```
 
-- #62는 접근·하강 정렬·운반에서 SAC를 사용한다. 하강 XY는 기준점에서 축별 최대 ±2 mm를 보정한다.
-- 기존 정책을 사용하려면 P1에서 `MODEL=policies/policy_final.zip`으로 바꾼다. 이 경우 접근·운반에 SAC를 사용한다.
-- 선택한 파일의 경로에 맞춰 [config.yaml](../config.yaml)의 `real.policy_control_overrides`가 적용된다. 모델 이름이나 폴더를 바꾸지 않는다. 실행기가 모델 옆 학습 설정과 대조한다. `policy config mismatch`가 발생하면 파일 조합을 확인한다.
-
-장비 없이 먼저 점검하려면 P1에서 다음을 실행한다. 첫 줄은 실제 정책 두 개의 MuJoCo 비교이며 두 번째 줄은 가상 서보 시험이다. ROS 토픽으로 명령을 발행하지 않는다.
+SDK 시험 버전은 1.5.0이다. 포트 접근 메시지가 나오지 않으면 장치 경로와 권한을 확인한다. `/dev/ttyACM0`를 쓰는 다른 드라이버나 단독 시험은 종료한다. 아래 빌드가 모두 성공해야 한다.
 
 ```bash
-python3 -m scripts.compare_g15_policies --seeds 0 1 2 3 4 5 6 7 8 9
-python3 -m pytest -q -s tests/test_arm_hold.py tests/test_ready_pose.py tests/test_ready.py tests/test_ros_transport.py tests/test_robot_adapter.py
+(cd ros2_ws && colcon build --base-paths src --packages-select week06_ee_control) &&
+(cd vision && source ~/week7/.venv/bin/activate &&
+ colcon build --base-paths week07_vision_control --packages-select week07_vision_control) &&
+source ros2_ws/install/setup.bash &&
+share=$(ros2 pkg prefix --share week06_ee_control) &&
+echo "$share" &&
+cmp ros2_ws/src/week06_ee_control/config/joints.yaml "$share/config/joints.yaml" &&
+ros2 pkg executables week06_ee_control &&
+echo '팔 제어 패키지와 관절 설정 확인 완료'
 ```
 
-## 2. Jetson에서 빌드 및 노드 실행
-
-소스를 바꾼 뒤 J1에서 한 번 빌드한다. 두 빌드가 성공하고 설치본의 관절 설정이 일치하는지 확인한다.
+출력 경로가 `g15-run/ros2_ws/install` 아래이며 `arm_driver`, `fk_solver`, `ik_solver`가 모두 표시되는지 확인한다. 이어서 같은 빌드 터미널에서 비전 환경을 확인한다.
 
 ```bash
-python3 -c 'import rclpy, scservo_sdk, vassar_feetech_servo_sdk'
-test -r /dev/ttyACM0 && test -w /dev/ttyACM0 && echo '모터 포트 권한 확인'
-(cd ros2_ws && colcon build --symlink-install --packages-select week06_ee_control)
-(cd vision && source ~/week7/.venv/bin/activate && colcon build --base-paths week07_vision_control --symlink-install --packages-select week07_vision_control)
-source ros2_ws/install/setup.bash
-share=$(ros2 pkg prefix --share week06_ee_control) && echo "$share" && cmp ros2_ws/src/week06_ee_control/config/joints.yaml "$share/config/joints.yaml" && echo '관절 설정 일치'
+source vision/install/setup.bash &&
+source ~/week7/.venv/bin/activate &&
+python3 -c 'import cv2, rclpy, torch, torchvision, ultralytics; from cv_bridge import CvBridge; from perception.calibration import load_calibration; from week07_vision_control.vision_common import load_config, load_model; assert torch.cuda.is_available(); torchvision.ops.nms(torch.zeros((1,4),device="cuda"),torch.ones(1,device="cuda"),0.5); load_calibration("calibration.yaml"); c=load_config("vision/week07_vision_control/config/vision.yaml"); load_model("vision/week07_vision_control/models/vision_pose_best.pt",c); print("비전 설정 확인 완료", c.names)'
 ```
 
-**J1 드라이버** — 시작 시 토크가 해제된다. 팔이 내려오지 않게 지지한 상태에서 실행한다. 해당 장비의 모터 포트는 이 드라이버만 사용한다.
+`purple_cube`가 포함되어야 한다. 저장소의 보정 파일은 12월 12일 장비 배치용이다. 검사는 형식만 확인한다. 현장 배치가 달라졌다면 [보정 절차](../practice.md#3-큐브-한-개의-좌표를-pc까지-보내기)를 `~/g15-run` 경로에 맞춰 진행하고 J5에 실제 보정 파일을 지정한다. 설치가 필요한 경우 [실습 안내서 1.4절](../practice.md)을 참고한다. 카메라 모델을 다시 학습할 필요는 없다. 이 터미널은 닫아도 된다.
+
+### 1-3. PC 가상환경 준비
+
+`~/term_project_wen/.venv` 또는 `~/g15-run/.venv`에 수업용 정책 환경이 이미 있으면 2절로 이동한다. 두 경로에 모두 없을 때만 PC의 새 터미널에서 실행한다.
 
 ```bash
-source ros2_ws/install/setup.bash
+cd ~/g15-run &&
+source /opt/ros/humble/setup.bash &&
+python3.10 -m venv --system-site-packages .venv &&
+source .venv/bin/activate &&
+python3 -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu &&
+python3 -m pip install -r requirements.txt
+```
+
+## 2. Jetson 노드 시작
+
+위에서 빌드한 터미널과 별도로 다음 J1~J6을 순서대로 연다. 각 블록에 필요한 환경 설정을 넣었다. `source` 또는 `cd`가 실패하면 해당 터미널에서 원인을 먼저 해결한다.
+
+### J1 · 드라이버
+
+팔을 지지한 상태에서 실행한다. [Vassar SDK의 연결 함수](https://github.com/vassar-robotics/feetech-servo-sdk/blob/main/vassar_feetech_servo_sdk/controller.py#L125-L145)는 Phase가 0이 아닌 서보에 0 설정을 시도한다. 이 절차는 [기존 G15 장비](../records/hold_ece3_l72/after_open.log)처럼 6축 모두 Phase가 이미 0인 구성을 전제로 한다.
+
+```bash
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+source ros2_ws/install/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 run week06_ee_control arm_driver
 ```
 
-J1에 `Servo torque disabled on startup`이 나오고 관절 읽기 오류가 없어야 한다.
+`Servo torque disabled on startup`과 6축 `STS` 로그를 확인한다. 위치 읽기 오류, 설정 변경, 토크 해제 확인 실패가 있으면 중지한다. 이 시점에는 토크를 요청하지 않는다.
 
-**J2 순기구학**
+### J2 · 순기구학
 
 ```bash
-source ros2_ws/install/setup.bash
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+source ros2_ws/install/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 run week06_ee_control fk_solver
 ```
 
-**J3 역기구학**
+### J3 · 역기구학
 
 ```bash
-source ros2_ws/install/setup.bash
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+source ros2_ws/install/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 run week06_ee_control ik_solver
 ```
 
-**J4 카메라**
+### J4 · 카메라
 
 ```bash
-source vision/install/setup.bash
-source ~/week7/.venv/bin/activate
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+source vision/install/setup.bash &&
+source ~/week7/.venv/bin/activate &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 python3 -m week07_vision_control.top_camera_publisher --ros-args \
   -p config_path:="$PWD/vision/week07_vision_control/config/vision.yaml"
 ```
 
-**J5 보라색 큐브 관측** — 카메라와 작업판 위치가 달라졌다면 [보정 절차](../practice.md#3-큐브-한-개의-좌표를-pc까지-보내기)를 먼저 수행한다.
+`Publishing Topcam on /top_cam (640x480, bgr8)`과 카메라 읽기 오류가 없는지 확인한다.
+
+### J5 · 보라색 큐브 관측
 
 ```bash
-source vision/install/setup.bash
-source ~/week7/.venv/bin/activate
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+source vision/install/setup.bash &&
+source ~/week7/.venv/bin/activate &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 ```
 
-**PC P2 수신 확인** — 관절 6개, `base_link` 좌표, 실제 위치와 일치하는 `"valid": true` 큐브를 확인한다. 큐브를 가렸다가 다시 보이게 한 뒤 세 번째 명령을 반복해서 관측이 갱신되는지 확인한다. 준비 이동만 점검하면 J4·J5와 세 번째 명령을 생략할 수 있다.
+큐브가 그리퍼에 가려지지 않도록 놓는다. 첫 추론이 끝나고 실제 위치와 맞는 새 관측이 연속으로 수신된 뒤 점검한다.
+
+### J6 · 토크 요청용 터미널 준비
 
 ```bash
-ros2 topic echo /joint_states --once
-ros2 topic echo /ee_pose --once
-ros2 topic echo /g15/cube_observation --once
+cd ~/g15-run &&
+source ~/ros2_base/install/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
+ros2 topic info /safety/torque_enable
 ```
 
-**PC P3 상태 관찰** — P1 실행기가 올라오면 상태를 볼 수 있다. P2와 J6는 언제든 중단할 수 있도록 남겨 둔다.
+구독자 1개와 발행자 0개를 확인한다. 이 터미널은 4절과 6절에서 다시 사용한다.
+
+## 3. PC 연결과 토크 전 점검
+
+### P1 · 정책 환경과 모델 선택
 
 ```bash
+cd ~/g15-run &&
+source /opt/ros/humble/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
+{ if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source ~/term_project_wen/.venv/bin/activate; fi; } &&
+python3 -c 'import sys, rclpy, torch, stable_baselines3, mujoco, yaml; from std_srvs.srv import Trigger; print(sys.executable)' &&
+MODEL=policies/descend_ftpc_n_s12/policy.zip &&
+READY_ARGS=() &&
+test -s "$MODEL" && test -s "$(dirname "$MODEL")/config_resolved.yaml" && echo "정책 확인 $MODEL"
+```
+
+아래 명령은 모두 이 P1 터미널에서 실행한다. P1을 닫았다면 이 블록을 다시 실행하고 선택한 준비 자세 파일도 다시 지정한다. 기본 예시는 [#62](https://github.com/03leedo/rl-cube-manipulation/pull/62)의 접근·하강 정렬·운반 정책이다. 기존 모델은 `MODEL=policies/policy_final.zip`으로 선택할 수 있다. 모델을 바꾸면 사전 점검부터 다시 한다.
+
+### P2 · 관측 확인과 시작·중지 서비스
+
+```bash
+cd ~/g15-run &&
+source /opt/ros/humble/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
+timeout 10s ros2 topic echo /joint_states --once &&
+timeout 10s ros2 topic echo /ee_pose --once &&
+timeout 10s ros2 topic echo /g15/cube_observation --once
+```
+
+6개 관절, `base_link` 손목 좌표, `"valid": true`인 큐브 좌표를 순서대로 확인한다. X와 Y는 m 단위다. 큐브를 옮겼을 때 방향과 이동량이 실제와 맞는지 마지막 명령을 반복해 확인한다. 출력이 없으면 J1~J5 로그와 양쪽 네트워크·ROS 도메인을 확인한다. P2는 서비스 호출용으로 남겨 둔다.
+
+### P3 · 실행 상태 관찰
+
+```bash
+cd ~/g15-run &&
+source /opt/ros/humble/setup.bash &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 topic echo /g15/status std_msgs/msg/String
 ```
 
-## 3. 준비 자세 기록과 경로 미리보기
+P1의 실행기가 상태를 발행하기 전에는 출력이 없을 수 있다. 짧은 점검 결과는 P1에서도 확인할 수 있다.
 
-P1에서 팔이 지지된 채 움직이지 않고 그리퍼가 비어 열린 상태인지 확인한다. 첫 명령은 읽기 전용이다. 6개 관절의 평균, 손목 위치, 기울기, 기존 목표 대비 5개 팔 관절 차이를 출력한다.
+### P1 · 준비 자세 확인
+
+팔을 지지하고 그리퍼가 비어 열린 상태에서 실행한다. 현재 관절각, 손목 위치, 기울기, 설정 대비 차이를 표시한다. 준비 자세와의 차이가 있어도 준비 이동 경로를 계산할 수 있다. 움직이거나 관절 한계·작업 범위를 벗어난 경우에는 진행하지 않는다.
 
 ```bash
 python3 -m robot.ready_pose --config config.yaml --seconds 2
 ```
 
-**선택 사항** — 현장에서 확인한 자세를 새 준비 목표로 쓰고 싶을 때만 그 자세에서 아래 블록을 실행한다. 현재 팔이 놓인 임의의 위치를 그대로 준비 목표로 저장하지 않는다. 파일은 새로 생성하며 `config.yaml`은 그대로 유지된다.
+**선택 사항** — 보통은 기본 준비 자세를 사용하므로 다음 블록을 건너뛴다. 담당자가 현장에서 확인한 다른 준비 자세를 등록할 때만 해당 자세에서 실행한다. 현재 놓인 임의의 위치를 목표로 저장하지 않는다.
 
 ```bash
 POSE="records/ready_$(date +%Y%m%d_%H%M%S).yaml"
-python3 -m robot.ready_pose --config config.yaml --seconds 2 --output "$POSE" && READY_ARGS=(--ready-pose "$POSE")
+python3 -m robot.ready_pose --config config.yaml --seconds 2 --output "$POSE" &&
+READY_ARGS=(--ready-pose "$POSE")
 ```
 
-측정이 실패하면 다음 단계로 진행하지 않는다. 저장한 파일을 나중에 다시 쓰려면 P1에서 `READY_ARGS=(--ready-pose records/실제파일명.yaml)`로 선택한다. 기본 준비 자세로 돌아가려면 `READY_ARGS=()`를 사용한다.
+저장에 실패하면 중단한다. 저장한 파일은 `READY_ARGS=(--ready-pose records/실제파일명.yaml)`로 재선택한다. 기본 자세는 `READY_ARGS=()`이다.
 
-**P1 준비 경로 미리보기** — 모터 명령을 발행하지 않는다.
+### P1 · 첫 정책 목표까지 사전 점검
 
 ```bash
-python3 -m robot.control --mode ready --config config.yaml "${READY_ARGS[@]}" --dry-run
+python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
+  "${READY_ARGS[@]}" --check-start
 ```
 
-**P2 시작 요청**
+시작 서비스 호출 없이 결과를 출력하고 종료한다. 다른 실행기와 조이스틱은 종료해 둔다. **`G15 사전 점검 통과`가 뜨기 전에는 토크를 요청하지 않는다.**
 
-```bash
-ros2 service call /g15/ready/start std_srvs/srv/Trigger '{}'
-```
+- 10초 안에 필요한 ROS 발행·구독 관계와 최신 관절·FK·카메라 입력이 2초간 유지되는지 확인한다. 오래된 관측이 있으면 연속 시간 계산을 다시 시작한다.
+- 준비 경로와 준비 도착을 가정한 첫 정책 목표를 PC에서 계산한다. `ready_points`, `cube_xy_m`, `first_wrist_xyz_m`를 확인한다. #62 모델이면 `policy_phases`에 `ALIGN_DESCEND`가 있다.
+- 모터 목표·토크를 발행하지 않고 시작 서비스도 열지 않는다. 실제 서보 통신과 토크 유지, Jetson IK 응답, 충돌 여유, 도착 여부는 확인하지 못한다. 카메라 보정, 수업 모델 기반 작업면 높이·집게 방향·파지 중심과 준비 경로의 간섭 여부는 실물과 대조한다.
 
-P3의 `ready_plan`과 `ready_preview_complete`를 확인한다. 미리보기는 경로 계산까지만 수행한다. P1에서 Ctrl+C로 종료한다. 경로의 작업면·장애물 간격과 팔의 실제 도달성을 확인한다. 수업 모델에서 가져온 작업면 높이, 집게 방향, 파지 중심은 실물과 대조해야 한다.
+## 4. 토크 활성화와 준비 자세 이동
 
-## 4. 토크 유지와 준비 자세 단독 확인
+### J6 · 현재 자세 유지
 
-**J6 토크 활성화** — 팔을 안전하게 지지하고 작업 반경을 비운다. 다른 정책·조이스틱·목표 발행기를 종료한다. J1~J3이 동작하는 상태에서 토크만 한 번 요청한다.
+팔을 지지하고 작업 반경을 비운 뒤 한 번만 실행한다. PC의 다른 제어기나 이전 목표가 발행되고 있지 않아야 한다.
 
 ```bash
 ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool '{data: true}'
 ```
 
-J1의 `Servo torque enabled; current pose is the initial hold target`과 실제 자세 유지를 확인한다. 요청 명령이 끝나도 드라이버의 활성화 확인이 필요하다. 예상하지 못한 이동, 통신 오류 또는 해제 확인 실패가 있으면 실행을 중지한다. 토크 요청만으로 준비 이동이 시작되지는 않는다.
+**J1**에서 `Servo torque enabled; current pose is the initial hold target`을 확인하고 팔이 현재 자세를 유지하는지 확인한다. J6의 발행 성공만으로 토크 활성화 여부를 알 수 없다. 예상하지 못한 움직임이나 오류가 있으면 중단한다. 토크 요청만으로 준비 이동이 시작되지는 않는다.
 
-**P1 준비 이동 실행기** — 처음에는 이 단독 단계에서 목표를 확인한다.
+### P1 · 준비 이동 실행기 대기
 
 ```bash
 python3 -m robot.control --mode ready --config config.yaml "${READY_ARGS[@]}" --real \
   --record "records/ready_move_$(date +%Y%m%d_%H%M%S)"
 ```
 
-**P2 실제 준비 이동 시작**
+### P2 · 준비 이동 시작
+
+P3에서 새 실행기의 `monitor`와 관절·FK 수신을 확인한다. 아래 요청부터 움직일 수 있다.
 
 ```bash
 ros2 service call /g15/ready/start std_srvs/srv/Trigger '{}'
 ```
 
-P3의 `ready_reached`와 실제 도착을 확인한다. P1 실행기를 Ctrl+C로 종료한다. J1 드라이버는 계속 켜 둔다. 준비 이동은 그리퍼의 현재 개방각을 유지한다. 토크 활성화가 확인되지 않으면 이동을 시작하지 않는다.
+`success: false`이면 메시지를 확인하고 중지한다. P3에서 `ready_plan`과 `finished`의 `ready_reached`를 확인하고 실제로 도착했는지 본다. 열린 그리퍼 각도는 유지한다. **P1만 Ctrl+C로 종료**한다. J1~J5와 P3은 그대로 둔다.
 
-## 5. SAC 정책 실행
+## 5. 학습한 정책 실행
 
-P1에서는 항상 실행기 한 개만 띄운다. 아래 단계는 빈 그리퍼가 열린 준비 자세에서 진행한다. 큐브와 그리퍼가 접촉하지 않아야 한다. P2의 시작 요청이 승인되면 한 회차가 진행된다.
+### P1 · 정책 실행기 대기
 
-**P1 정책 미리보기**
+준비 자세에 도착했고 그리퍼가 비어 있으며 큐브와 접촉하지 않는 상태에서 실행한다. 처음에는 아래 A를 사용한다. A와 B를 함께 실행하지 않는다.
 
-```bash
-python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
-  "${READY_ARGS[@]}" --dry-run --record "records/policy_preview_$(date +%Y%m%d_%H%M%S)"
-```
-
-**P2 미리보기 시작**
-
-```bash
-ros2 service call /g15/start std_srvs/srv/Trigger '{}'
-```
-
-P3의 `started`에 선택한 모델과 `policy_phases`가 나오는지 확인한다. #62는 `ALIGN_DESCEND`가 포함된다. `planned`에서 첫 목표를 확인한 뒤 P1을 Ctrl+C로 종료한다. 정지한 실물 피드백으로는 미리보기가 전체 회차를 진행할 수 없다.
-
-**P1 실제 정책 실행기** — 아래 A와 B 중 한 가지만 사용한다.
-
-**A. 이미 준비 자세에 도착한 상태에서 출발**
+**A. 4절에서 이미 준비 자세에 도착한 경우**
 
 ```bash
 python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
   "${READY_ARGS[@]}" --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
 ```
 
-**B. 검증한 준비 경로를 거쳐 정책까지 연속 실행** — 도착 후 새 큐브 관측이 0.30초 안에 필요하다. 이 방식은 준비 이동도 30초 제한에 포함된다.
+**B. 추후 검증한 준비 이동부터 정책까지 한 번에 실행할 경우**
+
+별도 준비 이동 실행기는 종료하고 토크 유지 확인을 마친 상태에서 사용한다. 검증한 시작 자세 및 경로에서만 사용한다. 준비 이동도 30초에 포함된다. 도착 후 새로 촬영한 큐브 관측을 0.30초 안에 받아야 한다.
 
 ```bash
 python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
   "${READY_ARGS[@]}" --prepare-first --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
 ```
 
-**P2 실제 회차 시작** — 이 요청부터 목표가 발행될 수 있다.
+### P2 · 한 회차 시작
+
+P3에 새 `monitor`가 뜨고 관절·FK·큐브가 업데이트되는 것을 확인한다. 아래 요청부터 목표가 발행될 수 있다.
 
 ```bash
 ros2 service call /g15/start std_srvs/srv/Trigger '{}'
 ```
 
-P3에서 `APPROACH → ALIGN_DESCEND → CLOSE → LIFT → TRANSPORT → LOWER_RELEASE → RETREAT → HOLD`와 `finished`를 확인한다. `success: true`라는 서비스 응답은 시작 승인만 의미한다. 최종 결과는 `finished`의 `success`와 `reason`, 실제 큐브 위치와 해제 상태로 확인한다. P1에서 지정한 디렉터리의 `control.jsonl`에 상태가 남는다.
+`success: true`는 시작 승인이다. P3에서 `started`의 모델과 단계, `APPROACH → ALIGN_DESCEND → CLOSE → LIFT → TRANSPORT → LOWER_RELEASE → RETREAT → HOLD` 순서, 마지막 `finished`의 `success`와 `reason`을 확인한다. 실제 해제와 큐브 위치도 확인한다. PC의 `records/policy_real_날짜_시간/control.jsonl`에 로그가 남는다.
 
-## 6. 중단과 종료
+## 6. 중단과 토크 해제
 
-**P2 정책·준비 이동 중단** — 목표 발행이 중단된다. 기존에 받은 목표는 드라이버의 명령 제한 시간까지 유효할 수 있다. 토크 상태는 유지된다. 이 소프트웨어 서비스는 물리적 비상정지를 대신할 수 없다.
+**P2** — 준비·정책 실행기가 동작 중이면 다음 명령으로 새 목표 발행을 중지한다. 이미 받은 목표는 드라이버의 명령 제한 시간까지 유효할 수 있고 토크는 유지된다. 이 서비스는 물리적 비상정지를 대신하지 못한다. 위험한 움직임 또는 통신 불능 시 현장 비상정지 절차를 우선한다.
 
 ```bash
 ros2 service call /g15/stop std_srvs/srv/Trigger '{}'
 ```
 
-P1 실행기를 종료한다. **J6에서 팔을 지지한 뒤** 토크 해제를 요청한다. 토크가 풀리면 팔이 내려올 수 있다.
+**P1** — 실행기를 Ctrl+C로 종료한다. P1이 이미 종료됐다면 정지 서비스가 없으므로 응답을 기다리지 않는다.
+
+**J6** — 팔이 내려오지 않게 지지하고 토크를 해제한다.
 
 ```bash
 ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool '{data: false}'
 ```
 
-J1의 `Servo torque disabled`를 확인하고 나머지 노드를 종료한다. 통신 장애로 해제가 확인되지 않으면 토크 상태를 단정하지 않는다. 위험한 움직임이나 통신 불능 시 현장 장비의 비상정지 절차를 따른다.
+J1에 `Servo torque disabled`가 표시되는지 확인한다. 해제 여부가 불명확하면 팔 지지를 유지한다. 확인 후 나머지 노드를 Ctrl+C로 종료한다.
 
-## 7. 중단 로그 읽기
+## 7. 시작이 안 될 때
 
-| 로그 | 확인할 내용 |
+| 로그 또는 증상 | 확인할 항목 |
 |---|---|
-| `cube_stream_timeout` | 최신 영상 메시지를 PC에서 0.30초 넘게 받지 못했다. J4·J5와 네트워크를 확인한다. |
-| `stale cube capture` 또는 `missing or stale cube` | 마지막 유효 관측의 시차·나이가 초과됐다. P3의 `cube_rx_age_s`와 `samples.cube.age_s`를 비교한다. |
-| `camera_timeout`, `stale_after_inference`, `processing_error` | 카메라 또는 추론 오류다. 가림으로 연장되지 않는다. |
-| `missing fresh cube after ready` | 준비 도착 후 새로 촬영한 유효 영상이 없었다. |
-| `stale joints`, `stale fk` | 0.20초 안에 새 관절 또는 같은 시각으로 짝이 맞는 FK를 받지 못했다. |
-| `IK feedback timeout` | IK 회신이 0.30초 넘게 지연됐다. J3과 네트워크를 확인한다. |
+| 패키지 검색 또는 실행 파일 오류 | 1-2절의 빌드와 설치 경로, 해당 터미널의 `source` 순서, 두 장비 커밋을 확인한다. |
+| `publishers=0` 또는 `no subscriber` | 해당 노드가 실행 중인지, 양쪽의 ROS 도메인과 네트워크가 같은지 확인한다. |
+| `publishers=2` 또는 `expected 0` | 다른 드라이버, 제어기, 조이스틱 등이 같은 토픽을 사용하고 있다. 중복 발행기를 확인한다. |
+| `empty open gripper required` | 빈 그리퍼가 현재 설정의 0.58 rad 이상인지 확인한다. 12월 12일의 0.618194 rad는 통과한다. |
+| `outside ready pose` | P1 측정값과 지정한 준비 자세 파일을 비교한다. 4절의 준비 이동 완료 여부를 확인한다. |
+| `hold mismatch` 또는 `hold ... expired` | 실제 위치가 목표에서 3틱 넘게 달라졌거나 100 ms 내 검증을 끝내지 못했다. J1 로그에서 해제 여부를 확인한다. |
+| `cube_stream_timeout` | PC가 0.30초 동안 새 카메라 메시지를 받지 못했다. J4·J5와 네트워크를 확인한다. |
+| `stale cube capture` 또는 `missing or stale cube` | 촬영부터 경과 시간이 길거나 유효 좌표가 없다. P3의 `cube_rx_age_s`와 `samples.cube.age_s`를 비교한다. |
+| `camera_timeout`, `stale_after_inference`, `processing_error` | 카메라와 GPU 추론 상태를 확인한다. 이 오류에는 가림 유예가 없다. |
+| `missing fresh cube after ready` | 준비 도착 후 새 유효 영상이 없었다. 큐브가 가려졌는지 확인한다. |
+| `stale joints`, `stale fk` | 0.20초 안에 관절과 같은 시각으로 짝지은 FK를 받지 못했다. |
+| `IK feedback timeout` | J3에서 0.30초 이내에 IK 응답을 받지 못했다. |
+| `policy config mismatch` | 모델과 옆의 `config_resolved.yaml`, `config.yaml`의 모델 경로별 제어 설정 조합을 확인한다. |
 
-중단 후에는 원인을 확인하고 준비 자세와 관측을 다시 점검한다. 자동 재시작하지 않는다. 카메라·드라이버·IK는 같은 Jetson에서 실행한다. PC의 단조 시계로 수신 간격을 재고 Jetson에서 생성한 촬영 시각과 관절·FK 시각을 서로 비교한다. PC와 Jetson의 절대 시계 차이는 이 계산에 들어가지 않는다.
+PC는 단조 시계로 수신 간격을 재고 같은 Jetson에서 나온 촬영 시각과 FK 시각을 비교한다. 20 ms 검사 타이머는 제어·발행 타이머와 같은 ROS 실행기를 쓴다. 실행기 전체가 멈추면 검사도 지연된다. 새 `no_target` 또는 `unreliable_face` 영상이 계속 들어올 때만 마지막 좌표를 최대 2.80초까지 사용하며 가려진 시간은 성공 유지 판정에서 제외한다.
 
-PC 실행기의 20 ms 타이머는 정책 계산과 목표 발행 타이머 사이에도 입력을 검사한다. 세 타이머가 같은 ROS 실행기를 사용하므로 실행기 자체가 멈추면 검사도 지연될 수 있다. 새 영상에서 `no_target` 또는 `unreliable_face`가 연속으로 올 때만 마지막 유효 좌표를 최대 2.80초까지 쓴다. 그 시간도 최종 2초 성공 판정에서 제외한다. [가상 드라이버와 MuJoCo 비교 결과](../records/g15_hold_ready.md)를 함께 확인한다.
+## 선택 점검 · 모터 목표를 보내지 않는 미리보기
 
-명령 형식은 ROS 2 Humble의 [토픽 발행](https://github.com/ros2/ros2cli/blob/humble/ros2topic/ros2topic/verb/pub.py)과 [서비스 호출](https://github.com/ros2/ros2cli/blob/humble/ros2service/ros2service/verb/call.py) 구현을 따른다.
+준비 경로의 중간 목표를 자세히 확인하려면 3절의 P1 점검 후 토크를 요청하기 전에 실행한다. 준비 자세만 점검할 때는 카메라가 없어도 된다. 실행기는 한 번에 하나만 사용한다.
+
+```bash
+python3 -m robot.control --mode ready --config config.yaml "${READY_ARGS[@]}" --dry-run
+```
+
+P2에서 `ros2 service call /g15/ready/start std_srvs/srv/Trigger '{}'`를 한 번 실행한다. P3에서 `ready_preview_complete`를 확인하고 P1을 Ctrl+C로 종료한다. 실제 도착으로 판정되지 않는다.
+
+4절에서 실제 준비 자세에 도착하고 준비 실행기를 종료한 뒤 현재 측정값을 사용해 정책의 첫 목표를 확인하려면 아래를 P1에서 실행한다.
+
+```bash
+python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
+  "${READY_ARGS[@]}" --dry-run
+```
+
+P2에서 `ros2 service call /g15/start std_srvs/srv/Trigger '{}'`를 한 번 실행한다. P3의 `planned`를 확인하고 P1을 Ctrl+C로 종료한다. 팔이 정지해 있어 전체 동작을 재생할 수는 없다. 실제 실행은 5절에서 별도로 요청한다.
+
+[가상 검증 결과](../records/g15_hold_ready.md)와 ROS 2 Humble의 [토픽 확인](https://github.com/ros2/ros2cli/blob/humble/ros2topic/ros2topic/verb/echo.py), [발행](https://github.com/ros2/ros2cli/blob/humble/ros2topic/ros2topic/verb/pub.py), [서비스 호출](https://github.com/ros2/ros2cli/blob/humble/ros2service/ros2service/verb/call.py), [노드와 타이머](https://github.com/ros2/rclpy/blob/humble/rclpy/rclpy/node.py)를 참고할 수 있다.

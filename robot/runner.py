@@ -30,6 +30,7 @@ class Trial:
         self.stream_timeout = positive(real.get('cube_stream_timeout_s', self.timeout), 'cube_stream_timeout_s')
         self.ik_timeout = positive(real.get('ik_timeout_s', self.timeout), 'ik_timeout_s')
         self.samples = {}
+        self.input_errors = {}
         self.stamps = {}
         self.fk_joints = None
         self.seq, self.capture = -1, -1
@@ -148,6 +149,7 @@ class Trial:
                     return
                 measured_at -= age
             self.samples[key] = (value, measured_at)
+            self.input_errors.pop(key, None)
             if (not self.preparing and self.started is not None and self.predict is not None
                     and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
                 q, fk, cube = self.snapshot(now)
@@ -157,6 +159,7 @@ class Trial:
                     self.arm.controller.interrupt_hold()
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             self.samples.pop(key, None)
+            self.input_errors[key] = str(exc)
             if required:
                 self.stop(f'invalid {key}: {exc}')
 
@@ -205,7 +208,7 @@ class Trial:
             self.target = self.initial
         elif self.args.mode == 'policy':
             self.arm.ready(joints)
-            self._check_policy_start(fk, joints, cube)
+            self.check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
         self.occluded_since = None
@@ -220,15 +223,16 @@ class Trial:
                           policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
 
-    def _check_policy_start(self, fk, joints, cube):
+    def check_policy_start(self, fk, joints, cube):
         controller = self.arm.controller
         controller.reset()
         self.arm.reset_held()
         state = self.arm.state(fk, joints, cube)
         if not state.gripper_open or state.grasped:
             raise ValueError('empty open gripper required')
-        if self.args.real and not state.supported:
+        if (self.args.real or getattr(self.args, 'check_start', False)) and not state.supported:
             raise ValueError('initial cube support unconfirmed: check height evidence')
+        return state
 
     def feedback(self, payload):
         if self.started is None:
@@ -322,7 +326,7 @@ class Trial:
                     and cube['capture_stamp_sec'] <= self.arrival_stamp / 1e9)):
             return
         self.check_cube_stream(now)
-        self._check_policy_start(fk, q, cube)
+        self.check_policy_start(fk, q, cube)
         self.last_update = self.generated = now
         self.preparing = False
         self.report('policy_started', cube_seq=self.seq)
@@ -493,6 +497,13 @@ def run(args):
             node.create_subscription(String, config['vision']['observation_topic'],
                                      lambda msg: trial.receive_cube(msg.data), 1)
         node.create_subscription(String, '/g15/ik_status', ik, 10)
+        if getattr(args, 'check_start', False):
+            # Exit before any command publisher, start service or control timer exists.
+            from robot.preflight import check_start
+            result = check_start(node, trial, rclpy)
+            report('preflight', **result)
+            print('G15 사전 점검 통과', json.dumps(result, ensure_ascii=False))
+            return
         if args.real:
             pose_pub = node.create_publisher(PoseStamped, topics['target_pose_topic'], 10)
             roll_pub = node.create_publisher(Float32, topics['wrist_roll_topic'], 10)
@@ -517,7 +528,7 @@ def run(args):
         node.create_service(Trigger, '/g15/stop', stop)
 
         def publish():
-            if (args.mode == 'ready' or trial.prepare_first) and args.real and trial.started is not None:
+            if args.real and trial.started is not None:
                 if any(node.count_publishers(name) > 1 for name in
                        (topics['target_pose_topic'], topics['wrist_roll_topic'],
                         topics['gripper_open_topic'], '/g15/command_cycle')):
