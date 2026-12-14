@@ -489,7 +489,7 @@ python3 -m perception.vision --image records/cube.png
 
 ### 7.3 Jetson ROS 관측 발행
 
-PC와 Jetson의 ROS 시계를 동기화하고 카메라 메시지의 촬영 시각을 그대로 전달한다. PC는 관측이 도착했을 때 이미 경과한 촬영·추론·전송 시간을 계산하고, 이후에는 PC의 단조 시계로 경과 시간을 더한다. 촬영 시각이 미래이거나 촬영부터 제어에 쓰기까지 `real.observation_timeout_s`를 넘으면 해당 관측으로 시작하거나 계속 진행할 수 없다.
+카메라 메시지의 촬영 시각을 그대로 전달한다. 실물 실행기는 같은 Jetson의 카메라와 관절·FK 시각으로 관측의 나이를 추정하고 PC의 단조 시계로 수신 중단을 감시한다. 두 장치 사이의 절대 지연을 측정하는 7.4절 실험에서는 두 시계를 동기화한다.
 
 비전의 `max_frame_age_s`는 촬영부터 추론 완료까지 발행을 허용하는 한도다. 초기값 0.40초와 PC의 만료 시간은 실물에서 별도로 정한다. 같은 순번의 촬영·추론 완료·PC 수신 시각 및 연속한 유효 관측의 도착 간격을 기록해 두 한도를 조율한다.
 
@@ -637,7 +637,7 @@ ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: false}"
 
 | 확인할 내용 | 코드에 반영할 곳 |
 |---|---|
-| 준비 자세의 관절 6개와 허용 오차, 빈 그리퍼 개방·닫힘각, 큐브를 잡았을 때 관절각 범위는 얼마인가? | `ready_joint_positions_rad`는 joints.yaml 순서. `joint_tolerance_rad`, `gripper_open_rad`, `gripper_closed_rad`, `grasp_gripper_range_rad` |
+| 준비 자세의 관절 6개와 허용 오차, 빈 그리퍼 개방·닫힘각, 큐브를 잡았을 때 관절각 범위는 얼마인가? | `ready_joint_positions_rad`는 joints.yaml 순서. `joint_tolerance_rad`, `ready_tolerance_rad`, `gripper_open_tolerance_rad`, `gripper_open_rad`, `gripper_closed_rad`, `grasp_gripper_range_rad` |
 | 큐브를 잡아 들어 올렸을 때 잡는 중심과 영상에서 본 큐브 중심 사이의 XY 거리는 얼마인가? | 시뮬과 실물 어댑터를 비교해 정한 초기값은 10 mm다. 여러 위치에서 실제 파지 거리를 기록해 `real.grasp_xy_tolerance_m`을 조정한다. 접근 정밀도는 `control.xy_tolerance_m`로 따로 정한다. |
 | 들림과 안착을 어느 높이에서 판정하는가? | 실측 작업면 `real.surface_z_m`을 기준으로 큐브 밑면이 `task.lift_min_height_m` 이상이고 파지가 확인되면 들림이다. 안착의 높이 조건은 작업면에서 ±`task.resting_tolerance_m` 이내다. |
 | gripperframe에서 잡는 중심까지의 XYZ(m), 잡는 방향의 로컬 축, 사용할 pitch와 작업면 높이는 얼마인가? | `gripper_frame_to_grasp_center`, `wrist_yaw_mapping`(3성분 방향 벡터), `tool_pitch_rad`, `surface_z_m` |
@@ -1149,7 +1149,7 @@ Seed 0~9가 모델 선택에 사용되었다면 보고서에 그 사실을 쓴�
 | 출력 | `/g15/wrist_roll_target` | 검증한 손목 목표 rad |
 | 출력 | `/g15/status` | 단계·시간·유효성·종료 사유 |
 
-실행 모드 `--mode manual|policy`를 구현하며 기본 출력은 dry-run이다. manual은 관측·작은 목표 점검, policy는 모델 추론을 실행한다. `--dry-run`과 `--real`은 상호 배타적이며 둘 다 생략하면 dry-run이다. policy의 `--model`은 필수다. `--config`, `--model`, `--dry-run`, `--real`, `--record` 옵션을 구현한다. 실제 실행도 별도의 `/g15/start` Trigger Service를 요청받은 후 시작하도록 한다. 시작 요청은 모델·관측·관절·준비 자세가 유효할 때만 성공 응답한다.
+실행 모드는 `--mode manual|ready|policy`이며 기본 출력은 dry-run이다. 수동과 준비 이동은 관절·FK로 동작한다. 준비 이동은 열린 빈 그리퍼가 필요하다. 정책은 `--model`과 실물 보정값, 준비 자세, 큐브 관측이 필요하다. `--prepare-first`는 준비 자세로 이동한 후 새 큐브 관측을 기다린다. 준비 단독 시작은 `/g15/ready/start`, 수동과 정책 시작은 `/g15/start`다. [시작 검사와 가상 검증](../records/g15_hold_ready.md)을 참고한다.
 
 실물에서는 모든 대기·추론·통신 시간을 포함하는 monotonic 경과 시간으로 30초를 잰다. `use_sim_time`이나 PC 부하로 제한 시간이 멈추지 않게 한다. 최종 2초 유지도 그 안에 포함한다.
 

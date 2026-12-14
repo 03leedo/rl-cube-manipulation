@@ -57,6 +57,11 @@ class RobotAdapterTests(unittest.TestCase):
         trial.receive('cube', lambda: self.cube)
         return trial
 
+    def policy(self):
+        self.args.mode = 'policy'
+        with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):
+            return self.trial()
+
     def test_manual_holds_before_ack_and_latches_ik_failure(self):
         trial = self.trial()
         self.assertIsNone(trial.output())
@@ -82,6 +87,10 @@ class RobotAdapterTests(unittest.TestCase):
         self.args.delta = [0, 0, 0]
         trial.start()
         trial.receive('cube', lambda: cube_packet('{"valid":false}', 1, 100.))
+        self.assertIsNotNone(trial.output())
+        trial = self.policy()
+        trial.start()
+        trial.receive('cube', lambda: cube_packet('{"valid":false}', 1, 100.))
         self.assertIsNone(trial.output())
         with self.assertRaisesRegex(ValueError, 'cube'):
             trial.start()
@@ -99,7 +108,8 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(self.events[-1][1]['reason'], 'stale fk')
 
     def test_delayed_cube_expires_from_capture(self):
-        trial = self.trial()
+        self.cfg['real']['occlusion_hold_s'] = 0
+        trial = self.policy()
         trial.ros_now_s = lambda: 100.16
         trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=100.01))
         trial.start()
@@ -112,12 +122,36 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertNotIn('cube', trial.samples)
 
     def test_future_cube_does_not_advance_sequence(self):
-        trial = self.trial()
+        trial = self.policy()
         trial.start()
         trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=101.))
         self.assertIsNone(trial.output())
         self.assertNotIn('cube', trial.samples)
         self.assertEqual((trial.seq, trial.capture), (1, 100.))
+
+    def test_capture_age_uses_jetson_fk_and_rejects_stale_or_future_frame(self):
+        self.cfg['real']['occlusion_hold_s'] = 0.
+        trial = self.policy()
+        trial.stamps['fk'] = 100_000_000_000
+        trial.ros_now_s = lambda: 95.
+        trial.start()
+        trial.receive('cube', lambda: dict(self.cube, seq=2, capture_stamp_sec=100.01))
+        self.assertIsNotNone(trial.started)
+        trial.stamps['fk'] = 100_250_000_000
+        with self.assertRaisesRegex(ValueError, 'stale cube capture'):
+            trial.output()
+        trial.receive('cube', lambda: dict(self.cube, seq=3, capture_stamp_sec=101.))
+        self.assertIsNone(trial.started)
+        self.assertEqual(trial.seq, 2)
+
+    def test_policy_reports_all_unmeasured_tool_values_before_loading_model(self):
+        cfg = read_yaml(CONFIG)
+        cfg['real'].update(gripper_frame_to_grasp_center=None, wrist_yaw_mapping=None, surface_z_m=None)
+        self.args.mode = 'policy'
+        with patch('robot.runner.load_policy') as load:
+            with self.assertRaisesRegex(ValueError, 'gripper_frame_to_grasp_center.*wrist_yaw_mapping.*surface_z_m'):
+                Trial(self.args, cfg, lambda *args: None)
+            load.assert_not_called()
 
     def test_vision_restart_accepts_first_fresh_frame_and_rejects_replays(self):
         from perception.vision import FrameStream
@@ -151,7 +185,7 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertIn('cube', trial.samples)
 
     def test_session_switch_does_not_bypass_invalid_or_stale_guard(self):
-        trial = self.trial()
+        trial = self.policy()
         trial.start()
         trial.ros_now_s = lambda: 100.1
         trial.receive_cube(json.dumps(dict(self.cube, session_id="first", seq=1, capture_stamp_sec=100.05)))

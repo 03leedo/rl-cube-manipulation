@@ -96,10 +96,33 @@ class Arm:
         return float(angle)
 
     def ready(self, joints):
+        q = self.feedback(joints)
+        target = self.ready_goal()
+        tol = positive(self.real.get('ready_tolerance_rad', self.real['joint_tolerance_rad']),
+                       'ready_tolerance_rad')
+        errors = [f'{name} {err:+.4f} rad'
+                  for name, err in zip(JOINTS[:5], q[:5] - target[:5]) if abs(err) > tol]
+        if errors:
+            raise ValueError(f'robot is outside ready pose (±{tol:.3f} rad): ' + ', '.join(errors))
+        self.require_open(q[5])
+
+    def ready_goal(self):
         target = vector(self.real['ready_joint_positions_rad'], 6, 'ready_joint_positions_rad')
-        tol = positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
-        if np.max(np.abs(joints - target)) > tol:
-            raise ValueError('robot is outside ready pose')
+        return self.feedback(target).copy()
+
+    def open_threshold(self):
+        tol = positive(self.real.get('gripper_open_tolerance_rad', self.real['joint_tolerance_rad']),
+                       'gripper_open_tolerance_rad')
+        threshold = self.grip_angle(True) - tol
+        band = self.real.get('grasp_gripper_range_rad')
+        if band is not None and threshold <= vector(band, 2, 'grasp_gripper_range_rad')[1]:
+            raise ValueError('gripper open threshold overlaps grasp range')
+        return threshold
+
+    def require_open(self, angle):
+        threshold = self.open_threshold()
+        if angle < threshold:
+            raise ValueError(f'empty open gripper required: {angle:.4f} < {threshold:.4f} rad')
 
     def grip_angle(self, opened):
         # 실물 그리퍼 각도는 시뮬보다 약 0.28 rad 닫힌 쪽이다 (#52). real 값이 있으면 그것을 쓴다.
@@ -121,13 +144,17 @@ class Arm:
         if not initial and (np.any(delta) or dr):
             solve(q[:5], xyz, pitch, roll=roll)
         grip = float(q[5])
-        opened = abs(grip - self.grip_angle(True)) <= positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
+        opened = grip >= self.open_threshold()
         if not initial and args.grip != 'hold':
             opened = args.grip == 'open'
             grip = self.grip_angle(opened)
         return Target(xyz, pitch, roll, opened, grip)
 
     def configure_policy(self):
+        missing = [key for key in ('gripper_frame_to_grasp_center', 'wrist_yaw_mapping',
+                                   'surface_z_m', 'tool_pitch_rad') if self.real.get(key) is None]
+        if missing:
+            raise ValueError('missing real policy calibration: ' + ', '.join(missing))
         self.controller = PhaseController(self.cfg)
         self.held = None
         self.offset = vector(self.real['gripper_frame_to_grasp_center'], 3, 'gripper_frame_to_grasp_center')
@@ -153,10 +180,8 @@ class Arm:
         lo, hi = self.grasp_range
         self.limit('gripper', lo)
         self.limit('gripper', hi)
-        self.joint_tol = positive(self.real['joint_tolerance_rad'], 'joint_tolerance_rad')
-        self.open_angle, closed = self.grip_angle(True), self.grip_angle(False)
-        if (lo > hi or lo - self.joint_tol <= self.open_angle <= hi + self.joint_tol
-                or lo <= closed <= hi):
+        self.open_min, closed = self.open_threshold(), self.grip_angle(False)
+        if lo > hi or lo <= closed <= hi or closed >= self.open_min:
             raise ValueError('measured cube grasp range overlaps open or empty closed position')
 
     def bottom_z(self, cube):
@@ -203,7 +228,7 @@ class Arm:
             bottom = self.bottom_z(cube)
             if bottom is None and self.area_reference is None:
                 bottom = self.surface
-        opened = abs(q[5] - self.open_angle) <= self.joint_tol
+        opened = q[5] >= self.open_min
         grasped = in_band and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance
         supported = (bottom is not None
                      and self.surface - self.resting_tolerance <= bottom <= self.surface + self.resting_tolerance)

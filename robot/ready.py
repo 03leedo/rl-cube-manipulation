@@ -21,11 +21,11 @@ def plan(arm, start, fk, period):
     """Preflight the entire path, including an IK round trip at encoder resolution."""
     start = arm.feedback(start)
     check_pose(arm, start, fk)
-    goal = arm.feedback(arm.real['ready_joint_positions_rad'])
+    goal = arm.ready_goal()
     tol = positive(arm.real['joint_tolerance_rad'], 'joint_tolerance_rad')
-    opening = arm.grip_angle(True)
-    if abs(goal[5] - opening) > tol or start[5] < opening - tol:
-        raise ValueError('ready requires an empty open gripper and matching open goal')
+    arm.require_open(start[5])
+    # Do not reposition an already open jaw to match a recorded sixth angle.
+    goal[5] = start[5]
     check_pose(arm, goal)
     # Use at most 10% of the per-joint driver speed for the reference trajectory.
     speed = np.array([positive(arm.hardware['max_vel_rad_s'][name], name) for name in JOINTS])

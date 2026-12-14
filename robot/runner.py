@@ -19,7 +19,7 @@ OCCLUSION_PHASES = tuple(Phase)
 
 
 class Trial:
-    def __init__(self, args, config, report, ros_now_s):
+    def __init__(self, args, config, report, ros_now_s=None):
         self.args = args
         self.cfg = config
         self.report = report
@@ -27,6 +27,9 @@ class Trial:
         self.arm = Arm(config)
         self.period = positive(config['control']['policy_period_s'], 'policy_period_s')
         self.limit = positive(config['task']['time_limit_s'], 'time_limit_s')
+        # Monitoring can precede /start. A null timeout is still refused on a real start.
+        timeout = config['real']['observation_timeout_s']
+        self.timeout = .30 if timeout is None else positive(timeout, 'observation_timeout_s')
         self.samples = {}
         self.stamps = {}
         self.fk_joints = None
@@ -60,6 +63,26 @@ class Trial:
         return (not self.preparing and self.occlusion_hold > 0.0 and self.started is not None and self.predict is not None
                 and self.arm.controller.phase in OCCLUSION_PHASES and 'cube' in self.samples)
 
+    def needs_cube(self):
+        return self.args.mode == 'policy' and not self.preparing
+
+    def capture_age(self, packet):
+        # Live FK echoes /joint_states from the camera's Jetson. Its clock
+        # can differ from the PC's. Arrival order between the topics can vary.
+        capture = packet['capture_stamp_sec']
+        if 'fk' in self.stamps:
+            delta = self.stamps['fk'] / 1e9 - capture
+            if not math.isfinite(delta) or delta < -self.timeout:
+                raise ValueError('cube capture ahead of joint clock')
+            return max(0., delta)
+        if self.ros_now_s is None:
+            raise ValueError('waiting for timestamped FK')
+        # Unstamped offline replays supply their own common clock.
+        age = self.ros_now_s() - capture
+        if not math.isfinite(age) or age < 0:
+            raise ValueError('invalid cube capture time')
+        return age
+
     def cube_limit(self):
         if not self.occlusion_allowed():
             return self.timeout
@@ -87,9 +110,10 @@ class Trial:
             self.occluded_since = None
 
     def receive(self, key, reader, stamp=None):
+        required = key != 'cube' or self.needs_cube()
         try:
             now = time.monotonic()
-            if (self.started is not None and key in self.samples
+            if (required and self.started is not None and key in self.samples
                     and now - self.samples[key][1] > (self.cube_limit() if key == 'cube' else self.timeout)):
                 self.stop(f'stale {key}')
             if stamp is not None:
@@ -100,11 +124,7 @@ class Trial:
             value = reader()
             measured_at = now
             if key == 'cube':
-                # Camera and PC share ROS time. Carry the age at reception into
-                # the steady clock so inference and DDS delay count toward expiry.
-                age = self.ros_now_s() - value['capture_stamp_sec']
-                if not math.isfinite(age) or age < 0:
-                    raise ValueError('invalid cube capture time: check clock synchronization')
+                age = self.capture_age(value)
                 if self.started is not None and age > self.timeout:
                     raise ValueError('stale cube capture')
                 measured_at -= age
@@ -123,15 +143,23 @@ class Trial:
                     self.arm.controller.interrupt_hold()
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             self.samples.pop(key, None)
-            self.stop(f'invalid {key}: {exc}')
+            if required:
+                self.stop(f'invalid {key}: {exc}')
 
     def snapshot(self, now):
-        for key in ('joints', 'fk', 'cube'):
-            limit = self.cube_limit() if key == 'cube' else self.timeout
-            if key not in self.samples or now - self.samples[key][1] > limit:
+        for key in ('joints', 'fk'):
+            if key not in self.samples or now - self.samples[key][1] > self.timeout:
                 raise ValueError(f'missing or stale {key}')
         joints = self.samples['joints'][0] if self.fk_joints is None else self.fk_joints
-        return joints, self.samples['fk'][0], self.samples['cube'][0]
+        cube = None
+        if self.needs_cube():
+            limit = self.cube_limit()
+            if 'cube' not in self.samples or now - self.samples['cube'][1] > limit:
+                raise ValueError('missing or stale cube')
+            cube = self.samples['cube'][0]
+            if self.capture_age(cube) > limit:
+                raise ValueError('stale cube capture')
+        return joints, self.samples['fk'][0], cube
 
     def start(self):
         if self.started is not None:
@@ -145,8 +173,6 @@ class Trial:
         joints, fk, cube = self.snapshot(now)
         if self.preparing:
             self.arrival_time = None
-            if self.prepare_first:
-                self._check_policy_start(fk, joints, cube)
             self.path = ready.plan(self.arm, joints, fk, self.period)
             if time.monotonic() - now > self.timeout:
                 raise ValueError('ready preflight expired, no commands sent')
@@ -158,13 +184,12 @@ class Trial:
             self.target = self.path[0][1]
             self.report('ready_plan', points=len(self.path), start=joints.tolist(),
                         goal=self.path[-1][0].tolist(), **asdict(self.path[-1][1]))
-        else:
-            self.arm.ready(joints)
-        if self.args.mode == 'manual':
+        elif self.args.mode == 'manual':
             self.initial = self.arm.manual(fk, joints, self.args, initial=True)
             self.manual = self.arm.manual(fk, joints, self.args, initial=False)
             self.target = self.initial
-        elif self.args.mode == 'policy' and not self.preparing:
+        elif self.args.mode == 'policy':
+            self.arm.ready(joints)
             self._check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
@@ -217,16 +242,20 @@ class Trial:
                 return
         else:
             ready.check_pose(self.arm, q, fk)
+            self.arm.require_open(q[5])
+            if self.arrival_time is not None:
+                self.arm.ready(q)
+                self._handoff(now, q, fk)
+                return
             if now - self.waypoint_since > 1.0:
                 raise ValueError('ready waypoint timeout')
             sample = self.samples['fk'][1]
             if self.first_ack is None or sample <= self.first_ack or sample == self.last_ready_sample:
                 return
             self.last_ready_sample = sample
-            error = np.max(np.abs(q - self.path[self.index][0]))
+            error = np.max(np.abs(q[:5] - self.path[self.index][0][:5]))
             if error > self.arm.real['joint_tolerance_rad']:
                 self.settled = 0
-                self.arrival_time = None
                 return
             if self.index == len(self.path) - 1:
                 self.arm.ready(q)
@@ -235,25 +264,36 @@ class Trial:
                     if not self.prepare_first:
                         self.stop('ready_reached', success=True)
                         return
-                    # Never substitute a planned pose or a pre-arrival cube observation.
-                    if self.arrival_time is None:
-                        self.arrival_time = now
-                        self.report('ready_reached', joints=q.tolist())
-                    if self.samples['cube'][1] <= self.arrival_time:
-                        return
-                    self._check_policy_start(fk, q, self.samples['cube'][0])
+                    # Hold the last measured arrival. No repeated targets or
+                    # outstanding IK requests while waiting for a fresh cube.
+                    self.arrival_time = now
+                    self.arrival_stamp = self.stamps.get('fk')
                     self.target = None
                     self.pending.clear()
                     self.first_sent = self.ack_at = None
-                    self.last_update = self.generated = now
-                    self.preparing = False
-                    self.report('policy_started', cube_seq=self.seq)
+                    self.report('ready_reached', joints=q.tolist())
                 return
         self.index += 1
         self.target = self.path[self.index][1]
         self.generated = self.waypoint_since = now
         self.pending.clear()
         self.first_sent = self.ack_at = self.first_ack = None
+
+    def _handoff(self, now, q, fk):
+        if now - self.arrival_time > self.timeout:
+            raise ValueError('missing fresh cube after ready')
+        if 'cube' not in self.samples:
+            return
+        cube, measured_at = self.samples['cube']
+        if (measured_at <= self.arrival_time or now - measured_at > self.timeout
+                or self.capture_age(cube) > self.timeout
+                or (self.arrival_stamp is not None
+                    and cube['capture_stamp_sec'] <= self.arrival_stamp / 1e9)):
+            return
+        self._check_policy_start(fk, q, cube)
+        self.last_update = self.generated = now
+        self.preparing = False
+        self.report('policy_started', cube_seq=self.seq)
 
     def step(self):
         if self.started is None:
@@ -301,10 +341,10 @@ class Trial:
         if self.started is None:
             return None
         now = time.monotonic()
-        self.check(now)
+        q, xyz, _ = self.check(now)
         if self.preparing and self.args.real:
-            q, xyz, _ = self.snapshot(now)
             ready.check_pose(self.arm, q, xyz)
+            self.arm.require_open(q[5])
             if np.max(np.abs(q - self.path[self.index][0])) > 3 * self.arm.real['joint_tolerance_rad']:
                 raise ValueError('ready tracking error')
         if self.target is not None and now - self.generated > self.timeout:
@@ -350,7 +390,7 @@ def run(args):
             if event in ('started', 'finished', 'monitor'):
                 node.get_logger().info(line)
 
-        trial = Trial(args, config, report, lambda: node.get_clock().now().nanoseconds / 1e9)
+        trial = Trial(args, config, report)
 
         # FK echoes the driver's original stamp. Pair by measurement time
         # even when DDS delivers the derived pose before the raw joints.
@@ -404,13 +444,15 @@ def run(args):
             except (KeyError, ValueError, TypeError):
                 trial.stop('invalid IK feedback')
 
-        # Keep matching timestamps available during the ready preview. Real
-        # commands still consume only the latest sample from each stream.
-        depth = 10 if (args.mode == 'ready' or trial.prepare_first) and not args.real else 1
+        # Keep enough history to join FK and joint samples by source stamp.
+        # Only the latest matched pair within the watchdog is used.
+        depth = 10
         node.create_subscription(JointState, topics['joint_states_topic'], joints, depth)
         node.create_subscription(PoseStamped, topics['ee_pose_topic'], pose, depth)
-        node.create_subscription(String, config['vision']['observation_topic'],
-                                 lambda msg: trial.receive_cube(msg.data), 1)
+        if args.mode == 'policy' or (args.mode == 'manual' and not args.real):
+            # The manual dry-run also serves as the camera monitor.
+            node.create_subscription(String, config['vision']['observation_topic'],
+                                     lambda msg: trial.receive_cube(msg.data), 1)
         node.create_subscription(String, '/g15/ik_status', ik, 10)
         if args.real:
             pose_pub = node.create_publisher(PoseStamped, topics['target_pose_topic'], 10)
