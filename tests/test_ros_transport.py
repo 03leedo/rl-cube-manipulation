@@ -1,5 +1,6 @@
 """Exercise the real PC and IK callbacks on an in-process ROS-shaped bus."""
 from collections import defaultdict
+import csv
 import importlib
 import json
 import math
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from robot.adapter import JOINTS, PACKAGE, bottom_inside, read_yaml
+from robot.adapter import JOINTS, PACKAGE, bottom_inside, policy_config, read_yaml
 from robot.runner import run
 from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import heading
 from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
@@ -31,9 +32,10 @@ class Joints:
 
 class VirtualCube:
     """Ideal contact and release driven by measured ticks, independent of trial phase."""
-    def __init__(self, cfg, contact_rad):
-        log = ROOT / 'records/hold_ece3_l72/policy_check.json'
-        placement = json.loads(log.read_text(encoding='utf-8'))['placement']
+    def __init__(self, cfg, contact_rad, placement=None):
+        if placement is None:
+            log = ROOT / 'records/hold_ece3_l72/policy_check.json'
+            placement = json.loads(log.read_text(encoding='utf-8'))['placement']
         self.xy = np.array([placement['x_m'], placement['y_m']])
         self.yaw = placement['yaw_rad']
         self.contact_rad = contact_rad
@@ -83,7 +85,8 @@ class VirtualCube:
 
 
 class TransportTests(unittest.TestCase):
-    def exercise(self, real, mode='manual', *, contact_rad=None, auto_enable=True):
+    def exercise(self, real, mode='manual', *, contact_rad=None, auto_enable=True, model=None,
+                 disconnect=False, placement=None):
         listeners, messages = defaultdict(list), defaultdict(list)
         services, timers = {}, defaultdict(list)
         emitted = []
@@ -132,15 +135,16 @@ class TransportTests(unittest.TestCase):
         config = ROOT / 'config.yaml'
         cfg = read_yaml(config)
         args = Msg(mode=mode, config=config, real=real, record=None,
-                   model=ROOT / cfg['real']['model_path'], prepare_first=mode == 'policy',
+                   model=ROOT / (model or cfg['real']['model_path']), prepare_first=mode == 'policy',
                    delta=(.002, 0, 0), roll_delta=0, grip='hold')
+        cfg = policy_config(cfg, config, args.model)
 
         def replay(node, ik):
             nonlocal elapsed_ms
             package = 'ros2_ws.src.week06_ee_control.week06_ee_control.'
             driver = importlib.import_module(package + 'arm_driver').ArmDriver(sim.bus)
             importlib.import_module(package + 'fk_solver').FKSolver()
-            step, publish, _ = timers[node.name]
+            step, publish, _, watchdog = timers[node.name]
             start = '/g15/start' if args.prepare_first else '/g15/ready/start'
             initial = sim.read_all_positions()
             assert not sim.packets
@@ -155,8 +159,9 @@ class TransportTests(unittest.TestCase):
             assert result.success, result.message
             events = []
             ready_ms = None
-            cube = VirtualCube(cfg, contact_rad) if args.prepare_first else None
+            cube = VirtualCube(cfg, contact_rad, placement) if args.prepare_first else None
             frames = {}
+            camera_off = occlude_next = False
             first_target = None
             for elapsed_ms in range(30, int(cfg['task']['time_limit_s'] * 1000) + 30, 10):
                 if elapsed_ms % 20 == 0:
@@ -165,12 +170,22 @@ class TransportTests(unittest.TestCase):
                     # 20 Hz camera, 12/12 Jetson p95 latency rounded up to a 10 ms tick.
                     seq = (elapsed_ms - ready_ms) // 50
                     frames[elapsed_ms + 90] = cube.capture(seq, 12 + elapsed_ms / 1000)
-                if elapsed_ms in frames:
-                    listeners['/g15/cube_observation'][0](Msg(data=frames.pop(elapsed_ms)))
-                if elapsed_ms % 50 == 0:
-                    step()
-                if elapsed_ms % 40 == 0:
-                    publish()
+                if not camera_off and elapsed_ms in frames:
+                    last_rx_ms = elapsed_ms
+                    packet = frames.pop(elapsed_ms)
+                    if occlude_next:
+                        packet = json.dumps(dict(json.loads(packet), valid=False, reason='no_target'))
+                        camera_off = True
+                    listeners['/g15/cube_observation'][0](Msg(data=packet))
+                if elapsed_ms % 20 == 0:
+                    watchdog()
+                # Pause both control timers across camera expiry. The last IK
+                # response is still fresh, so only the input watchdog can trip.
+                if not (disconnect == 'occluded' and camera_off and elapsed_ms - last_rx_ms >= 200):
+                    if elapsed_ms % 50 == 0:
+                        step()
+                    if elapsed_ms % 40 == 0:
+                        publish()
                 if elapsed_ms % 20 == 0:
                     ik._tick()
                 driver._control_step()
@@ -182,6 +197,11 @@ class TransportTests(unittest.TestCase):
                     events.append(event)
                     if event['event'] == 'ready_reached':
                         ready_ms = elapsed_ms
+                    if disconnect and event.get('phase') == 'TRANSPORT':
+                        if disconnect == 'occluded':
+                            occlude_next = True
+                        else:
+                            camera_off = True
                     if event['event'] == 'published' and ready_ms is not None and first_target is None:
                         assert events[-2]['event'] == 'step'
                         first_target = messages['/joint_targets'][-1].position
@@ -195,7 +215,23 @@ class TransportTests(unittest.TestCase):
             assert len(messages['/joint_targets']) >= 151, (events[-3:], emitted[-3:])
             assert all(json.loads(m.data)['ok'] for m in messages['/g15/ik_status'])
             assert not messages['/safety/torque_enable']
-            if args.prepare_first:
+            if disconnect:
+                # No new frames, even though FK, gripper and IK feedback continue.
+                assert camera_off and cube.attached
+                if disconnect == 'occluded':
+                    assert 'cube_stream_timeout' in events[-1]['reason'], events[-3:]
+                    timeout_ms = cfg['real']['cube_stream_timeout_s'] * 1000
+                else:
+                    # The last visible image was already 90 ms old on receipt.
+                    assert 'stale cube' in events[-1]['reason'], events[-3:]
+                    timeout_ms = cfg['real']['observation_timeout_s'] * 1000 - 90
+                assert timeout_ms <= elapsed_ms - last_rx_ms <= timeout_ms + 20
+                count = len(messages['/joint_targets'])
+                step()
+                publish()
+                ik._tick()
+                assert len(messages['/joint_targets']) == count
+            elif args.prepare_first:
                 assert first_target is not None, (events[-3:], emitted[-3:])
                 assert first_target[5] == cfg['real']['gripper_open_rad']
                 self.check_policy_replay(cfg, events, cube)
@@ -224,7 +260,8 @@ class TransportTests(unittest.TestCase):
             mkpub('/ee_pose').publish(pose)
             mkpub('/joint_states').publish(joints)
             # No camera or ready pose is required for a bounded manual jog.
-            step, publish, monitor = timers[node.name]
+            step, publish, monitor, watchdog = timers[node.name]
+            watchdog()
             publish()
             self.assertFalse(messages['/target_pose'])
             self.assertTrue(services['/g15/start'](None, Msg()).success)
@@ -289,6 +326,8 @@ class TransportTests(unittest.TestCase):
         sequence = [e for e in events if e['event'] != 'published']
         assert [e['event'] for e in sequence[:5]] == [
             'ready_plan', 'started', 'ready_reached', 'policy_started', 'step']
+        expected = cfg['control'].get('policy_phases', ['APPROACH', 'TRANSPORT'])
+        assert sequence[1]['policy_phases'] == expected
         # The first post-arrival image needs one frame period plus delivery time.
         assert sequence[3]['monotonic_s'] - sequence[2]['monotonic_s'] >= .14 - 1e-9
         steps = [e for e in sequence if e['event'] == 'step']
@@ -310,7 +349,7 @@ class TransportTests(unittest.TestCase):
         assert phases == cfg['observation']['stage_order']
         retreat = next(e for e in steps if e['phase'] == 'RETREAT')
         assert end['monotonic_s'] - retreat['monotonic_s'] >= cfg['task']['hold_time_s'] - 1e-9
-        for phase in ('APPROACH', 'TRANSPORT'):
+        for phase in expected:
             assert any(np.linalg.norm(e['action_xy']) > 0 for e in steps if e['phase'] == phase)
         assert cube.max_lift >= cfg['task']['lift_min_height_m']
         assert bottom_inside(cube.xy, cube.yaw, cfg['task'])
@@ -332,3 +371,20 @@ class TransportTests(unittest.TestCase):
 
     def test_policy_cannot_lift_without_contact(self):
         self.exercise(True, mode='policy', contact_rad=None)
+
+    def test_logged_pose_through_ready_to_descend_policy(self):
+        self.exercise(True, mode='policy', contact_rad=.309864,
+                      model='policies/descend_ftpc_n_s12/policy.zip')
+
+    def test_seed9_through_ready_to_descend_policy(self):
+        with (ROOT / 'records/eval_e7d2820_072620/trials.csv').open(encoding='utf-8') as log:
+            row = next(r for r in csv.DictReader(log) if int(r['seed']) == 9)
+        pose = {key: float(row['initial_' + key]) for key in ('x_m', 'y_m', 'yaw_rad')}
+        self.exercise(True, mode='policy', contact_rad=.309864, placement=pose,
+                      model='policies/descend_ftpc_n_s12/policy.zip')
+
+    def test_disconnect_during_transport_stops_even_with_gripper_contact(self):
+        for case in ('visible', 'occluded'):
+            with self.subTest(disconnect=case):
+                self.exercise(True, mode='policy', contact_rad=.309864, disconnect=case,
+                              model='policies/descend_ftpc_n_s12/policy.zip')

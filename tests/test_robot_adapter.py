@@ -23,7 +23,8 @@ CONFIG = Path(__file__).resolve().parents[1] / 'config.yaml'
 class RobotAdapterTests(unittest.TestCase):
     def setUp(self):
         # Sensor freshness uses simulated time so host load cannot expire a sample.
-        clock = patch('robot.runner.time', monotonic=lambda: 100.0)
+        self.now = 100.
+        clock = patch('robot.runner.time', monotonic=lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
         self.cfg = read_yaml(CONFIG)
@@ -106,6 +107,16 @@ class RobotAdapterTests(unittest.TestCase):
         trial.receive('fk', lambda: self.xyz)
         self.assertIsNone(trial.output())
         self.assertEqual(self.events[-1][1]['reason'], 'stale fk')
+
+    def test_late_ik_ack_cannot_reset_an_expired_watchdog(self):
+        self.cfg['real']['ik_timeout_s'] = .08
+        trial = self.trial()
+        trial.start()
+        trial.sent(2)
+        self.now += .09
+        trial.feedback(dict(stamp_ns=2, ok=True))
+        self.assertIsNone(trial.output())
+        self.assertEqual(self.events[-1][1]['reason'], 'IK feedback timeout')
 
     def test_delayed_cube_expires_from_capture(self):
         self.cfg['real']['occlusion_hold_s'] = 0
@@ -382,8 +393,8 @@ class RobotAdapterTests(unittest.TestCase):
         trial.start()
         return trial
 
-    def occluded(self, stamp=100.05):
-        return json.dumps(dict(self.cube, valid=False, reason='no_target', session_id='s', seq=2,
+    def occluded(self, stamp=100.05, seq=2, reason='no_target'):
+        return json.dumps(dict(self.cube, valid=False, reason=reason, session_id='s', seq=seq,
                                capture_stamp_sec=stamp))
 
     def test_occlusion_keeps_last_cube_while_descending_then_expires(self):
@@ -394,18 +405,38 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertIsNotNone(trial.started)
         self.assertIs(trial.samples['cube'], kept)
         self.assertEqual([e for e, _ in self.events].count('occluded'), 1)
-        trial.receive_cube(self.occluded(100.06))
+        trial.receive_cube(self.occluded(100.06, 3))
         self.assertEqual([e for e, _ in self.events].count('occluded'), 1)   # 연속 가림은 한 번만 알림
-        measured = kept[1]
+        # New frames arrive through the occlusion. They do not refresh valid XY.
+        self.now = 100.18
+        trial.ros_now_s = lambda: self.now
+        trial.receive_cube(self.occluded(100.16, 4, 'unreliable_face'))
+        self.now = 100.36
+        trial.receive_cube(self.occluded(100.34, 5))
         for key in ('joints', 'fk'):
-            trial.samples[key] = (trial.samples[key][0], measured + .45)
-        trial.snapshot(measured + .45)                  # 0.2 + 0.3 안쪽은 마지막 관측 사용
+            trial.samples[key] = (trial.samples[key][0], self.now)
+        trial.snapshot(self.now)
         with self.assertRaisesRegex(ValueError, 'stale cube'):
-            trial.snapshot(measured + .55)
+            trial.snapshot(100.46)
         # 다시 보이면 새 관측으로 바뀌고 가림 종료를 알린다.
-        trial.receive_cube(json.dumps(dict(self.cube, session_id='s', seq=3, capture_stamp_sec=100.08)))
-        self.assertEqual(trial.samples['cube'][0]['seq'], 3)
+        trial.receive_cube(json.dumps(dict(self.cube, session_id='s', seq=6, capture_stamp_sec=100.35)))
+        self.assertEqual(trial.samples['cube'][0]['seq'], 6)
         self.assertEqual(self.events[-1][0], 'visible')
+
+    def test_occlusion_cannot_establish_hold_during_retreat(self):
+        trial = self.policy_trial(.3)
+        ctl = trial.arm.controller
+        ctl.phase = Phase.RETREAT
+        ctl._lifted = True
+        # The last visible cube was inside. A cached position cannot prove it stayed there.
+        x, y = ctl.place_xy
+        trial.samples['cube'][0].update(x_m=x, y_m=y, yaw_rad=0.)
+        trial.receive_cube(self.occluded())
+        with patch.object(trial.arm, 'target', return_value=None):
+            for _ in range(2):
+                self.now += .04
+                trial.step()
+        self.assertEqual(ctl.hold_elapsed_s, 0.)
 
     def test_occlusion_disabled_still_stops(self):
         trial = self.policy_trial(0)
@@ -459,14 +490,50 @@ class RobotAdapterTests(unittest.TestCase):
         arm.controller.phase = Phase.CLOSE
         self.assertFalse(arm.state(low, held, stale).grasped)
 
-    def test_occlusion_while_holding_cube_never_expires(self):
-        # #53: 잡고 있는 동안 큐브 위치는 그리퍼에서 얻으므로 가려져도 만료되지 않는다.
+    def test_no_camera_heartbeat_while_grasped_stops_even_with_fresh_joints(self):
         trial = self.policy_trial(.3)
         trial.arm.controller.phase = Phase.TRANSPORT
         trial.arm.held = ((.3, 0.), 0., 0., 100.01)
         trial.receive_cube(self.occluded())
         self.assertIsNotNone(trial.started)
-        measured = trial.samples['cube'][1]
+        self.now += .31
         for key in ('joints', 'fk'):
-            trial.samples[key] = (trial.samples[key][0], measured + 5.)
-        trial.snapshot(measured + 5.)
+            trial.samples[key] = (trial.samples[key][0], self.now)
+        with self.assertRaisesRegex(ValueError, 'cube_stream_timeout'):
+            trial.output()
+        trial.ros_now_s = lambda: self.now
+        trial.receive_cube(self.occluded(100.30, 3))
+        self.assertIsNone(trial.started)
+        self.assertIsNone(trial.output())
+        self.assertEqual(trial.last_cube_rx, 100.)
+
+    def test_only_ordered_occlusions_can_refresh_pc_watchdog(self):
+        for reason in ('camera_timeout', 'processing_error', 'stale_after_inference',
+                       'stale_or_unordered', 'image_format', 'invalid_detection', 'unknown'):
+            trial = self.policy_trial(.3)
+            trial.receive_cube(self.occluded(reason=reason))
+            self.assertIsNone(trial.started)
+            self.assertIn(reason, self.events[-1][1]['reason'])
+        trial = self.policy_trial(.3)
+        trial.receive_cube(self.occluded())
+        self.now += .05
+        trial.receive_cube(self.occluded(100.06, 2))
+        self.assertIsNone(trial.started)
+        self.assertEqual(trial.last_cube_rx, 100.)
+
+    def test_capture_age_and_pc_heartbeat_are_separate(self):
+        self.cfg['real']['cube_stream_timeout_s'] = .12
+        trial = self.policy_trial(.3)
+        self.assertAlmostEqual(trial.last_cube_rx, 100.)
+        self.assertAlmostEqual(trial.samples['cube'][1], 99.91)
+        trial.snapshot(100.10)
+        with self.assertRaisesRegex(ValueError, 'cube_stream_timeout'):
+            trial.snapshot(100.13)
+
+    def test_occlusion_from_another_session_or_stale_capture_stops(self):
+        for change in (dict(session_id='new'), dict(capture_stamp_sec=100.04)):
+            trial = self.policy_trial(.3)
+            trial.ros_now_s = lambda: 100.26
+            trial.receive_cube(json.dumps(dict(json.loads(self.occluded()), **change)))
+            self.assertIsNone(trial.started)
+            self.assertEqual(trial.cube_session, 's')

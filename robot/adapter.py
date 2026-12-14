@@ -29,10 +29,17 @@ def positive(value, name):
     return value
 
 
-def cube_packet(data, last_seq, last_stamp, last_session=None, retired_sessions=None):
+def cube_packet(data, last_seq, last_stamp, last_session=None, retired_sessions=None,
+                *, allow_occlusion=False):
     packet = json.loads(data)
-    if not isinstance(packet, dict) or packet.get('valid') is not True or packet.get('frame_id') != 'base_link':
+    if not isinstance(packet, dict):
         raise ValueError('invalid cube observation')
+    occluded = (allow_occlusion and packet.get('valid') is False
+                and packet.get('reason') in ('no_target', 'unreliable_face'))
+    if packet.get('valid') is not True and not occluded:
+        raise ValueError(f"invalid cube observation ({packet.get('reason', 'unknown')})")
+    if packet.get('frame_id') != 'base_link':
+        raise ValueError('invalid cube frame')
     seq = packet['seq']
     stamp = _number(packet['capture_stamp_sec'], 'capture_stamp_sec')
     packet['capture_stamp_sec'] = stamp
@@ -48,6 +55,10 @@ def cube_packet(data, last_seq, last_stamp, last_session=None, retired_sessions=
     restart = retired_sessions is not None and session is not None and session != last_session
     if not restart and seq <= last_seq:
         raise ValueError('repeated or out-of-order cube observation')
+    if occluded:
+        if session != last_session:
+            raise ValueError('occlusion cannot resume from another camera session')
+        return packet
     for name in ('x_m', 'y_m', 'yaw_rad', 'confidence'):
         packet[name] = _number(packet[name], name)
     if not 0 <= packet['confidence'] <= 1:
@@ -248,6 +259,17 @@ class Arm:
         check_workspace(xyz, self.pitch, self.hardware['pose_range_limit'])
         return Target(xyz, self.pitch, float(solution[4]), command.gripper_open,
                       self.grip_angle(command.gripper_open))
+
+
+def policy_config(config, config_path, model_path):
+    """Apply only declared phase settings for the explicitly selected checkpoint."""
+    overrides = config['real'].get('policy_control_overrides', {})
+    for path, values in overrides.items():
+        if (Path(config_path).parent / path).resolve() == Path(model_path).resolve():
+            if set(values) - {'policy_phases', 'descend_residual_scale_m'}:
+                raise ValueError('unsupported policy control override')
+            return {**config, 'control': {**config['control'], **values}}
+    return config
 
 
 def load_policy(model_path, config_path, config):

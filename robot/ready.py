@@ -3,8 +3,8 @@ import math
 
 import numpy as np
 
-from robot.adapter import (JOINTS, Target, check_workspace, forward_matrix,
-                           positive, solve)
+from robot.adapter import (Arm, JOINTS, Target, check_workspace, forward_matrix,
+                           positive, read_yaml, solve)
 
 
 def check_pose(arm, joints, measured_xyz=None):
@@ -15,6 +15,18 @@ def check_pose(arm, joints, measured_xyz=None):
     pitch = float(sum(q[1:4]))
     check_workspace(xyz, pitch, arm.hardware['pose_range_limit'])
     return xyz, pitch
+
+
+def with_recorded_pose(config, path):
+    """Load only the ordered angles. Never import limits or policy settings from a pose."""
+    record = read_yaml(path)
+    if not isinstance(record, dict) or record.get('joint_names') != JOINTS:
+        raise ValueError('invalid ready pose joint_names')
+    arm = Arm(config)
+    q = arm.feedback(record.get('ready_joint_positions_rad'))
+    check_pose(arm, q)
+    arm.require_open(q[5])
+    return {**config, 'real': {**config['real'], 'ready_joint_positions_rad': q.tolist()}}
 
 
 def plan(arm, start, fk, period):

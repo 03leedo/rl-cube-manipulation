@@ -8,14 +8,9 @@ import time
 
 import numpy as np
 
-from robot.adapter import Arm, JOINTS, cube_packet, load_policy, positive, read_yaml, vector
+from robot.adapter import Arm, JOINTS, cube_packet, load_policy, policy_config, positive, read_yaml, vector
 from robot.control import Phase
 from robot import ready
-
-# 탑뷰에서 그리퍼가 큐브를 가려도 마지막 관측을 쓸 수 있는 단계 (#50).
-# 큐브가 가만히 있거나(접근·놓은 뒤) 잡는 중심과 XY가 같이 있는(하강·닫기·들기·내리기) 단계다.
-# 잡은 동안(들기·운반·내리기)과 놓은 직후는 큐브 위치를 그리퍼에서 얻으므로(#53) 만료 없이 기다린다.
-OCCLUSION_PHASES = tuple(Phase)
 
 
 class Trial:
@@ -30,10 +25,17 @@ class Trial:
         # Monitoring can precede /start. A null timeout is still refused on a real start.
         timeout = config['real']['observation_timeout_s']
         self.timeout = .30 if timeout is None else positive(timeout, 'observation_timeout_s')
+        real = config['real']
+        self.feedback_timeout = positive(real.get('feedback_timeout_s', self.timeout), 'feedback_timeout_s')
+        self.stream_timeout = positive(real.get('cube_stream_timeout_s', self.timeout), 'cube_stream_timeout_s')
+        self.ik_timeout = positive(real.get('ik_timeout_s', self.timeout), 'ik_timeout_s')
         self.samples = {}
         self.stamps = {}
         self.fk_joints = None
         self.seq, self.capture = -1, -1
+        # Valid positions and camera liveness have different lifetimes.
+        self.last_cube_rx = None
+        self.frame_seq, self.frame_capture = -1, -1
         self.cube_session = None
         self.retired_cube_sessions = set()
         self.started = None
@@ -56,12 +58,15 @@ class Trial:
         if self.started is not None:
             elapsed = time.monotonic() - self.started
             self.started = self.target = None
+            if self.occluded_since is not None:
+                self.samples.pop('cube', None)
+                self.occluded_since = None
             self.pending.clear()
             self.report('finished', elapsed_s=elapsed, reason=reason, success=success)
 
     def occlusion_allowed(self):
-        return (not self.preparing and self.occlusion_hold > 0.0 and self.started is not None and self.predict is not None
-                and self.arm.controller.phase in OCCLUSION_PHASES and 'cube' in self.samples)
+        return (self.needs_cube() and self.occlusion_hold > 0.0 and self.started is not None
+                and 'cube' in self.samples)
 
     def needs_cube(self):
         return self.args.mode == 'policy' and not self.preparing
@@ -84,38 +89,50 @@ class Trial:
         return age
 
     def cube_limit(self):
-        if not self.occlusion_allowed():
-            return self.timeout
-        if getattr(self.arm, 'held', None) is not None:
-            return math.inf
-        return self.timeout + self.occlusion_hold
+        if self.occluded_since is not None and self.occlusion_allowed():
+            return self.timeout + self.occlusion_hold
+        return self.timeout
+
+    def check_cube_stream(self, now):
+        if self.last_cube_rx is None or now - self.last_cube_rx > self.stream_timeout:
+            raise ValueError('cube_stream_timeout')
 
     def receive_cube(self, data):
-        if self.occlusion_allowed():
-            try:
-                packet = json.loads(data)
-            except (TypeError, ValueError):
-                packet = None
-            if isinstance(packet, dict) and packet.get('valid') is False:
-                # 가려진 프레임은 버리고 마지막 유효 관측을 유지한다. 만료는 cube_limit()가 지킨다.
-                if self.occluded_since is None:
-                    self.occluded_since = time.monotonic()
-                    self.report('occluded', phase=self.arm.controller.phase.name,
-                                reason=str(packet.get('reason', '')))
-                return
-        self.receive('cube', lambda: cube_packet(data, self.seq, self.capture,
-                                                 self.cube_session, self.retired_cube_sessions))
-        if self.occluded_since is not None and 'cube' in self.samples:
-            self.report('visible', occluded_s=time.monotonic() - self.occluded_since)
+        self.receive('cube', lambda: cube_packet(
+            data, self.frame_seq, self.frame_capture, self.cube_session, self.retired_cube_sessions,
+            allow_occlusion=self.occlusion_allowed()))
+
+    def accept_frame(self, packet, now):
+        """A fresh occlusion proves delivery but cannot update XYZ or extend a hold."""
+        self.last_cube_rx = now
+        self.frame_seq, self.frame_capture = packet['seq'], packet['capture_stamp_sec']
+        if packet.get('valid') is False:
+            if self.occluded_since is None:
+                self.occluded_since = now
+                self.report('occluded', phase=self.arm.controller.phase.name, reason=packet['reason'])
+            self.arm.controller.interrupt_hold()
+            return False
+        if self.occluded_since is not None:
+            self.report('visible', occluded_s=now - self.occluded_since)
             self.occluded_since = None
+        session = packet.get('session_id')
+        if self.cube_session is not None and session != self.cube_session:
+            self.retired_cube_sessions.add(self.cube_session)
+        self.cube_session = session
+        self.seq, self.capture = self.frame_seq, self.frame_capture
+        return True
 
     def receive(self, key, reader, stamp=None):
         required = key != 'cube' or self.needs_cube()
         try:
             now = time.monotonic()
-            if (required and self.started is not None and key in self.samples
-                    and now - self.samples[key][1] > (self.cube_limit() if key == 'cube' else self.timeout)):
-                self.stop(f'stale {key}')
+            if required and self.started is not None:
+                # Check the previous arrival before accepting a late recovery packet.
+                if key == 'cube':
+                    self.check_cube_stream(now)
+                if (key in self.samples and now - self.samples[key][1] >
+                        (self.cube_limit() if key == 'cube' else self.feedback_timeout)):
+                    self.stop(f'stale {key}')
             if stamp is not None:
                 ns = stamp.sec * 10**9 + stamp.nanosec
                 if ns <= self.stamps.get(key, -1):
@@ -127,12 +144,9 @@ class Trial:
                 age = self.capture_age(value)
                 if self.started is not None and age > self.timeout:
                     raise ValueError('stale cube capture')
+                if not self.accept_frame(value, now):
+                    return
                 measured_at -= age
-                session = value.get('session_id')
-                if self.cube_session is not None and session != self.cube_session:
-                    self.retired_cube_sessions.add(self.cube_session)
-                self.cube_session = session
-                self.seq, self.capture = value['seq'], value['capture_stamp_sec']
             self.samples[key] = (value, measured_at)
             if (not self.preparing and self.started is not None and self.predict is not None
                     and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
@@ -148,11 +162,12 @@ class Trial:
 
     def snapshot(self, now):
         for key in ('joints', 'fk'):
-            if key not in self.samples or now - self.samples[key][1] > self.timeout:
+            if key not in self.samples or now - self.samples[key][1] > self.feedback_timeout:
                 raise ValueError(f'missing or stale {key}')
         joints = self.samples['joints'][0] if self.fk_joints is None else self.fk_joints
         cube = None
         if self.needs_cube():
+            self.check_cube_stream(now)
             limit = self.cube_limit()
             if 'cube' not in self.samples or now - self.samples['cube'][1] > limit:
                 raise ValueError('missing or stale cube')
@@ -199,7 +214,11 @@ class Trial:
         self.ack_at = None
         self.first_sent = None
         self.pending.clear()
-        self.report('started', mode=self.args.mode, real=self.args.real)
+        policy = {}
+        if self.args.mode == 'policy':
+            policy = dict(model=str(self.args.model),
+                          policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
+        self.report('started', mode=self.args.mode, real=self.args.real, **policy)
 
     def _check_policy_start(self, fk, joints, cube):
         controller = self.arm.controller
@@ -217,21 +236,33 @@ class Trial:
         stamp = payload['stamp_ns']
         if stamp not in self.pending:
             return
-        if payload.get('ok') is not True:
+        now = time.monotonic()
+        if self.ik_expired(now) or now - self.pending[stamp] > self.ik_timeout:
+            self.stop('IK feedback timeout')
+        elif payload.get('ok') is not True:
             self.stop('IK: ' + str(payload.get('reason', 'rejected')))
         else:
-            self.ack_at = time.monotonic()
+            self.ack_at = now
             if self.preparing and self.first_ack is None:
                 self.first_ack = self.ack_at
             self.pending = {k: v for k, v in self.pending.items() if k > stamp}
+
+    def ik_expired(self, now):
+        last = self.first_sent if self.ack_at is None else self.ack_at
+        return last is not None and now - last > self.ik_timeout
 
     def check(self, now):
         values = self.snapshot(now)
         if now - self.started > self.limit:
             raise ValueError('time_limit')
-        if self.first_sent is not None and now - (self.ack_at or self.first_sent) > self.timeout:
+        if self.ik_expired(now):
             raise ValueError('IK feedback timeout')
         return values
+
+    def watchdog(self):
+        """Check input deadlines even between policy steps and command publications."""
+        if self.started is not None:
+            self.check(time.monotonic())
 
     def ready_step(self, now, q, fk):
         # A dry run previews the validated plan, never reports physical arrival.
@@ -290,6 +321,7 @@ class Trial:
                 or (self.arrival_stamp is not None
                     and cube['capture_stamp_sec'] <= self.arrival_stamp / 1e9)):
             return
+        self.check_cube_stream(now)
         self._check_policy_start(fk, q, cube)
         self.last_update = self.generated = now
         self.preparing = False
@@ -312,6 +344,9 @@ class Trial:
         if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
             return
         state = self.arm.state(fk, q, cube)
+        if self.occluded_since is not None and controller.phase in (Phase.RETREAT, Phase.HOLD):
+            # An estimated position cannot prove continuous placement in the goal.
+            state = replace(state, bottom_inside=False)
         if self.args.real and not self.arm.height_known(cube):
             raise ValueError('missing cube height evidence')
         if controller.phase == Phase.CLOSE:
@@ -347,7 +382,7 @@ class Trial:
             self.arm.require_open(q[5])
             if np.max(np.abs(q - self.path[self.index][0])) > 3 * self.arm.real['joint_tolerance_rad']:
                 raise ValueError('ready tracking error')
-        if self.target is not None and now - self.generated > self.timeout:
+        if self.target is not None and now - self.generated > self.ik_timeout:
             raise ValueError('expired control command')
         return self.target
 
@@ -368,6 +403,10 @@ def run(args):
     from std_srvs.srv import Trigger
 
     config = read_yaml(args.config)
+    if getattr(args, 'ready_pose', None):
+        config = ready.with_recorded_pose(config, args.ready_pose)
+    if args.mode == 'policy':
+        config = policy_config(config, args.config, args.model)
     topics = config['real']
     rclpy.init()
     node = Node('g15_control')
@@ -407,7 +446,7 @@ def run(args):
             xyz, fk_time = fk_history.pop(ns)
             if ns <= trial.stamps.get('fk', -1):
                 return
-            if trial.started is not None and time.monotonic() - min(joint_time, fk_time) > trial.timeout:
+            if trial.started is not None and time.monotonic() - min(joint_time, fk_time) > trial.feedback_timeout:
                 trial.stop('stale joint/FK pair')
                 trial.samples.pop('fk', None)
                 return
@@ -515,6 +554,8 @@ def run(args):
                 frames[key] = dict(value=value.tolist() if isinstance(value, np.ndarray) else value,
                                    age_s=now - received)
             report('monitor', samples=frames, running=trial.started is not None,
+                   cube_rx_age_s=None if trial.last_cube_rx is None else now - trial.last_cube_rx,
+                   cube_occluded=trial.occluded_since is not None,
                    target=asdict(trial.target) if trial.target else None)
 
         def guarded(callback):
@@ -530,6 +571,7 @@ def run(args):
         node.create_timer(trial.period, guarded(trial.step), clock=steady)
         node.create_timer(1 / hz, guarded(publish), clock=steady)
         node.create_timer(1.0, monitor, clock=steady)
+        node.create_timer(.02, guarded(trial.watchdog), clock=steady)
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
