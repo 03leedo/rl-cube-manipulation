@@ -37,6 +37,7 @@ class ArmDriver(Node):
         self._torque_enabled = False
         self._release_pending = False
         self._last_stamp_ns = None
+        self._ignored_target_time = None
         self._commanded: Optional[List[float]] = None
         self._target: Optional[List[float]] = None
         self._last_target_time: Optional[float] = None
@@ -114,8 +115,9 @@ class ArmDriver(Node):
                 return
             ordered.append(value)
 
+        now = time.monotonic()
         if not self._torque_enabled:
-            now = time.monotonic()
+            self._ignored_target_time = now
             if now - self._last_disabled_warning >= 2.0:
                 self.get_logger().warning(
                     "토크가 꺼져 있어 IK 목표를 실행하지 않습니다."
@@ -131,13 +133,25 @@ class ArmDriver(Node):
         if ns <= self._last_stamp_ns or not 0 <= age <= self._config.command_timeout_ms * 10**6:
             self.get_logger().warning("Ignoring pre-enable or stale joint target")
             return
+        # A publisher already streaming while off may keep re-stamping the
+        # previous run. Stay at the sampled pose until that stream has ended.
+        if self._ignored_target_time is not None:
+            if now - self._ignored_target_time <= self._config.command_timeout_ms / 1000:
+                self._ignored_target_time = now
+                if now - self._last_disabled_warning >= 2.0:
+                    self.get_logger().warning("Holding: stop the pre-enable joint target stream")
+                    self._last_disabled_warning = now
+                return
+            self._ignored_target_time = None
         self._last_stamp_ns = ns
         self._target = ordered
-        self._last_target_time = time.monotonic() - age / 1e9
+        self._last_target_time = now - age / 1e9
 
     def _on_torque(self, message: Bool) -> None:
         """Store a torque request; the control timer applies it."""
         if not message.data:
+            if self._last_target_time is not None:
+                self._ignored_target_time = self._last_target_time
             self._clear_targets()
             self._release_pending = True
         elif not self._release_pending:

@@ -58,7 +58,6 @@ def test_real_log_hold_no_motion_until_new_ik_command(arm, auto):
     assert not sim.packets
     old = NS(name=bus.config.joint_names, position=[0.] * 6,
              header=NS(stamp=NS(sec=0, nanosec=999999999)))
-    driver._on_target(old)
     request(driver)
     assert driver._torque_enabled
     assert [a for a, _ in sim.packets] == ([41] if auto else [41, 40])
@@ -89,6 +88,29 @@ def test_real_log_hold_no_motion_until_new_ik_command(arm, auto):
     sim.reg[1][56] = 2100  # Manually moved while released.
     request(driver)
     assert driver._torque_enabled and sim.reg[1][42] == 2100
+
+
+def test_stream_started_while_off_cannot_move_arm_on_enable(arm):
+    sim, driver = arm
+    message = NS(name=sim.bus.config.joint_names, position=[0.] * 6,
+                 header=NS(stamp=NS(sec=1, nanosec=0)))
+    with patch(PACKAGE + '.arm_driver.time') as clock:
+        clock.monotonic.return_value = 1.
+        driver._on_target(message)
+        request(driver)
+        for i in range(1, 20):
+            clock.monotonic.return_value = 1 + .04 * i
+            driver.ns = round(clock.monotonic.return_value * 1e9)
+            message.header.stamp.nanosec = driver.ns - 10**9
+            driver._on_target(message)
+            driver._control_step()
+        assert driver._torque_enabled and len(sim.packets) == 1
+        clock.monotonic.return_value = 2.1
+        driver.ns = 2_100_000_000
+        message.header.stamp = NS(sec=2, nanosec=100000000)
+        driver._on_target(message)
+        driver._control_step()
+        assert len(sim.packets) == 2
 
 
 @pytest.mark.parametrize('fault', ['wrong_goal', 'moved', 'mixed', 'tx', 'mode', 'readback'])
