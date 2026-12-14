@@ -1,4 +1,4 @@
-"""One-shot opening check for the measured G15 bench pose, encoder ticks."""
+"""Historical one-axis checks at the 12/12 bench pose. Offline replay only."""
 import time
 
 

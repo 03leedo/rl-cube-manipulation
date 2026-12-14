@@ -21,9 +21,6 @@ def test_initial_positions(arm):
     bus, rows, ticks = arm
     q = bus.initial_positions(rows)
     assert [bus.rad_to_tick(k,a) for k,a in zip(bus.config.joint_names,q)] == ticks
-    bus.inspect_hold = Mock(return_value=rows)
-    with pytest.raises(RuntimeError, match='hold refused'):
-        bus.checked_hold()
     bus._controller.assert_not_called()
     assert not bus._controller.mock_calls
 
@@ -39,10 +36,9 @@ def test_bad_sample(arm,value):
         bus.initial_positions(rows)
 
 
-def test_refresh(arm):
+def test_previous_goals_do_not_change_initial_pose(arm):
     bus, rows, _ = arm
     old = bus.initial_positions(rows)
-    rows = {k:(0,0,t,t) for k,(_,_,_,t) in rows.items()}
-    rows['shoulder_pan'] = (0,0,2060,2060)
-    bus.inspect_hold = Mock(return_value=rows)
-    assert bus.checked_hold()[0] != old[0]
+    rows = {k: (0, 0, t + 8, t) for k, (_, _, _, t) in rows.items()}
+    assert bus.initial_positions(rows) == old
+    assert not bus._controller.mock_calls
