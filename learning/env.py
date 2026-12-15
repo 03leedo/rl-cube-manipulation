@@ -112,7 +112,8 @@ def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = 
 # 실패 페널티를 주지 않는다. 급변 패널티는 선택한 정책 단계에서만 계산하고,
 # 각 정책 구간이 시작될 때 직전 행동은 0이다.
 #
-# phase_bonus는 정책 단계를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
+# phase_bonus는 정책 단계(기본 APPROACH, TRANSPORT. control.policy_phases에 ALIGN_DESCEND를
+# 넣으면 하강도 포함, #56)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
 # 목표 근처에서는 거리 진행 보상이 수 mm × 10 = 0.0x로 작아서, 허용 오차 안으로 들어가는
 # 마지막 몇 mm를 줄일 동기가 약했다. 단계 완료 보너스가 그 동기를 준다. 두 변형에 같다.
 
@@ -127,6 +128,14 @@ class RewardConfig:
     failure_penalty: float = 5.0
     action_change_weight: float = 0.0
     phase_bonus: float = 0.0
+    # 하강을 끝내고 닫기로 넘어간 틱에 w * max(0, 1 - 잡는 중심과 큐브 중심의 XY 거리 / scale) (#56).
+    # 정책이 하강을 맡으면 4 mm 허용 범위 안에 들어가자마자 닫혀 중심에서 어긋나게 잡았다. 기본 0(끔).
+    grasp_center_weight: float = 0.0
+    grasp_center_scale_m: float = 0.004
+    # 놓기를 마친 틱(LOWER_RELEASE→RETREAT)에 w * max(0, 1 - 큐브 중심과 목표 중심의 XY 거리 / scale) (#56 4차).
+    # 놓은 큐브가 목표 영역 가장자리에 걸려 HOLD 유지에 실패하는 경우를 줄인다. 기본 0(끔).
+    place_center_weight: float = 0.0
+    place_center_scale_m: float = 0.01
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -140,6 +149,10 @@ class RewardConfig:
             failure_penalty=float(reward["failure_penalty"]),
             action_change_weight=float(reward[f"{variant}_action_change_weight"]),
             phase_bonus=float(reward.get("phase_bonus") or 0.0),
+            grasp_center_weight=float(reward.get("grasp_center_weight") or 0.0),
+            grasp_center_scale_m=float(reward.get("grasp_center_scale_m") or 0.004),
+            place_center_weight=float(reward.get("place_center_weight") or 0.0),
+            place_center_scale_m=float(reward.get("place_center_scale_m") or 0.01),
         )
 
 
@@ -150,10 +163,12 @@ class RewardStep:
     same_destination: bool       # 틱 동안 목적지가 바뀌었으면 False
     action: np.ndarray           # 이번 틱에 실제로 사용한 정규화 XY 행동 (정책 단계가 아니면 0)
     previous_action: np.ndarray  # 직전 행동 (정책 구간 시작 시 0)
-    policy_active: bool          # 정책이 담당하는 단계인지
+    policy_active: bool          # 정책 단계(control.policy_phases) 틱인지
     success: bool
     failure: bool
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
+    grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
+    place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -165,12 +180,20 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     """(total_reward, reward_terms)를 반환한다. total은 항상 terms의 합이다."""
     progress = (step.d_before - step.d_after) if step.same_destination else 0.0
     change = action_change(step.action, step.previous_action) if step.policy_active else 0.0
+    center = 0.0
+    if step.grasp_offset_m is not None and config.grasp_center_weight > 0.0:
+        center = config.grasp_center_weight * max(0.0, 1.0 - step.grasp_offset_m / config.grasp_center_scale_m)
+    place = 0.0
+    if step.place_offset_m is not None and config.place_center_weight > 0.0:
+        place = config.place_center_weight * max(0.0, 1.0 - step.place_offset_m / config.place_center_scale_m)
     terms = {
         "progress": config.progress_weight * float(progress),
         "phase": config.phase_bonus * float(step.phase_done),
         "success": config.success_bonus * float(step.success),
         "failure": -config.failure_penalty * float(step.failure),
         "action_change": -config.action_change_weight * change,
+        "grasp_center": float(center),
+        "place_center": float(place),
     }
     return float(sum(terms.values())), terms
 
@@ -711,6 +734,17 @@ class PickPlaceEnv(gym.Env):
 
         self.model = mujoco.MjModel.from_xml_path(str(resolve_path(cfg["model"]["scene"])))
         self.data = mujoco.MjData(self.model)
+        # 마찰 도메인 랜덤화 (#56 6차). [하한, 상한]이면 reset마다 모든 geom 미끄럼 마찰에 같은 배율을 곱한다.
+        # 기준값에서 곱하므로 누적되지 않는다. 기본 null(끔).
+        self._base_friction = self.model.geom_friction[:, 0].copy()
+        scale_range = (cfg.get("training") or {}).get("friction_scale_range")
+        self.friction_scale_range = None
+        if scale_range is not None:
+            lo, hi = (float(v) for v in scale_range)
+            if not 0.0 < lo <= hi:
+                raise ConfigError(f"training.friction_scale_range는 0 < 하한 <= 상한이어야 한다: {scale_range}")
+            self.friction_scale_range = (lo, hi)
+        self.friction_scale = 1.0
         self.robot = SimRobot(self.model, self.data, IKConfig.from_dict(cfg["model"].get("ik")))
         self.frame_skip = int(round(float(cfg["control"]["policy_period_s"]) / self.model.opt.timestep))
         self.dt = self.frame_skip * self.model.opt.timestep
@@ -821,6 +855,10 @@ class PickPlaceEnv(gym.Env):
             # 노이즈는 배치 3번 추출 뒤 별도 RNG로 → 같은 seed면 배치는 노이즈 유무와 무관하게 같다.
             self._noise_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
             self._noise_bias = self._noise_rng.normal(0.0, noise.cube_xy_bias_std_m, 2)
+        if self.friction_scale_range is not None:
+            # 배치·노이즈 추출 뒤에 뽑는다 → 같은 seed면 배치와 노이즈는 랜덤화 유무와 무관하게 같다.
+            self.friction_scale = float(self.np_random.uniform(*self.friction_scale_range))
+            self.model.geom_friction[:, 0] = self._base_friction * self.friction_scale
 
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
@@ -851,7 +889,8 @@ class PickPlaceEnv(gym.Env):
         self._success = False
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
-        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change")}
+        self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
+                                             "grasp_center", "place_center")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -931,7 +970,15 @@ class PickPlaceEnv(gym.Env):
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
+        # 정책 단계 하나를 끝내고 다음 단계로 넘어간 틱. 기본(접근·운반)에서는 기존과 같고,
+        # 하강도 정책이면 접근→하강, 하강→닫기에서 각각 준다 (#56).
         step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
+        if phase_before == Phase.ALIGN_DESCEND and phase == Phase.CLOSE:
+            # 닫기를 결정한 측정(m)에서 잡는 중심과 실제 큐브 중심(참값)의 수평 거리
+            step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
+        if phase_before == Phase.LOWER_RELEASE and phase == Phase.RETREAT:
+            goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
+            step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))
         reward, terms = compute_reward(step, self.reward_config)
         self._record(applied, previous_action, terms)
         return reward, terms

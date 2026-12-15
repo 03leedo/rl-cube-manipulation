@@ -124,6 +124,81 @@ def test_observation_noise_changes_seen_cube_only_and_keeps_placement():
     clean_env.close(); noisy_env.close()
 
 
+def _greedy(obs):
+    """관측의 목표 오차 쪽으로 가는 단순 비례 행동 (정책 대신 쓰는 시험용)."""
+    error = obs[8:10] * CFG["observation"]["error_scale_m"]
+    return np.clip(error / CFG["control"]["action_scale_xy_m"], -1, 1).astype(np.float32)
+
+
+def _stages_seen(env, seed, limit=400):
+    obs, info = env.reset(seed=seed)
+    seen, phase_rewards = [info["stage"]], []
+    for _ in range(limit):
+        obs, reward, terminated, truncated, info = env.step(_greedy(obs))
+        seen.append(info["stage"])
+        phase_rewards.append(info["reward_terms"]["phase"])
+        assert obs[int(np.argmax(obs[:8]))] == 1.0
+        if terminated or truncated:
+            break
+    return seen, phase_rewards, info
+
+
+def test_default_policy_steps_skip_descend():
+    """#56: policy_phases가 없으면(기본 접근·운반) 하강이 규칙 구간이라 정책 관측으로 돌려주지 않는다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"].pop("policy_phases", None)
+    cfg["control"].pop("descend_residual_scale_m", None)
+    e = PickPlaceEnv(config=cfg)
+    try:
+        seen, _, info = _stages_seen(e, seed=3)
+    finally:
+        e.close()
+    assert "ALIGN_DESCEND" not in seen[:-1]
+    assert info["success"]
+
+
+def test_policy_descend_returns_descend_observations_and_phase_bonus():
+    """#56: policy_phases에 ALIGN_DESCEND를 넣으면 하강 중에도 정책 관측을 돌려주고,
+    접근을 끝낸 틱과 하강을 끝낸 틱에 단계 보너스를 각각 준다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"]["policy_phases"] = ["APPROACH", "ALIGN_DESCEND", "TRANSPORT"]
+    e = PickPlaceEnv(config=cfg)
+    try:
+        seen, phase_rewards, info = _stages_seen(e, seed=3)
+    finally:
+        e.close()
+    assert seen.count("ALIGN_DESCEND") >= 3
+    bonus = CFG["reward"]["phase_bonus"]
+    assert sum(r > 0 for r in phase_rewards) == 3            # 접근·하강·운반 완료
+    assert all(r in (0.0, bonus) for r in phase_rewards)
+    assert info["success"]
+
+
+def test_residual_descend_with_zero_action_matches_rule_and_rewards_centre_once():
+    """#56 D안: 잔차 하강에서 행동 0이면 규칙 하강과 같고, 중심 잡기 보상은 닫기 전환 틱에 한 번이다."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["control"].update(policy_phases=["APPROACH", "ALIGN_DESCEND", "TRANSPORT"], descend_residual_scale_m=0.002)
+    cfg["reward"].update(grasp_center_weight=3.0, grasp_center_scale_m=0.004)
+    e = PickPlaceEnv(config=cfg, variant="smooth")
+    centre = []
+    try:
+        obs, info = e.reset(seed=3)
+        for _ in range(400):
+            action = np.zeros(2, dtype=np.float32) if info["stage"] == "ALIGN_DESCEND" else _greedy(obs)
+            obs, _, terminated, truncated, info = e.step(action)
+            centre.append(info["reward_terms"]["grasp_center"])
+            if terminated or truncated:
+                break
+    finally:
+        e.close()
+    assert info["success"]
+    hits = [c for c in centre if c != 0.0]
+    assert len(hits) == 1 and 0.0 < hits[0] <= 3.0
+
+
 def test_measurement_uses_current_joint_state(env):
     """틱 끝 측정이 현재 관절값 기준인지 (#18). mj_step만 하면 site 위치가 한 스텝 늦다."""
     import mujoco
@@ -133,3 +208,48 @@ def test_measurement_uses_current_joint_state(env):
     xpos = env.data.site_xpos.copy()
     mujoco.mj_forward(env.model, env.data)
     assert np.abs(env.data.site_xpos - xpos).max() < 1e-9
+
+
+def test_place_center_reward_given_once_when_released():
+    """#56 4차: 놓기 보상은 LOWER_RELEASE→RETREAT 전환 틱에 한 번, 큐브가 목표 중심 가까이면 양수."""
+    import copy
+    cfg = copy.deepcopy(CFG)
+    cfg["reward"].update(place_center_weight=3.0, place_center_scale_m=0.01)
+    e = PickPlaceEnv(config=cfg, variant="smooth")
+    place = []
+    try:
+        obs, info = e.reset(seed=3)
+        for _ in range(400):
+            obs, _, terminated, truncated, info = e.step(_greedy(obs))
+            place.append(info["reward_terms"]["place_center"])
+            if terminated or truncated:
+                break
+    finally:
+        e.close()
+    assert info["success"]
+    hits = [c for c in place if c != 0.0]
+    assert len(hits) == 1 and 0.0 < hits[0] <= 3.0
+
+
+def test_friction_randomization_scales_from_base_and_keeps_placement():
+    """#56 6차: training.friction_scale_range가 있으면 reset마다 마찰 배율을 뽑는다. 배치는 그대로."""
+    import copy
+    plain = PickPlaceEnv(config=copy.deepcopy(CFG), variant="smooth")
+    cfg = copy.deepcopy(CFG)
+    cfg["training"]["friction_scale_range"] = [0.3, 0.3]
+    rand = PickPlaceEnv(config=cfg, variant="smooth")
+    try:
+        base = plain.model.geom_friction[:, 0].copy()
+        o1, _ = plain.reset(seed=5)
+        o2, _ = rand.reset(seed=5)
+        np.testing.assert_allclose(rand.model.geom_friction[:, 0], 0.3 * base)
+        np.testing.assert_allclose(plain.model.geom_friction[:, 0], base)
+        np.testing.assert_allclose(o1, o2)
+        rand.reset(seed=6)                                    # 두 번째 reset도 기준값에서 배율 (누적 아님)
+        np.testing.assert_allclose(rand.model.geom_friction[:, 0], 0.3 * base)
+        cfg["training"]["friction_scale_range"] = [0.0, 1.0]
+        with pytest.raises(Exception):
+            PickPlaceEnv(config=cfg, variant="smooth")
+    finally:
+        plain.close()
+        rand.close()

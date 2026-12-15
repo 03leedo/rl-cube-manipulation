@@ -210,3 +210,11 @@ def test_policy_selection_last_step_uses_final_weights(tmp_path, runs_dir, monke
     a = SAC.load(run_dir / "policy_best.zip", device="cpu").policy.state_dict()
     b = SAC.load(run_dir / "policy_final.zip", device="cpu").policy.state_dict()
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_init_policy_option_parsed():
+    # #56 4차: --init-policy로 기존 정책에서 이어서 학습한다
+    from learning.train import parse_args
+    args = parse_args(["--variant", "smooth", "--run-name", "x", "--init-policy", "policies/policy_final.zip"])
+    assert args.init_policy == "policies/policy_final.zip"
+    assert parse_args(["--variant", "smooth", "--run-name", "x"]).init_policy is None
