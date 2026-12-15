@@ -1,12 +1,8 @@
-import sys
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ros2_ws/src/week06_ee_control"))
-from week06_ee_control.gripper_check import GripperCheck, WristCheck, WristReturnCheck
-sys.path.pop(0)
+from records.hold_ece3_l72.gripper_check import GripperCheck, WristCheck, WristReturnCheck
 
 
 def make():
@@ -20,7 +16,7 @@ def make():
 
 def test_open():
     check, rows = make()
-    with patch('week06_ee_control.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(40)]):
+    with patch('records.hold_ece3_l72.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(40)]):
         for _ in range(26):
             result = check.step()
     assert result == 2459
@@ -70,7 +66,7 @@ def test_wrist_only():
     bus.inspect_hold.return_value = rows
     bus.wrist_step.side_effect = lambda t: rows.update(wrist_roll=(0, 1, t, t))
     check = WristCheck(bus)
-    with patch('week06_ee_control.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(40)]):
+    with patch('records.hold_ece3_l72.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(40)]):
         for _ in range(14):
             result = check.step()
     assert result == 3067
@@ -120,7 +116,7 @@ def test_reverse_roll(stall):
     bus.inspect_hold.return_value = rows
     bus.wrist_return_step.side_effect = lambda t: rows.update(wrist_roll=(0, 1, t, t))
     check = WristReturnCheck(bus)
-    with patch('week06_ee_control.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(45)]):
+    with patch('records.hold_ece3_l72.gripper_check.time.monotonic', side_effect=[i*.06 for i in range(45)]):
         for i in range(40):
             result = check.step()
             if stall and i == 4:

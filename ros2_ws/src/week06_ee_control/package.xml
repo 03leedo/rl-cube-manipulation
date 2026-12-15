@@ -3,7 +3,7 @@
   <name>week06_ee_control</name>
   <version>0.1.0</version>
   <description>Group 15 pick-and-place arm driver and kinematics</description>
-  <maintainer email="g15@localhost">Group 15</maintainer>
+  <maintainer email="g15@example.com">Group 15</maintainer>
   <license>Course project</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>ament_index_python</exec_depend>

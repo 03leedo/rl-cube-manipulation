@@ -1,10 +1,22 @@
 """Minimal Feetech servo interface used by the week 6 arm driver."""
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 import yaml
+
+
+# G15 STS3215, 4096 ticks/rev. Keep arming independent of the ready-pose tolerance.
+HOLD_DRIFT_TICKS = 3
+HOLD_SAMPLE_TIMEOUT_S = 0.10
+HOLD_SPEED = 60
+HOLD_ACCELERATION = 1
+
+
+class TorqueOffError(RuntimeError):
+    """Torque release could not be confirmed on every configured axis."""
 
 
 @dataclass
@@ -141,26 +153,54 @@ class FeetechBus:
         acceleration: int,
     ) -> None:
         """Convert a complete radian target and send it to every servo."""
-        command = {
-            self.config.servo_id[name]: self.rad_to_tick(name, radians)
-            for name, radians in zip(self.config.joint_names, positions)
-        }
-        result = self._controller.write_position(
-            command,
-            speed=speed,
-            acceleration=acceleration,
-        )
-        if isinstance(result, dict):
-            failures = [
-                servo_id for servo_id, succeeded in result.items()
-                if not succeeded
-            ]
-            if failures:
-                raise RuntimeError(f"servo write 실패: ids={failures}")
+        if len(positions) != len(self.config.joint_names):
+            raise ValueError("incomplete joint target")
+        ticks = {}
+        for name, angle in zip(self.config.joint_names, positions):
+            low, high = self.config.limit_rad[name]
+            if not low <= angle <= high:
+                raise ValueError(f"invalid target: {name}={angle}")
+            ticks[name] = self.rad_to_tick(name, angle)
+        self._write_ticks(ticks, speed, acceleration)
+
+    def _write_ticks(self, ticks, speed, acceleration, *, deadline=None):
+        """Send one STS goal packet. ServoController.write_position enables first."""
+        import scservo_sdk as sdk
+        handler = self._controller.packet_handler
+        group = handler.groupSyncWrite
+        group.clearParam()
+        try:
+            for name in self.config.joint_names:
+                motor = self.config.servo_id[name]
+                if not handler.SyncWritePosEx(motor, ticks[name], speed, acceleration):
+                    raise RuntimeError(f"cannot stage goal: {name}")
+            if deadline is not None and time.monotonic() > deadline:
+                raise RuntimeError("hold sample expired")
+            if group.txPacket() != sdk.COMM_SUCCESS:
+                raise RuntimeError("STS goal transmission failed")
+        finally:
+            group.clearParam()
 
     def disable_torque(self) -> None:
-        """Release every servo torque."""
-        self._controller.disable_all_servos()
+        """The controller only logs individual failures, so verify the result."""
+        import scservo_sdk as sdk
+        try:
+            self._controller.disable_all_servos()
+            handler = self._controller.packet_handler
+            for name, motor in self.config.servo_id.items():
+                value, result, error = handler.read1ByteTxRx(motor, sdk.SMS_STS_TORQUE_ENABLE)
+                if result != sdk.COMM_SUCCESS or error or value != 0:
+                    raise RuntimeError(f"{name}: torque={value} comm={result} error={error}")
+        except Exception as exc:
+            raise TorqueOffError(f"torque OFF unconfirmed: {exc}") from exc
+
+    @staticmethod
+    def _read(method, motor, address):
+        import scservo_sdk as sdk
+        value, result, error = method(motor, address)
+        if result != sdk.COMM_SUCCESS or error:
+            raise RuntimeError(f"motor={motor} register={address} comm={result} error={error}")
+        return value
 
     def inspect_hold(self):
         """Read STS registers without changing torque, mode or goals."""
@@ -169,12 +209,7 @@ class FeetechBus:
             raise RuntimeError("Unsupported servo type for hold check")
         handler = self._controller.packet_handler
 
-        def read(method, motor, address):
-            value, result, error = method(motor, address)
-            if result != sdk.COMM_SUCCESS or error:
-                raise RuntimeError(f"motor={motor} register={address} comm={result} error={error}")
-            return value
-
+        read = self._read
         rows = {}
         for name in self.config.joint_names:
             motor = self.config.servo_id[name]
@@ -186,56 +221,75 @@ class FeetechBus:
             )
         return rows
 
-    def initial_positions(self, rows):
-        """Prepare a software hold from actual encoder values, without a bus write."""
-        if set(rows) != set(self.config.joint_names):
+    def initial_positions(self, rows, *, torque=0):
+        """Validate a full STS sample. Old goal registers are not initial targets."""
+        names = self.config.joint_names
+        if (len(names) != 6 or len(set(names)) != 6 or set(rows) != set(names)
+                or set(self.config.servo_id) != set(names)
+                or len(set(self.config.servo_id.values())) != 6
+                or any(not 1 <= i < 254 for i in self.config.servo_id.values())):
             raise RuntimeError("incomplete initial position sample")
         positions = []
-        for name in self.config.joint_names:
-            mode, torque, _, actual = rows[name]
+        for name in names:
+            mode, enabled, _, actual = rows[name]
             angle = self.tick_to_rad(name, actual)
             low, high = self.config.limit_rad[name]
-            if (mode != 0 or torque != 0 or not 0 <= actual < self.config.ticks_per_rev
-                    or not low <= angle <= high):
-                raise RuntimeError(f"invalid initial state: {name} {mode=} {torque=} {actual=}")
+            if (mode != 0 or enabled != torque or not 0 <= actual < self.config.ticks_per_rev
+                    or not low <= angle <= high or self.rad_to_tick(name, angle) != actual):
+                raise RuntimeError(f"invalid hold state: {name} {mode=} {enabled=} {actual=}")
             positions.append(angle)
         return positions
 
-    def checked_hold(self):
-        """Re-sample before enabling. A software target cannot prime STS registers."""
+    def _verify_hold(self, ticks, *, allow_off):
         rows = self.inspect_hold()
-        measured = self.initial_positions(rows)
+        # Some STS firmwares enable on the first goal packet. A partial enable
+        # is a fault, never a reason to energize the remaining axes.
+        off = allow_off and all(row[1] == 0 for row in rows.values())
+        self.initial_positions(rows, torque=0 if off else 1)
         for name, (_, _, goal, actual) in rows.items():
-            if goal != actual:
-                raise RuntimeError(f"hold refused: {name} {goal=} {actual=}")
-        return measured
+            if goal != ticks[name] or abs(actual - ticks[name]) > HOLD_DRIFT_TICKS:
+                raise RuntimeError(f"hold mismatch: {name} expected={ticks[name]} {goal=} {actual=}")
+        return not off
 
-    def gripper_step(self, tick):
-        """Send one speed-limited STS position command to the bench gripper only."""
+    def enable_hold(self):
+        """Only called on an explicit enable request. Roll back even a partial write."""
         import scservo_sdk as sdk
-        if self.config.servo_id["gripper"] != 6 or not 2365 <= tick <= 2459:
-            raise RuntimeError("unexpected gripper ID or position")
-        result, error = self._controller.packet_handler.WritePosEx(6, tick, 60, 1)
-        if result != sdk.COMM_SUCCESS or error:
-            raise RuntimeError(f"gripper write failed {result=} {error=}")
+        try:
+            first = self.inspect_hold()
+            self.initial_positions(first)
+            handler = self._controller.packet_handler
+            limits = {
+                name: (self._read(handler.read2ByteTxRx, motor, sdk.SMS_STS_MIN_ANGLE_LIMIT_L),
+                       self._read(handler.read2ByteTxRx, motor, sdk.SMS_STS_MAX_ANGLE_LIMIT_L))
+                for name, motor in self.config.servo_id.items()
+            }
+            deadline = time.monotonic() + HOLD_SAMPLE_TIMEOUT_S
+            rows = self.inspect_hold()
+            positions = self.initial_positions(rows)
+            ticks = {name: row[3] for name, row in rows.items()}
+            for name, actual in ticks.items():
+                low, high = limits[name]
+                if not 0 <= low <= actual <= high < self.config.ticks_per_rev:
+                    raise RuntimeError(f"outside servo limits: {name}={actual} [{low}, {high}]")
+                if abs(actual - first[name][3]) > HOLD_DRIFT_TICKS:
+                    raise RuntimeError(f"arm moving during hold request: {name}")
 
-    def wrist_step(self, tick):
-        """Restricted wrist roll test at the measured G15 pose."""
-        self._checked_roll(tick, 3032, 3067)
-
-    def wrist_return_step(self, tick):
-        """Restrict the reverse trial to its own measured interval."""
-        self._checked_roll(tick, 2950, 3063)
-
-    def _checked_roll(self, tick, first, last):
-        import scservo_sdk as sdk
-        if (self.config.servo_id.get("wrist_roll") != 5 or
-                list(self.config.servo_id.values()).count(5) != 1 or
-                not first <= tick <= last):
-            raise RuntimeError("unexpected wrist ID or position")
-        low, high = self.config.limit_rad["wrist_roll"]
-        if not low <= self.tick_to_rad("wrist_roll", tick) <= high:
-            raise RuntimeError("wrist limit")
-        result, error = self._controller.packet_handler.WritePosEx(5, tick, 60, 1)
-        if result != sdk.COMM_SUCCESS or error:
-            raise RuntimeError(f"wrist write failed {result=} {error=}")
+            # The first potentially energizing packet contains only the fresh
+            # raw encoders, for all axes together, with a bounded speed.
+            self._write_ticks(ticks, HOLD_SPEED, HOLD_ACCELERATION, deadline=deadline)
+            if not self._verify_hold(ticks, allow_off=True):
+                group = sdk.GroupSyncWrite(handler, sdk.SMS_STS_TORQUE_ENABLE, 1)
+                for motor in self.config.servo_id.values():
+                    if not group.addParam(motor, [1]):
+                        raise RuntimeError(f"cannot stage torque: {motor}")
+                if time.monotonic() > deadline:
+                    raise RuntimeError("hold verification expired")
+                if group.txPacket() != sdk.COMM_SUCCESS:
+                    raise RuntimeError("STS torque transmission failed")
+                self._verify_hold(ticks, allow_off=False)
+            if time.monotonic() > deadline:
+                raise RuntimeError("hold confirmation expired")
+            return positions
+        except Exception:
+            self.disable_torque()
+            raise

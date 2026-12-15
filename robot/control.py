@@ -28,6 +28,21 @@ class Phase(IntEnum):
 
 PHASE_NAMES = tuple(phase.name for phase in Phase)
 _EPS = 1e-9
+# 정책(SAC)이 XY를 정할 수 있는 단계 (#56). 접근·운반은 항상 정책이고, 하강 정렬은 선택이다.
+# 그 밖의 단계(닫기·들기·내리기·후퇴·유지)는 정책 관측·행동이 의미 없는 규칙 구간이다.
+_POLICY_CAPABLE = (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.TRANSPORT)
+
+
+def _policy_phases(value):
+    if isinstance(value, (str, bytes)):
+        raise ValueError('policy_phases must be a list of phase names')
+    try:
+        phases = {Phase[v] if isinstance(v, str) else Phase(v) for v in value}
+    except (KeyError, ValueError, TypeError) as exc:
+        raise ValueError(f'policy_phases must contain phase names: {value!r}') from exc
+    if not phases <= set(_POLICY_CAPABLE) or not {Phase.APPROACH, Phase.TRANSPORT} <= phases:
+        raise ValueError('policy_phases must include APPROACH and TRANSPORT and may add ALIGN_DESCEND only')
+    return tuple(sorted(phases))
 
 
 def _number(value, name):
@@ -84,6 +99,12 @@ class ControllerConfig:
     # 잡는 높이에 닿으면 원래 위치로 돌아온 뒤 닫는다. 0이면 기존 동작.
     descend_side_offset_m: float = 0.0
     hold_clear_back_m: float = 0.0
+    # 정책이 XY를 정하는 단계 (#56). 기본은 접근·운반. ALIGN_DESCEND를 넣으면 하강 중 XY도 정책이
+    # 정하고(높이·손목 방향·전환 판정은 그대로 규칙), descend_side_offset_m은 정책 목표점에 들어간다.
+    policy_phases: tuple = (Phase.APPROACH, Phase.TRANSPORT)
+    # 0보다 크면 하강 중 정책 행동을 잔차(residual)로 쓴다: XY = 규칙 목표점(goal_xy) + 행동 × 이 값(m).
+    # 0이면 접근·운반과 같이 현재 위치 + 행동 × action_scale_xy_m. ALIGN_DESCEND가 정책 단계일 때만 쓴다.
+    descend_residual_scale_m: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -96,6 +117,9 @@ class ControllerConfig:
                 if not isinstance(self.grasp_axis_fixed_side, bool):
                     raise ValueError('grasp_axis_fixed_side must be true or false')
                 continue
+            if name == 'policy_phases':
+                object.__setattr__(self, name, _policy_phases(self.policy_phases))
+                continue
             if name in ('goal_center_xy_m', 'place_offset_xy_m'):
                 object.__setattr__(self, name, _vector(getattr(self, name), 2, name))
             else:
@@ -106,6 +130,10 @@ class ControllerConfig:
                 raise ValueError(f'{name} must be positive')
         if not 0.0 <= self.descend_side_offset_m < 0.02:
             raise ValueError('descend_side_offset_m must be in [0, 0.02)')
+        if not 0.0 <= self.descend_residual_scale_m < 0.01:
+            raise ValueError('descend_residual_scale_m must be in [0, 0.01)')
+        if self.descend_residual_scale_m > 0.0 and Phase.ALIGN_DESCEND not in self.policy_phases:
+            raise ValueError('descend_residual_scale_m needs ALIGN_DESCEND in policy_phases')
         if not 0.0 <= self.hold_clear_back_m < 0.15:
             raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
@@ -132,7 +160,7 @@ class ControllerConfig:
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
                     'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
-                    'hold_clear_back_m'):
+                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -240,10 +268,13 @@ class PhaseController:
 
     @property
     def policy_active(self):
-        return not self.done and self.phase in (Phase.APPROACH, Phase.TRANSPORT)
+        return not self.done and self.phase in self.config.policy_phases
 
     def goal_xy(self, state: ControllerState):
         """현재 단계의 관측/보상용 목표. 전이 전후의 목표를 섞어 보상하지 않는다."""
+        if self.phase == Phase.ALIGN_DESCEND and Phase.ALIGN_DESCEND in self.config.policy_phases:
+            # 정책이 하강을 맡으면 비켜 내려가기도 정책이 따라갈 목표점에 넣는다 (#56).
+            return self._descend_xy(state, state.cube_position_m[:2])
         if self.phase <= Phase.ALIGN_DESCEND:
             return state.cube_position_m[:2]
         if self.phase <= Phase.LIFT:
@@ -255,6 +286,15 @@ class PhaseController:
         """큐브를 내려놓을 때 잡는 중심이 갈 XY (목표 중심 + place_offset)."""
         goal, offset = self.config.goal_center_xy_m, self.config.place_offset_xy_m
         return (goal[0] + offset[0], goal[1] + offset[1])
+
+    def _descend_xy(self, state, xy):
+        """하강 중 잡는 높이 위에서만 닫힘축 반대(고정 jaw에서 멀어지는 쪽)로 비킨 XY (#48)."""
+        cfg = self.config
+        if cfg.descend_side_offset_m > 0.0 and state.eef_position_m[2] > cfg.grasp_height_m + cfg.z_tolerance_m:
+            # gripper_yaw_rad = 닫힘축(고정 jaw → 움직이는 jaw) 방향. 반대로 비키면 고정 jaw가 큐브에서 멀어진다.
+            d = cfg.descend_side_offset_m
+            return (xy[0] - d * math.cos(state.gripper_yaw_rad), xy[1] - d * math.sin(state.gripper_yaw_rad))
+        return tuple(xy)
 
     def _at(self, state, xy, z):
         return (math.dist(state.eef_position_m[:2], xy) <= self.config.xy_tolerance_m
@@ -395,12 +435,11 @@ class PhaseController:
             norm = math.hypot(xy[0], xy[1])
             if norm > _EPS:
                 xy = (xy[0] - cfg.hold_clear_back_m * xy[0] / norm, xy[1] - cfg.hold_clear_back_m * xy[1] / norm)
-        if (self.phase == Phase.ALIGN_DESCEND and cfg.descend_side_offset_m > 0.0
-                and state.eef_position_m[2] > cfg.grasp_height_m + cfg.z_tolerance_m):
-            # gripper_yaw_rad = 닫힘축(고정 jaw → 움직이는 jaw) 방향. 반대로 비키면 고정 jaw가 큐브에서 멀어진다.
-            d = cfg.descend_side_offset_m
-            xy = (xy[0] - d * math.cos(state.gripper_yaw_rad), xy[1] - d * math.sin(state.gripper_yaw_rad))
-        if self.policy_active:
+        if self.phase == Phase.ALIGN_DESCEND and not self.policy_active:
+            xy = self._descend_xy(state, xy)        # 정책 하강이면 goal_xy에 이미 들어 있다
+        if self.policy_active and self.phase == Phase.ALIGN_DESCEND and cfg.descend_residual_scale_m > 0.0:
+            xy = tuple(xy[i] + applied[i] * cfg.descend_residual_scale_m for i in range(2))
+        elif self.policy_active:
             xy = tuple(state.eef_position_m[i] + applied[i] * cfg.action_scale_xy_m for i in range(2))
         height = {
             Phase.APPROACH: cfg.approach_height_m,
@@ -433,6 +472,7 @@ def main():
     parser.add_argument('--prepare-first', action='store_true',
                         help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')
     parser.add_argument('--config', default='config.yaml')
+    parser.add_argument('--ready-pose', help='robot.ready_pose로 저장한 준비 자세 YAML (ready, policy 전용)')
     parser.add_argument('--model')
     parser.add_argument('--record')
     parser.add_argument('--delta', type=float, nargs=3, default=(0, 0, 0),
@@ -442,9 +482,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
+    mode.add_argument('--check-start', action='store_true',
+                      help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
     args = parser.parse_args()
+    if args.check_start and (args.mode != 'policy' or args.prepare_first):
+        parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':
         parser.error('--prepare-first requires --mode policy')
+    if args.ready_pose and args.mode == 'manual':
+        parser.error('--ready-pose requires --mode ready or policy')
     if args.mode == 'ready' and (args.model or any(args.delta) or args.roll_delta or args.grip != 'hold'):
         parser.error('ready uses only the configured ready pose')
     if args.mode == 'policy':

@@ -73,18 +73,17 @@ class ReadyTest(unittest.TestCase):
         self.assertIsNone(self.t.output())
 
     def test_no_bypass(self):
-        self.args.mode = 'manual'
-        with self.assertRaisesRegex(ValueError, 'outside ready'):
-            self.t.start()
-        self.args.mode = 'ready'
+        with self.assertRaisesRegex(ValueError, 'outside ready.*elbow_flex'):
+            self.t.arm.ready(self.start)
         self.cfg['real']['observation_timeout_s'] = None
         with self.assertRaises(ValueError):
             self.t.start()
         self.cfg['real']['observation_timeout_s'] = .3
         self.goal[5] = 1.08
-        with self.assertRaisesRegex(ValueError, 'open goal'):
-            self.t.start()
-        self.assertIsNone(self.t.output())
+        self.t.samples.pop('cube')
+        self.t.start()
+        self.assertEqual(self.t.path[-1][0][5], self.start[5])
+        self.assertEqual(self.goal[5], 1.08)
 
     def test_stale_feedback_and_drift(self):
         self.t.start()
@@ -101,9 +100,36 @@ class ReadyTest(unittest.TestCase):
     def test_partial_open_rejected(self):
         self.start[5] = .495476
         self.sample(self.start)
-        with self.assertRaisesRegex(ValueError, 'open goal'):
+        with self.assertRaisesRegex(ValueError, 'open gripper'):
             self.t.start()
         self.assertIsNone(self.t.output())
+
+    def test_recorded_opening_and_arm_tolerance_are_independent(self):
+        q = np.array(self.goal)
+        q[0] += .04
+        for angle in (.618194, .58, .7):
+            q[5] = angle
+            self.t.arm.ready(q)
+        q[5] = .579
+        with self.assertRaisesRegex(ValueError, 'open gripper'):
+            self.t.arm.ready(q)
+        q[5] = .618194
+        q[0] += .02
+        with self.assertRaisesRegex(ValueError, 'shoulder_pan'):
+            self.t.arm.ready(q)
+        self.cfg['real']['gripper_open_tolerance_rad'] = .28
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            self.t.arm.require_open(.618194)
+
+    def test_manual_outside_ready_needs_neither_camera_nor_ready_target(self):
+        self.args.mode = 'manual'
+        self.args.delta, self.args.roll_delta, self.args.grip = (0., 0., 0.), 0., 'hold'
+        self.cfg['real']['ready_joint_positions_rad'] = None
+        self.t.samples.pop('cube')
+        self.t.start()
+        self.t.receive_cube('{"valid":false}')
+        self.assertEqual(self.t.output().gripper_rad, self.start[5])
+        self.assertIsNotNone(self.t.started)
 
     def test_wrong_fk_and_workspace(self):
         self.t.receive('fk', lambda: np.zeros(3))
@@ -116,9 +142,6 @@ class ReadyTest(unittest.TestCase):
         self.assertIsNone(self.t.output())
 
     def policy_trial(self, real=True):
-        self.cfg['real'].update(gripper_frame_to_grasp_center=[-.0165,0,-.01],
-                                wrist_yaw_mapping=[-1,0,0], surface_z_m=-.00485,
-                                tool_pitch_rad=.96, grasp_gripper_range_rad=[.26,.36])
         args = SimpleNamespace(mode='policy', prepare_first=True, real=real,
                                config='config.yaml', model='unused')
         with patch('robot.runner.load_policy') as loader:
@@ -170,6 +193,33 @@ class ReadyTest(unittest.TestCase):
         t.step()
         t.predict.assert_not_called()
         self.assertIsNone(t.output())
+
+    def test_ready_waits_without_commands_and_times_out_without_post_arrival_cube(self):
+        t = self.policy_trial()
+        self.policy_sample(np.asarray(self.goal))
+        t.start()
+        for i in range(10):
+            t.sent(i)
+            t.feedback(dict(stamp_ns=i, ok=True))
+            self.clock += .05
+            t.receive('joints', lambda: np.asarray(self.goal))
+            t.receive('fk', lambda: forward_matrix(self.goal[:5])[:3, 3])
+            t.receive_cube('{"valid":false}')
+            t.step()
+            if t.arrival_time is not None:
+                break
+        self.assertIsNotNone(t.arrival_time)
+        self.assertIsNone(t.output())
+        for _ in range(3):
+            self.clock += .08
+            t.receive('joints', lambda: np.asarray(self.goal))
+            t.receive('fk', lambda: forward_matrix(self.goal[:5])[:3, 3])
+            t.step()
+            self.assertIsNone(t.output())
+        self.clock += .08
+        with self.assertRaisesRegex(ValueError, 'missing fresh cube after ready'):
+            t.step()
+        t.predict.assert_not_called()
 
     def test_prepare_first_preview_has_no_handoff(self):
         t = self.policy_trial(real=False)

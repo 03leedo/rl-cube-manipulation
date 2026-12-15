@@ -1,5 +1,7 @@
 # 15조 실습실 실행 안내서
 
+> `codex/g15-hold-and-ready`에서 실물 팔을 실행할 때는 [Jetson·PC별 최신 셸 명령](docs/g15_run.md)을 따른다. 새 터미널 설정, 토크 전 사전 점검, 준비 자세 기록, #62 정책 선택, 정지·토크 해제까지 포함한다.
+
 작성일 · 2026년 12월 11일
 
 두 장비에서 GitHub와 강의자료를 열 수 있고, 카메라·로봇팔·큐브는 실습 시간에 사용할 수 있다고 가정한다. **당일 목표는 임의 위치의 배정 큐브를 집어 목표 영역에 놓는 실물 예행과 최종 제출물 3종의 재실행 확인까지 마치는 것이다.** 실습 PC는 Git에서 받은 제어 정책(`policies/policy_final.zip`)을 실행한다. Jetson은 `vision/`에서 7주차 촬영·학습 소스, ROS 패키지, 시작 가중치(`yolo11n-pose.pt`)를 사용한다. Git 수록 여부에 따른 배치 방법은 1.4절 B에 있다. 팀 큐브 검출 모델은 현장 영상으로 학습하거나 이전 실습에서 검증한 모델을 복구한다.
@@ -307,7 +309,7 @@ source ~/ros2_base/install/setup.bash
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 ```
 
-양쪽 기기를 같은 실습망에 연결한다. 두 장비에서 `date -u`로 시계를 비교한다. 시계가 어긋나거나 WSL에서 Jetson 토픽이 보이지 않으면 4주차 PC–Jetson 강의자료의 유선 IP·WSL 네트워크 설정을 조교와 확인한다. PC 제어기는 카메라가 찍은 시각과 PC의 현재 ROS 시각을 비교한다. 미래 시각이나 큰 시계 차이는 정상 프레임도 거부하게 만든다.
+양쪽 기기를 같은 실습망에 연결한다. WSL에서 Jetson 토픽이 보이지 않으면 4주차 PC–Jetson 강의자료의 유선 IP·WSL 네트워크 설정을 확인한다. 제어기는 같은 Jetson에서 찍힌 촬영 시각과 관절·FK 시각을 비교하고 PC의 단조 시계로 수신 중단을 감시한다. 장치 사이의 지연 자체를 측정할 때는 시계를 동기화한다.
 
 ## 2. 로봇팔의 현재 자세부터 읽기
 
@@ -431,20 +433,34 @@ python3 -m robot.control --mode manual --config config.yaml --dry-run \
 
 실측값은 PC 실행기가 읽는 [config.yaml](config.yaml)에 입력한다. 길이는 m, 각도는 rad, 시간은 s다. 저장한 설정은 실행기를 다시 띄울 때 읽힌다.
 
+**실물 시험 전 확인** — 파지 중심 오프셋, 손목 방향 축, 작업면 높이에는 [수업자료와 시뮬레이션에서 가져온 초기값](records/g15_hold_ready.md#수업자료와-시뮬레이션에서-가져온-초기값)이 들어 있다. 세 항목이 채워져 있어 정책의 설정 검사를 통과할 수 있다. 실제 장비의 파지 중심·집게 방향·작업면을 별도로 대조한다.
+
 | 무엇을 측정하나 | 설정 키 | 판정에 쓰이는 방식 |
 |---|---|---|
-| 빈 그리퍼 준비 자세의 관절 6개, 반복했을 때의 각도 편차 | `real.ready_joint_positions_rad`, `real.joint_tolerance_rad` | 순서는 shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper. 현재 자세가 허용 범위에 들어야 시작한다. |
-| 빈 그리퍼를 열고 닫은 각도, 큐브를 실제로 물었을 때의 각도 범위 | `control.gripper_open_rad`, `control.gripper_closed_rad`, `real.grasp_gripper_range_rad` | 물체가 끼었을 때의 범위가 개방·빈 닫힘과 구별돼야 한다. |
+| 빈 그리퍼 준비 자세와 편차 | `real.ready_joint_positions_rad`, `real.ready_tolerance_rad`, `real.joint_tolerance_rad` | 앞 5개는 팔 관절이다. 일반 정책 시작 오차는 0.05 rad, 준비 경로 추종 오차는 0.01 rad로 설정했다. 여섯째 값은 기록용이다. |
+| 그리퍼 개폐 각도와 큐브를 물었을 때의 각도 범위 | `real.gripper_open_rad`, `real.gripper_open_tolerance_rad`, `real.gripper_closed_rad`, `real.grasp_gripper_range_rad` | 현재는 0.58 rad 이상을 열림으로 본다. 준비 이동 중에는 시작 시 측정한 개방각을 유지한다. |
 | 손목 프레임 원점에서 실제 파지 중심까지의 XYZ, 잡는 방향의 로컬 축, 사용할 고정 pitch | `real.gripper_frame_to_grasp_center`, `real.wrist_yaw_mapping`, `real.tool_pitch_rad` | IK가 파지 중심의 목표를 손목 프레임의 목표로 바꾼다. |
 | 작업면의 실제 Z, 작업면·상승 상태의 큐브 윗면 면적과 높이 차이 | `real.surface_z_m`, `real.top_face_height_calibration`의 `table_area_px2`, `raised_area_px2`, `raise_m` | 같은 카메라에서 수평인 윗면을 측정한다. 상승 면적이 작업면 면적보다 커야 현재 환산식을 쓸 수 있다. |
 | 촬영부터 PC 사용까지 지연, 수동 이동·손목 회전 허용량 | `real.observation_timeout_s`, `real.manual_step_limit_m`, `real.manual_roll_limit_rad` | 전자는 관측 만료, 나머지 둘은 수동 명령 한 번의 크기를 제한한다. |
-| 들어 올린 물체 중심과 실제 파지 중심의 수평 편차 | `real.grasp_xy_tolerance_m` | **10 mm는 시뮬 비교로 정한 초기값**이다. 접근 정밀도 `control.xy_tolerance_m`의 초기값은 4 mm다. |
+| 들어 올린 물체 중심과 실제 파지 중심의 수평 편차 | `real.grasp_xy_tolerance_m` | 현재 파지 기준은 15 mm다. 접근 정밀도 `control.xy_tolerance_m`의 초기값은 4 mm다. |
 
-**도달성은 물체를 들기 전에 확인한다.** 시작 영역 네 모서리와 목표 중심 (0.390, 0.000) m에서 접근·집기·운반·놓기 높이를 확인한다. [드라이버 설정](ros2_ws/src/week06_ee_control/config/joints.yaml)의 X 상한 0.350 m는 **손목 프레임 기준**이다. 큐브 목표 X와 손목 X는 오프셋·자세에 따라 달라진다. 측정한 오프셋과 pitch로 IK가 실패한 위치·높이는 기록하고, 자세와 배치를 재검토한다.
+**도달성은 물체를 들기 전에 확인한다.** 시작 영역 네 모서리와 목표 중심 (0.390, 0.000) m에서 접근·집기·운반·놓기 높이를 확인한다. [드라이버 설정](ros2_ws/src/week06_ee_control/config/joints.yaml)의 X 상한 0.400 m는 **손목 프레임 기준**이다. 큐브 목표 X와 손목 X는 오프셋·자세에 따라 달라진다. 측정한 오프셋과 pitch로 IK가 실패한 위치·높이는 기록하고, 자세와 배치를 재검토한다.
 
 ## 5. 예상 명령 확인과 실물 예행
 
-**실습 PC · Ubuntu에서 수동 점검.** 4절 실행기를 종료한 뒤, 필요한 경우 `--mode manual --dry-run`에 측정 범위 안의 `--delta DX DY DZ`(m), `--roll-delta`(rad), `--grip open` 또는 `--grip close`를 지정한다. 시작은 아래의 `/g15/start` 서비스로 한다. 수동 모드도 새 관절·FK·큐브 관측, 준비 자세와 timeout이 필요하다. 공중의 빈 위치에서 예상 목표를 확인한 후 같은 인자를 `--real`로 점검한다. 실행기는 한 번에 하나만 켠다.
+**토크와 이동은 별개다.** Jetson에서 변경한 드라이버를 빌드하고 환경을 다시 불러온다. [가상 검증 기록](records/g15_hold_ready.md)을 먼저 확인한다. 팔을 받치고 작업 반경을 비운 상태에서 유지 동작을 확인한다. 토크 요청 때는 현재 6축 위치만 목표로 삼는다. 이전 명령이 계속 들어오면 해당 발행을 중단한다. 토크 해제 시 팔이 내려올 수 있다.
+
+**수동 점검.** 실행기는 한 번에 하나만 켠다. `--mode manual --dry-run`으로 관절·FK를 확인한다. 수동은 준비 자세와 큐브가 없어도 된다. 현재 설정의 1회 한도는 평행 이동 5 mm, 손목 회전 0.05 rad이다. 빈 그리퍼 개방은 `--grip open`으로 별도 확인한다. 시작 서비스는 `/g15/start`다.
+
+**준비 자세만 확인.** 빈 그리퍼가 열린 상태에서 아래 미리보기를 실행한다. 카메라와 정책 모델은 필요 없다. 준비 경로의 작업면·주변 물체와의 간격은 실물에서 따로 확인한다.
+
+```bash
+python3 -m robot.control --mode ready --config config.yaml --dry-run
+# 별도 PC 터미널
+ros2 service call /g15/ready/start std_srvs/srv/Trigger '{}'
+```
+
+`ready_preview_complete`는 경로 계산 완료를 뜻한다. `--real`에서 `ready_reached`는 IK 응답 뒤 세 번 연속 도착을 확인했을 때 기록한다. 실제 정책에 `--prepare-first`를 붙이면 준비 이동과 정책을 한 회차로 실행한다. 이때 시작은 `/g15/start` 한 번으로 충분하고, 도착 후 촬영한 유효 큐브가 있어야 정책에 진입한다.
 
 **정책 점검.** PC에서 먼저 다음 명령을 실행한다. 이 모드에서는 단계와 예상 목표를 로그로 확인한다. 팔이 정지해 있으면 다음 단계에 필요한 물리 피드백도 바뀌지 않는다.
 
@@ -481,7 +497,7 @@ python3 -m robot.control --mode policy --config config.yaml \
 | 증상 또는 로그 | 바로 확인할 곳 |
 |---|---|
 | `missing or stale fk` | 관절과 FK 토픽의 원본 시각이 짝을 이루는지, 최근 값의 `age_s`가 만료 시간을 넘었는지 확인한다. |
-| `missing or stale cube` / `invalid cube` | 원본 JSON의 `valid`, `reason`, `session_id`, `seq`, `capture_stamp_sec`와 PC·Jetson 시계를 확인한다. 비전 노드 재시작으로 세션이 바뀌면 PC는 이전보다 새로 촬영된 유효 프레임부터 다시 받는다. PC 실행기는 그대로 둔다. 단절로 정지한 회차는 자동 재개되지 않으므로 준비 자세와 입력을 확인한 뒤 `/g15/start`로 새 회차를 시작한다. |
+| `missing or stale cube` / `invalid cube` | 원본 JSON의 `valid`, `reason`, `session_id`, `seq`, `capture_stamp_sec`와 관절 메시지의 Jetson 시각을 확인한다. 비전 노드 재시작으로 세션이 바뀌면 PC는 이전보다 새로 촬영된 유효 프레임부터 다시 받는다. PC 실행기는 그대로 둔다. 단절로 정지한 회차는 자동 재개되지 않으므로 준비 자세와 입력을 확인한 뒤 `/g15/start`로 새 회차를 시작한다. |
 | `initial cube support unconfirmed` / `missing cube height evidence` | 큐브 윗면이 가려졌는지, 면적과 두 기준 높이가 유효한지 확인한다. 그리퍼 위치만으로 큐브가 들렸다고 판단할 수 없다. |
 | `grasp_lost` | 같은 시각의 그리퍼 각도, 관측된 큐브와 파지 중심의 XY 거리, 실제 미끄러짐·가림을 비교한다. |
 | `IK feedback timeout` 또는 도달 불가 | J3의 `/g15/ik_status`, 변환 후 손목 XYZ, 고정 pitch와 작업 범위를 확인한다. |

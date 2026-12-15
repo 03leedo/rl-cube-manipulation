@@ -52,7 +52,7 @@ publish_hz: 50.0
 control_hz: 100.0
 # /joint_targets가 끊기면 이 시간 후 마지막 명령 위치를 hold한다.
 command_timeout_ms: 300
-# hold 상태에서 같은 목표를 서보에 다시 기록하는 주기다.
+# 유효한 IK 명령을 받는 동안에만 같은 목표를 재전송한다. 초기 유지와 만료 후에는 재전송하지 않는다.
 heartbeat_hz: 10.0
 
 feetech:
