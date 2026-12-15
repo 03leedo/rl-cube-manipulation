@@ -275,6 +275,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=1)
+    # 기존 정책(zip)의 가중치에서 이어서 학습한다 (#56 4차). 관측·행동 크기가 같아야 한다.
+    parser.add_argument("--init-policy", default=None)
     args = parser.parse_args(argv)
     if (args.steps is not None and args.steps <= 0) or args.threads <= 0:
         parser.error("--steps와 --threads는 양수여야 한다")
@@ -322,6 +324,7 @@ def main(argv=None, env_factory=None) -> Path:
         "policy_period_s": float(config["control"]["policy_period_s"]),
         "action_change_weight": float(config["reward"][f"{args.variant}_action_change_weight"]),
         "policy_selection": selection.as_dict() if selection else None,
+        "init_policy": args.init_policy,
         **git_commit(),
         "packages": package_versions(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -344,6 +347,14 @@ def main(argv=None, env_factory=None) -> Path:
         device=args.device,
         verbose=0,
     )
+    if args.init_policy:
+        # 정책·critic 가중치만 가져온다. 하이퍼파라미터·리플레이 버퍼·엔트로피 계수는 이번 설정으로 새로 시작한다.
+        source = SAC.load(args.init_policy, device=args.device)
+        if (source.observation_space.shape != env.observation_space.shape
+                or source.action_space.shape != env.action_space.shape):
+            raise SystemExit("[train] --init-policy의 관측·행동 크기가 현재 환경과 다르다")
+        model.policy.load_state_dict(source.policy.state_dict())
+        print(f"[train] init policy ← {args.init_policy}", flush=True)
     # 학습 중 reset은 seed 없이 호출된다 → 환경 RNG가 이어져 매 회차 다른 배치가 나온다.
     # (평가 seed 0~9를 매 reset마다 강제로 넣지 않는다. practice.md 12.4)
 
