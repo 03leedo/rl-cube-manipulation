@@ -216,6 +216,10 @@ class PolicySelector(BaseCallback):
             "termination_reasons": ";".join(f"{k}={v}" for k, v in sorted(
                 Counter(str(i["termination_reason"]) for i in results).items())),
         }
+        # 긴 학습에서 실패 원인을 단계별로 보려고 평가 때마다 체크포인트를 남긴다 (#68).
+        checkpoint_dir = self.best_path.parent / "checkpoints"
+        checkpoint_dir.mkdir(exist_ok=True)
+        self.model.save(checkpoint_dir / f"policy_{self.num_timesteps}.zip")
         is_best = self.best is None or row["successes"] >= self.best["successes"]
         if is_best:
             self.model.save(self.best_path)
