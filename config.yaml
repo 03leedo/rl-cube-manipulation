@@ -20,6 +20,12 @@ model:  # 이도헌: 시뮬레이션 모델
   initial_qpos: [-5.21229e-05, -0.767110505, 1.51528516, 0.0, 0.0, 0.2]  # 빈 그리퍼 준비 자세 (11주차 초기 자세)
   max_joint_delta_rad: 0.22         # 제어 주기당 관절 목표 변화 제한 (11주차 값)
   max_eef_step_m: 0.008             # 제어 주기당 잡는 중심 목표 이동 제한 (0.16 m/s)
+  # 실물 관절 움직임 (#68). week06 joints.yaml max_vel_rad_s 순서 [pan, lift, elbow, wrist_flex, roll, gripper].
+  # 드라이버가 목표를 이 속도로만 옮기고, 서보는 가속도 7.7 rad/s²(WRITE_ACCELERATION 50)로 따라간다.
+  # 빼면 이전처럼 한 주기 동안 목표를 직선으로 옮긴다(이전 정책 설정과 같음).
+  joint_speed_limit_rad_s: [1.0, 1.0, 1.0, 1.5, 2.0, 2.0]
+  servo_accel_rad_s2: 7.7
+  servo_speed_rad_s: 5.0
   # 잡는 중심 = gripperframe(손끝) + 그리퍼 좌표계 offset [접근축 x, y, jaw 닫힘축 z] (m).
   # 고정 jaw 안쪽 면이 z≈-3 mm라 큐브 중심을 z=+16.5 mm에 두면 벌린 상태에서 고정 jaw와
   # 큐브 옆면 사이가 약 7 mm 뜬다. 12.5 mm(여유 3 mm)였을 때는 하강 중 손목 기울기가 바뀌며

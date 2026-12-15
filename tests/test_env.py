@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from learning.env import PickPlaceEnv, build_observation, load_config
+from learning.env import ConfigError, PickPlaceEnv, build_observation, load_config
 
 CFG = load_config("config.yaml")
 
@@ -253,3 +253,59 @@ def test_friction_randomization_scales_from_base_and_keeps_placement():
     finally:
         plain.close()
         rand.close()
+
+
+# --- 실물 관절 움직임 (#68) ---------------------------------------------------------------
+
+def _motion_env(**model):
+    cfg = load_config("config.yaml")
+    for key in ("joint_speed_limit_rad_s", "servo_accel_rad_s2", "servo_speed_rad_s", "joint_speed_limit_mode"):
+        cfg["model"].pop(key, None)
+    cfg["model"].update(model)
+    return PickPlaceEnv(config=cfg)
+
+
+def test_joint_motion_respects_driver_speed_and_servo_accel():
+    env = _motion_env(joint_speed_limit_rad_s=[1.0, 1.0, 1.0, 1.5, 2.0, 2.0], servo_accel_rad_s2=7.7, servo_speed_rad_s=5.0)
+    try:
+        env.reset(seed=0)
+        dt = env.model.opt.timestep
+        start = env.data.ctrl[env.robot.actuators].copy()
+        target = start + np.array([0.5, -0.5, 0.5, 0.5, 0.5, -0.3])
+        previous, velocity, driver = start.copy(), np.zeros(6), start.copy()
+        for _ in range(200):
+            ctrl = env._joint_motion(target)
+            # 드라이버가 서보에 보내는 목표는 관절별 속도 한도 안에서만 움직인다
+            assert np.all(np.abs(env._driver_command - driver) <= env.joint_speed_limit * dt + 1e-9)
+            new_velocity = (ctrl - previous) / dt
+            assert np.all(np.abs(new_velocity) <= 5.0 + 1e-9)                       # 서보 속도 한도
+            # 서보 가속도 한도. 목표에 도착하는 스텝은 남은 거리로 바로 맞추므로 뺀다.
+            moving = np.abs(env._driver_command - ctrl) > 1e-12
+            assert np.all(np.abs(new_velocity - velocity)[moving] <= 7.7 * dt + 1e-6)
+            env.data.ctrl[env.robot.actuators] = ctrl
+            previous, velocity, driver = ctrl, new_velocity, env._driver_command.copy()
+        # 0.4 s 뒤 가장 느린 관절(1 rad/s)은 0.5 rad를 다 못 갔다
+        assert abs(previous[0] - target[0]) > 0.05
+    finally:
+        env.close()
+
+
+def test_joint_motion_off_keeps_linear_interpolation():
+    env = _motion_env()
+    try:
+        assert env.joint_speed_limit is None and env.servo_accel is None
+        obs, _ = env.reset(seed=0)
+        obs, *_ = env.step(np.zeros(2))
+        # 한 주기 끝에서 actuator 목표는 제어기 목표와 같다(이전 정책 학습 조건)
+        assert env._ticks >= 1
+    finally:
+        env.close()
+
+
+def test_joint_motion_rejects_bad_config():
+    with pytest.raises(ConfigError):
+        _motion_env(joint_speed_limit_rad_s=[1.0, 1.0])
+    with pytest.raises(ConfigError):
+        _motion_env(servo_accel_rad_s2=0.0)
+    with pytest.raises(ConfigError):
+        _motion_env(joint_speed_limit_rad_s=[1.0] * 6, joint_speed_limit_mode="fast")

@@ -768,6 +768,26 @@ class PickPlaceEnv(gym.Env):
         self.max_joint_delta = float(cfg["model"]["max_joint_delta_rad"])
         self.max_eef_step = float(cfg["model"]["max_eef_step_m"])
         self.grasp_center_offset = np.asarray(cfg["model"].get("grasp_center_offset_m", (0.0, 0.0, 0.0)))
+        # 실물 경로의 관절 움직임 (#68). 없으면(기존 정책 설정) 이전처럼 한 주기 동안 목표를 직선으로 옮긴다.
+        #   joint_speed_limit_rad_s: week06 arm_driver max_vel_rad_s. 드라이버가 매 주기 목표를 이 속도로만 옮긴다.
+        #   servo_accel_rad_s2 / servo_speed_rad_s: STS 서보가 받은 목표를 따라가는 가속도·속도 한도
+        #   (드라이버 WRITE_ACCELERATION 50 ≈ 7.7 rad/s²). ROS 리허설에서 이것 없이는 운반이 실물보다 2~3배 빨랐다.
+        speed = cfg["model"].get("joint_speed_limit_rad_s")
+        self.joint_speed_limit = None if speed is None else np.asarray(speed, dtype=np.float64)
+        if self.joint_speed_limit is not None and (self.joint_speed_limit.shape != (6,) or np.any(self.joint_speed_limit <= 0)):
+            raise ConfigError(f"model.joint_speed_limit_rad_s는 양수 6개여야 한다: {speed}")
+        accel = cfg["model"].get("servo_accel_rad_s2")
+        self.servo_accel = None if accel is None else float(accel)
+        self.servo_speed = float(cfg["model"].get("servo_speed_rad_s") or np.inf)
+        if self.servo_accel is not None and self.servo_accel <= 0:
+            raise ConfigError(f"model.servo_accel_rad_s2는 양수여야 한다: {accel}")
+        # per_joint: 현재 week06 드라이버처럼 관절마다 따로 자른다(느린 관절이 뒤처져 경로가 휜다).
+        # synchronized: 가장 많이 넘는 관절 비율로 6축을 같이 줄여 경로 방향을 유지한다.
+        self.joint_speed_mode = str(cfg["model"].get("joint_speed_limit_mode") or "per_joint")
+        if self.joint_speed_mode not in ("per_joint", "synchronized"):
+            raise ConfigError(f"model.joint_speed_limit_mode는 per_joint 또는 synchronized: {self.joint_speed_mode}")
+        self._driver_command = None
+        self._servo_velocity = np.zeros(6)
         self.gripper_open_rad = float(ctrl["gripper_open_rad"])
         self.gripper_closed_rad = float(ctrl["gripper_closed_rad"])
         self.open_margin = 0.05                     # 이 범위 안이면 "실제로 열림"으로 측정
@@ -863,6 +883,8 @@ class PickPlaceEnv(gym.Env):
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
         self.robot.set_pose(self.initial_qpos)
+        self._driver_command = self.data.ctrl[self.robot.actuators].copy()
+        self._servo_velocity = np.zeros(6)
         mj.mj_forward(self.model, self.data)
         center_base = np.array([x, y, self.success_config.surface_z + self.success_config.cube_half_size + 2e-4])
         center_world = self.robot.base_to_world(center_base)
@@ -950,9 +972,15 @@ class PickPlaceEnv(gym.Env):
         target = self.data.ctrl[self.robot.actuators].copy()
         # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
         # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
-        for i in range(1, self.frame_skip + 1):
-            self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
-            self._mj.mj_step(self.model, self.data)
+        if self.joint_speed_limit is None and self.servo_accel is None:
+            for i in range(1, self.frame_skip + 1):
+                self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
+                self._mj.mj_step(self.model, self.data)
+        else:
+            self.data.ctrl[self.robot.actuators] = before
+            for _ in range(self.frame_skip):
+                self.data.ctrl[self.robot.actuators] = self._joint_motion(target)
+                self._mj.mj_step(self.model, self.data)
         # mj_step 뒤의 site 위치·접촉은 마지막 스텝 시작 때 값이다(2 ms 늦음, 최대 0.8 mm).
         # 실물은 현재 관절값의 FK를 쓰므로 측정 전에 현재 상태로 다시 계산한다 (#18).
         self._mj.mj_forward(self.model, self.data)
@@ -1011,6 +1039,31 @@ class PickPlaceEnv(gym.Env):
         if z < self.success_config.surface_z - 0.02:
             return "cube_fell"
         return ""
+
+    def _joint_motion(self, target: np.ndarray) -> np.ndarray:
+        """물리 한 스텝 동안 실물 드라이버·서보처럼 관절 명령을 옮긴다 (#68)."""
+        dt = float(self.model.opt.timestep)
+        if self.joint_speed_limit is None:
+            self._driver_command = target.copy()
+        else:
+            # arm_driver._control_step: 관절마다 max_vel × dt 이하로 목표 쪽으로 옮긴다.
+            limit = self.joint_speed_limit * dt
+            error = target - self._driver_command
+            if self.joint_speed_mode == "synchronized":
+                ratio = float(np.max(np.abs(error) / limit))
+                self._driver_command = self._driver_command + (error / ratio if ratio > 1.0 else error)
+            else:
+                self._driver_command = self._driver_command + np.clip(error, -limit, limit)
+        ctrl = self.data.ctrl[self.robot.actuators].copy()
+        if self.servo_accel is None:
+            return self._driver_command.copy()
+        error = self._driver_command - ctrl
+        # 남은 거리에서 멈출 수 있는 속도 이하로, 가속도 제한 안에서 속도를 바꾼다 (ROS 리허설 서보 모델과 같다).
+        stop_v = np.sign(error) * np.minimum(self.servo_speed, np.sqrt(2.0 * self.servo_accel * np.abs(error)))
+        self._servo_velocity += np.clip(stop_v - self._servo_velocity, -self.servo_accel * dt, self.servo_accel * dt)
+        step = self._servo_velocity * dt
+        step = np.where(np.abs(step) > np.abs(error), error, step)
+        return ctrl + step
 
     def _apply_command(self, command, m: dict) -> None:
         """ControlCommand(잡는 중심 목표·잡는 방향·개방 여부) → 6관절 위치 목표."""

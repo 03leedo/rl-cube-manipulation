@@ -23,11 +23,36 @@ def run_scripted(env, **reset_kwargs):
             return info
 
 
+MOTION_KEYS = ("joint_speed_limit_rad_s", "servo_accel_rad_s2", "servo_speed_rad_s")
+
+
 @pytest.fixture(scope="module")
 def env():
-    e = PickPlaceEnv(config_path="config.yaml")
+    # 과제가 물리적으로 가능한지만 본다. 실물 관절 움직임(#68)은 아래 별도 테스트에서 본다.
+    cfg = load_config("config.yaml")
+    for key in MOTION_KEYS:
+        cfg["model"].pop(key, None)
+    e = PickPlaceEnv(config=cfg)
     yield e
     e.close()
+
+
+@pytest.mark.slow
+def test_scripted_policy_with_real_joint_motion():
+    """실물 드라이버 속도 제한·서보 가속도에서도 스크립트 정책이 대부분 성공한다 (#68).
+
+    관절마다 따로 속도를 자르면 하강 중 손목이 먼저 움직여 고정 jaw가 큐브 모서리에 얹히는 회차가
+    있다(seed 0~59 중 56 성공). 남은 실패는 정책이 학습으로 줄인다.
+    """
+    e = PickPlaceEnv(config_path="config.yaml")
+    try:
+        assert e.joint_speed_limit is not None and e.servo_accel is not None
+        results = [run_scripted(e, seed=seed) for seed in range(10)]
+        assert sum(r["termination_reason"] == "success" for r in results) >= 8
+        # 실물처럼 느려진다: 예전 4.65 s → 약 7.3 s
+        assert min(r["elapsed_s"] for r in results if r["success"]) > 5.5
+    finally:
+        e.close()
 
 
 @pytest.mark.slow
