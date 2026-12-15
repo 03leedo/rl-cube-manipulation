@@ -1,1 +1,6 @@
 point_id,u_px,v_px,x_base_m,y_base_m,split
+P1,301,304,0.27,0.0,fit
+P2,300,405,0.39,0.0,fit
+P3,341,354,0.33,0.06,fit
+P4,263,353,0.33,-0.06,fit
+P5,301,353,0.33,0.0,validation

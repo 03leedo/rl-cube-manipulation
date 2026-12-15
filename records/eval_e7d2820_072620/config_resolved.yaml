@@ -1,0 +1,189 @@
+# 실물 시험용 정책: 가로 jaw 고정(#41) + 35도 기울여 하강(#48) 조건으로 학습한 smooth seed 15 policy_best (run tilt35_smooth_s15).
+# 개발 30/30·경계 8/8, 마찰 절반 29/30·7/8. 이전 정책(수직 하강 학습)은 태그 jaw-vertical-backup.
+task:
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m:
+  - 0.27
+  - 0.33
+  spawn_y_m:
+  - -0.06
+  - 0.06
+  spawn_yaw_rad:
+  - -3.141592653589793
+  - 3.141592653589793
+  goal_center_xy_m:
+  - 0.39
+  - 0.0
+  goal_side_m: 0.05
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+  lift_min_height_m: 0.01
+  resting_tolerance_m: 0.003
+  max_resting_tilt_rad: 0.1745
+model:
+  scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945
+  initial_qpos:
+  - -5.21229e-05
+  - -0.767110505
+  - 1.51528516
+  - 0.0
+  - 0.0
+  - 0.2
+  max_joint_delta_rad: 0.22
+  max_eef_step_m: 0.008
+  grasp_center_offset_m:
+  - -0.01
+  - 0.0
+  - 0.0165
+  ik:
+    iterations: 40
+    position_iterations: 15
+    damping: 0.01
+    orientation_weight: 0.05
+    max_pitch_rad: 0.7
+    max_position_error_m: 0.002
+    fixed_joint_pitch_rad: 0.9599310885968813
+observation:
+  version: g15_xy_phase8_prev2_v1
+  size: 12
+  stage_order:
+  - APPROACH
+  - ALIGN_DESCEND
+  - CLOSE
+  - LIFT
+  - TRANSPORT
+  - LOWER_RELEASE
+  - RETREAT
+  - HOLD
+  error_scale_m: 0.15
+control:
+  action_size: 2
+  policy_period_s: 0.05
+  real_publish_hz: 25.0
+  action_scale_xy_m: 0.008
+  approach_height_m: 0.06
+  grasp_height_m: 0.019
+  transport_height_m: 0.06
+  place_height_m: 0.020  # 학습은 0.016. 스크립트 검증에서 내리다 작업면에 먼저 닿아 0.020으로 (#48)
+  xy_tolerance_m: 0.004
+  z_tolerance_m: 0.004
+  yaw_tolerance_rad: 0.1
+  phase_timeout_s: 10.0
+  place_offset_xy_m:  # 학습은 [-0.002, 0.003]. 스크립트 검증까지 맞춰 [-0.004, 0.003] (#48)
+  - -0.004
+  - 0.003
+  transport_action_smoothing: 0.5
+  grasp_axis_yaw_rad: 1.5707963
+  grasp_axis_fixed_side: true
+  descend_side_offset_m: 0.004
+  hold_clear_back_m: 0.06
+  gripper_open_rad: 0.35
+  gripper_closed_rad: 0.0
+training:
+  algorithm: SAC
+  policy: MlpPolicy
+  net_arch:
+  - 128
+  - 128
+  learning_rate: 0.0003
+  learning_starts: 5000
+  buffer_size: 60000
+  batch_size: 256
+  gamma: 0.99
+  tau: 0.005
+  ent_coef: auto_0.1
+  total_timesteps: 60000
+  seed: 12
+  device: cpu
+  threads: 1
+  observation_noise:
+    cube_xy_bias_std_m: 0.0
+    cube_xy_std_m: 0.0
+    cube_yaw_std_rad: 0.0
+  policy_selection:
+    every_steps: 5000
+    start_steps: 20000
+    seed_start: 200
+    episodes: 20
+reward:
+  progress_weight: 10.0
+  success_bonus: 10.0
+  failure_penalty: 5.0
+  phase_bonus: 2.0
+  baseline_action_change_weight: 0.0
+  smooth_action_change_weight: 0.05
+vision:
+  calibration_path: calibration.yaml
+  image_topic: /top_cam
+  detector_config: vision/week07_vision_control/config/vision.yaml
+  target_class: purple_cube
+  max_frame_age_s: 0.4
+  side_tolerance_ratio: 0.22
+  model_path: null
+  image_width: 640
+  image_height: 480
+  confidence_threshold: null
+  observation_topic: /g15/cube_observation
+real:
+  model_path: policies/policy_final.zip
+  policy_config_path: policies/config_resolved.yaml
+  observation_timeout_s: null
+  ready_joint_positions_rad: null
+  gripper_frame_to_grasp_center: null
+  wrist_yaw_mapping: null
+  tool_pitch_rad: null
+  joint_tolerance_rad: null
+  grasp_gripper_range_rad: null
+  grasp_xy_tolerance_m: 0.015
+  surface_z_m: null
+  top_face_height_calibration: null
+  manual_step_limit_m: null
+  manual_roll_limit_rad: null
+  joint_states_topic: /joint_states
+  ee_pose_topic: /ee_pose
+  target_pose_topic: /target_pose
+  gripper_open_topic: /gripper_open
+  wrist_roll_topic: /g15/wrist_roll_target
+  start_service: /g15/start
+  status_topic: /g15/status
+_source: /home/user/term_project_wt/main/config.yaml
+effective:
+  variant: smooth
+  steps: 60000
+  seed: 15
+  device: cpu
+  threads: 2
+  environment_version: g15_pickplace_macro_v1
+  observation_version: g15_xy_phase8_prev2_v1
+  observation_size: 12
+  stage_order:
+  - APPROACH
+  - ALIGN_DESCEND
+  - CLOSE
+  - LIFT
+  - TRANSPORT
+  - LOWER_RELEASE
+  - RETREAT
+  - HOLD
+  action_size: 2
+  action_scale_xy_m: 0.008
+  policy_period_s: 0.05
+  action_change_weight: 0.05
+  policy_selection:
+    every_steps: 5000
+    start_steps: 20000
+    seeds:
+    - 200
+    - 219
+    episodes: 20
+  git_commit: 0ed06d9e384ca8a775bdf7cea10d81c45df3b0d0
+  git_dirty: true
+  packages:
+    stable_baselines3: 2.9.2
+    torch: 2.9.1+cpu
+    gymnasium: 1.3.0
+    mujoco: 3.11.0
+    numpy: 1.26.4
+  created_at: '2026-12-12T08:01:46+00:00'

@@ -1,0 +1,40 @@
+{
+  "run": "/home/wen/term_project_wen/policies",
+  "variant": "smooth",
+  "environment_version": "g15_pickplace_macro_v1",
+  "observation_version": "g15_xy_phase8_prev2_v1",
+  "policy": "/home/wen/term_project_wen/policies/policy_final.zip",
+  "policy_kind": "final",
+  "deterministic": true,
+  "edge_cases": false,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "trials": 10,
+  "successes": 10,
+  "success_rate": 1.0,
+  "mean_elapsed_success_s": 5.6899999999999995,
+  "mean_action_change": 0.044345186922347304,
+  "stage_reach_rate": {
+    "APPROACH": 1.0,
+    "ALIGN_DESCEND": 1.0,
+    "CLOSE": 1.0,
+    "LIFT": 1.0,
+    "TRANSPORT": 1.0,
+    "LOWER_RELEASE": 1.0,
+    "RETREAT": 1.0,
+    "HOLD": 1.0
+  },
+  "termination_reasons": {
+    "success": 10
+  }
+}

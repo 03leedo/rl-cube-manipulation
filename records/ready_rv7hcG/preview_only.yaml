@@ -1,0 +1,165 @@
+control:
+  action_scale_xy_m: 0.008
+  action_size: 2
+  approach_height_m: 0.06
+  descend_side_offset_m: 0.004
+  grasp_axis_fixed_side: true
+  grasp_axis_yaw_rad: 1.5707963
+  grasp_height_m: 0.019
+  gripper_closed_rad: 0.0
+  gripper_open_rad: 0.35
+  hold_clear_back_m: 0.06
+  phase_timeout_s: 10.0
+  place_height_m: 0.02
+  place_offset_xy_m:
+  - -0.004
+  - 0.003
+  policy_period_s: 0.05
+  real_publish_hz: 25.0
+  transport_action_smoothing: 0.5
+  transport_height_m: 0.06
+  xy_tolerance_m: 0.004
+  yaw_tolerance_rad: 0.1
+  z_tolerance_m: 0.004
+model:
+  grasp_center_offset_m:
+  - -0.01
+  - 0.0
+  - 0.0165
+  ik:
+    damping: 0.01
+    fixed_joint_pitch_rad: 0.9599310885968813
+    iterations: 40
+    max_pitch_rad: 0.7
+    max_position_error_m: 0.002
+    orientation_weight: 0.05
+    position_iterations: 15
+  initial_qpos:
+  - -5.21229e-05
+  - -0.767110505
+  - 1.51528516
+  - 0.0
+  - 0.0
+  - 0.2
+  max_eef_step_m: 0.008
+  max_joint_delta_rad: 0.22
+  scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945
+observation:
+  error_scale_m: 0.15
+  size: 12
+  stage_order:
+  - APPROACH
+  - ALIGN_DESCEND
+  - CLOSE
+  - LIFT
+  - TRANSPORT
+  - LOWER_RELEASE
+  - RETREAT
+  - HOLD
+  version: g15_xy_phase8_prev2_v1
+real:
+  ee_pose_topic: /ee_pose
+  grasp_gripper_range_rad:
+  - 0.26
+  - 0.36
+  grasp_xy_tolerance_m: 0.015
+  gripper_closed_rad: 0.2
+  gripper_frame_to_grasp_center:
+  - -0.0165
+  - 0.0
+  - -0.01
+  gripper_open_rad: 0.6181942575179133
+  gripper_open_topic: /gripper_open
+  joint_states_topic: /joint_states
+  joint_tolerance_rad: 0.01
+  manual_roll_limit_rad: null
+  manual_step_limit_m: null
+  model_path: policies/policy_final.zip
+  observation_timeout_s: null
+  occlusion_hold_s: 2.5
+  policy_config_path: policies/config_resolved.yaml
+  ready_joint_positions_rad:
+  - -0.05062136600022616
+  - -1.0722525707320631
+  - 0.8528933180644165
+  - 1.2195147263690846
+  - 1.5079031144915853
+  - 0.6181942575179133
+  start_service: /g15/start
+  status_topic: /g15/preview/status
+  surface_z_m: -0.0048495945
+  target_pose_topic: /target_pose
+  tool_pitch_rad: 0.9599310885968813
+  top_face_height_calibration: null
+  wrist_roll_topic: /g15/wrist_roll_target
+  wrist_yaw_mapping:
+  - -1.0
+  - 0.0
+  - 0.0
+reward:
+  baseline_action_change_weight: 0.0
+  failure_penalty: 5.0
+  phase_bonus: 2.0
+  progress_weight: 10.0
+  smooth_action_change_weight: 0.05
+  success_bonus: 10.0
+task:
+  cube_size_m: 0.025
+  frame_id: base_link
+  goal_center_xy_m:
+  - 0.39
+  - 0.0
+  goal_side_m: 0.05
+  hold_time_s: 2.0
+  lift_min_height_m: 0.01
+  max_resting_tilt_rad: 0.1745
+  resting_tolerance_m: 0.003
+  spawn_x_m:
+  - 0.27
+  - 0.33
+  spawn_y_m:
+  - -0.06
+  - 0.06
+  spawn_yaw_rad:
+  - -3.141592653589793
+  - 3.141592653589793
+  time_limit_s: 30.0
+training:
+  algorithm: SAC
+  batch_size: 256
+  buffer_size: 60000
+  device: cpu
+  ent_coef: auto_0.1
+  gamma: 0.99
+  learning_rate: 0.0003
+  learning_starts: 5000
+  net_arch:
+  - 128
+  - 128
+  observation_noise:
+    cube_xy_bias_std_m: 0.0
+    cube_xy_std_m: 0.0
+    cube_yaw_std_rad: 0.0
+  policy: MlpPolicy
+  policy_selection:
+    episodes: 20
+    every_steps: 5000
+    seed_start: 200
+    start_steps: 20000
+  seed: 12
+  tau: 0.005
+  threads: 1
+  total_timesteps: 60000
+vision:
+  calibration_path: calibration.yaml
+  confidence_threshold: null
+  detector_config: vision/week07_vision_control/config/vision.yaml
+  image_height: 480
+  image_topic: /top_cam
+  image_width: 640
+  max_frame_age_s: 0.4
+  model_path: vision/week07_vision_control/models/vision_pose_best.pt
+  observation_topic: /g15/cube_observation
+  side_tolerance_ratio: 0.22
+  target_class: purple_cube

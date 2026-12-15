@@ -1,0 +1,59 @@
+[
+  {
+    "file": "records/hold_ece3_l72/pregrasp.jsonl",
+    "label": "pregrasp",
+    "complete": true,
+    "observed_duration_s": 10.000619894999545,
+    "time_to_first_valid_s": 0.06784675200105994,
+    "time_since_last_valid_s": 0.035829586999170715,
+    "truth_xy_m": null,
+    "truth_yaw_deg": null,
+    "received_events": 171,
+    "valid_frames": 171,
+    "valid_fraction": 1.0,
+    "invalid_events": 0,
+    "reasons": {},
+    "camera_timeout_events": 0,
+    "missing_seq": 0,
+    "repeated_seq": 0,
+    "invalid_intervals": [],
+    "mean_xy_m": [
+      0.3285199545733331,
+      -0.002349262656076675
+    ],
+    "xy_bias_mm": null,
+    "xy_std_mm": [
+      0.3408669822162843,
+      0.3237784421189961
+    ],
+    "xy_error_mm": null,
+    "mean_yaw_deg": -7.603659230955819,
+    "yaw_jitter_deg": 1.9504549526061448,
+    "yaw_error_deg": null,
+    "top_face_area_px2": {
+      "n": 171,
+      "mean": 293.59941520467834,
+      "p95": 306.0,
+      "max": 322.0
+    },
+    "capture_to_processed_ms": {
+      "n": 171,
+      "mean": 55.612106769405614,
+      "p95": 82.63778686523438,
+      "max": 103.44552993774414
+    },
+    "capture_to_pc_ms": {
+      "n": 171,
+      "mean": 56.94806645488181,
+      "p95": 84.04946327209473,
+      "max": 104.46786880493164
+    },
+    "valid_arrival_interval_ms": {
+      "n": 170,
+      "mean": 58.217315035290085,
+      "p95": 101.64123000140535,
+      "max": 262.1762150010909
+    },
+    "clock_order_errors": 0
+  }
+]

@@ -109,10 +109,10 @@ def save_resolved(config: dict, run_directory: str | Path, extra: dict | None = 
 #
 # d는 같은 목적지까지의 수평 거리다. 단계가 바뀌어 목적지가 달라진 틱은 progress = 0.
 # 성공 보너스는 2초 유지까지 끝난 전체 성공에만 한 번 준다. 시간 초과(truncated)에는
-# 실패 페널티를 주지 않는다. 급변 패널티는 정책 단계(APPROACH, TRANSPORT)에서만 계산하고,
+# 실패 페널티를 주지 않는다. 급변 패널티는 선택한 정책 단계에서만 계산하고,
 # 각 정책 구간이 시작될 때 직전 행동은 0이다.
 #
-# phase_bonus는 정책 단계(APPROACH, TRANSPORT)를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
+# phase_bonus는 정책 단계를 끝내고 다음 단계로 넘어간 틱에 한 번 준다.
 # 목표 근처에서는 거리 진행 보상이 수 mm × 10 = 0.0x로 작아서, 허용 오차 안으로 들어가는
 # 마지막 몇 mm를 줄일 동기가 약했다. 단계 완료 보너스가 그 동기를 준다. 두 변형에 같다.
 
@@ -150,7 +150,7 @@ class RewardStep:
     same_destination: bool       # 틱 동안 목적지가 바뀌었으면 False
     action: np.ndarray           # 이번 틱에 실제로 사용한 정규화 XY 행동 (정책 단계가 아니면 0)
     previous_action: np.ndarray  # 직전 행동 (정책 구간 시작 시 0)
-    policy_active: bool          # APPROACH/TRANSPORT 틱인지
+    policy_active: bool          # 정책이 담당하는 단계인지
     success: bool
     failure: bool
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
@@ -627,7 +627,6 @@ class SimRobot:
 #   [10:12] 직전에 실제로 채택된 XY 행동 (새 단계 진입 시 0)
 
 ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
-POLICY_PHASES = (0, 4)       # Phase.APPROACH, Phase.TRANSPORT
 
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) -> np.ndarray:
@@ -653,8 +652,8 @@ def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) ->
 #
 # step(action) = "매크로 스텝":
 #   1) 정책 행동으로 제어 1틱(policy_period_s = 0.05 s, 물리 25 step)을 진행한다.
-#   2) 그 뒤 단계가 정책 단계(APPROACH, TRANSPORT)가 아니면, 행동 0으로 다음 틱을 계속 진행한다.
-#      (정렬·하강·잡기·들기·놓기·후퇴·2초 유지는 PhaseController가 혼자 하는 구간)
+#   2) 규칙 제어 구간에서는 행동 0으로 다음 틱을 진행한다.
+#      기본 정책은 접근·운반, #62는 하강 정렬도 정책이 제어한다.
 #   3) 정책 단계로 돌아오거나 회차가 끝나면 관측을 돌려준다. 그 사이 보상은 모두 더한다.
 # 이렇게 하면 SAC가 받는 모든 전이가 "정책이 실제로 영향을 준 순간"이 되고, 성공 보너스가
 # 마지막 운반 행동에 바로 연결된다. 물리 시간은 모든 틱에서 그대로 진행되므로 30초 규칙과
@@ -882,7 +881,7 @@ class PickPlaceEnv(gym.Env):
             total += reward
             for key, value in terms.items():
                 terms_sum[key] += value
-            if self._done or int(self.controller.phase) in POLICY_PHASES:
+            if self._done or self.controller.policy_active:
                 break
             action = np.zeros(2)            # 규칙 단계: 정책 행동을 쓰지 않는다
         self._last_terms = terms_sum
@@ -932,7 +931,7 @@ class PickPlaceEnv(gym.Env):
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
-        step.phase_done = int(phase_before) in POLICY_PHASES and int(phase) not in POLICY_PHASES
+        step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
         reward, terms = compute_reward(step, self.reward_config)
         self._record(applied, previous_action, terms)
         return reward, terms

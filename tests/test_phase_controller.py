@@ -296,6 +296,97 @@ class PhaseControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PhaseController(config(descend_side_offset_m=-0.001))
 
+    def test_policy_phases_default_is_approach_and_transport(self):
+        # #56: 기본값은 기존 동작 그대로 (하강은 규칙)
+        cfg = config()
+        self.assertEqual(cfg.policy_phases, (Phase.APPROACH, Phase.TRANSPORT))
+        controller = PhaseController(cfg)
+        self.assertTrue(controller.policy_active)
+        controller._enter(Phase.ALIGN_DESCEND)
+        self.assertFalse(controller.policy_active)
+
+    def test_policy_phases_accepts_names_and_rejects_rule_only_phases(self):
+        cfg = config(policy_phases=['APPROACH', 'ALIGN_DESCEND', 'TRANSPORT'])
+        self.assertEqual(cfg.policy_phases, (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.TRANSPORT))
+        for bad in (['APPROACH', 'CLOSE', 'TRANSPORT'], ['TRANSPORT'], ['APPROACH', 'NOPE'], 'APPROACH'):
+            with self.assertRaises(ValueError):
+                config(policy_phases=bad)
+
+    def test_policy_phases_from_mapping(self):
+        mapping = {
+            'control': dict(action_scale_xy_m=0.01, approach_height_m=0.12, grasp_height_m=0.02,
+                            transport_height_m=0.18, place_height_m=0.02, xy_tolerance_m=0.003,
+                            z_tolerance_m=0.003, policy_phases=['APPROACH', 'ALIGN_DESCEND', 'TRANSPORT']),
+            'task': {},
+        }
+        self.assertIn(Phase.ALIGN_DESCEND, ControllerConfig.from_mapping(mapping).policy_phases)
+
+    def test_policy_drives_descend_xy_when_configured(self):
+        # #56: 하강 중 XY = 현재 잡는 중심 + 행동 × scale, 높이는 잡는 높이로 내려간다.
+        cfg = config(policy_phases=('APPROACH', 'ALIGN_DESCEND', 'TRANSPORT'))
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        self.assertTrue(controller.policy_active)
+        st = state(eef_position_m=(0.29, 0.0, 0.08))
+        command, phase = controller.update(st, (0.5, -1.0), 0.05)
+        self.assertEqual(phase, Phase.ALIGN_DESCEND)
+        self.assertTrue(command.policy_used)
+        self.assertEqual(command.applied_action_xy, (0.5, -1.0))
+        self.assertAlmostEqual(command.target_position_m[0], 0.29 + 0.5 * 0.01)
+        self.assertAlmostEqual(command.target_position_m[1], -0.01)
+        self.assertAlmostEqual(command.target_position_m[2], cfg.grasp_height_m)
+        # 단계 전환(APPROACH → ALIGN_DESCEND)이 일어난 호출에서는 행동을 버린다
+        controller = PhaseController(cfg)
+        command, phase = controller.update(state(eef_position_m=(0.30, 0.0, 0.12)), (1, 1), 0.05)
+        self.assertEqual(phase, Phase.ALIGN_DESCEND)
+        self.assertFalse(command.policy_used)
+        self.assertEqual(command.applied_action_xy, (0.0, 0.0))
+
+    def test_policy_descend_goal_includes_side_offset_above_grasp_height(self):
+        # 정책이 하강을 맡아도 4 mm 비켜 내려가기는 정책이 따라갈 목표점에 들어간다.
+        cfg = config(policy_phases=('APPROACH', 'ALIGN_DESCEND', 'TRANSPORT'), descend_side_offset_m=0.004)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        high = state(eef_position_m=(0.30, 0.0, 0.05), gripper_yaw_rad=math.pi / 2, cube_yaw_rad=math.pi / 2)
+        gx, gy = controller.goal_xy(high)
+        self.assertAlmostEqual(gx, 0.30)
+        self.assertAlmostEqual(gy, -0.004)
+        low = replace(high, eef_position_m=(0.30, -0.004, cfg.grasp_height_m))
+        self.assertEqual(tuple(controller.goal_xy(low)), (0.30, 0.0))
+        # 규칙 하강(기본값)에서는 관측·보상 목표가 기존처럼 큐브 XY다
+        rule = PhaseController(config(descend_side_offset_m=0.004))
+        rule._enter(Phase.ALIGN_DESCEND)
+        self.assertEqual(tuple(rule.goal_xy(high)), (0.30, 0.0))
+
+    def test_residual_descend_adds_small_correction_to_rule_target(self):
+        # #56 D안: 하강 중 XY = 규칙 목표점(큐브 + 비켜 내려가기) + 행동 × 잔차 범위.
+        cfg = config(policy_phases=('APPROACH', 'ALIGN_DESCEND', 'TRANSPORT'), descend_side_offset_m=0.004,
+                     descend_residual_scale_m=0.002)
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        high = state(eef_position_m=(0.29, 0.01, 0.05), gripper_yaw_rad=math.pi / 2, cube_yaw_rad=math.pi / 2)
+        command, _ = controller.update(high, (1.0, -0.5), 0.05)
+        self.assertTrue(command.policy_used)
+        self.assertAlmostEqual(command.target_position_m[0], 0.30 + 0.002)
+        self.assertAlmostEqual(command.target_position_m[1], -0.004 - 0.001)
+        # 행동 0이면 규칙 하강과 같은 목표
+        controller = PhaseController(cfg)
+        controller._enter(Phase.ALIGN_DESCEND)
+        command, _ = controller.update(high, (0.0, 0.0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[1], -0.004)
+        # 접근·운반은 그대로 현재 위치 + 행동 × action_scale
+        controller = PhaseController(cfg)
+        command, _ = controller.update(state(), (1.0, 0.0), 0.05)
+        self.assertAlmostEqual(command.target_position_m[0], 0.20 + 0.01)
+
+    def test_residual_descend_validation(self):
+        with self.assertRaises(ValueError):
+            config(descend_residual_scale_m=-0.001)
+        with self.assertRaises(ValueError):
+            config(descend_residual_scale_m=0.02)
+        with self.assertRaises(ValueError):   # 정책이 하강을 맡지 않으면 잔차는 의미 없음
+            config(descend_residual_scale_m=0.002)
+
     def test_default_grasp_axis_keeps_square_symmetry(self):
         controller = PhaseController(config())
         command, _ = controller.update(state(cube_yaw_rad=math.radians(10)), (0, 0), 0.05)

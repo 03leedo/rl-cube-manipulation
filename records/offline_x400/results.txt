@@ -1,0 +1,14 @@
+pitch 1.0000 to (328.4, -0.6) z 19 grip 0.35 max X 333.79 mm min jaw clearance 9.08 mm
+pitch 1.0000 to (328.4, -0.6) z 60 grip 0.31 max X 333.79 mm min jaw clearance 8.63 mm
+pitch 1.0000 to (386, 3) z 60 grip 0.31 max X 390.70 mm min jaw clearance 49.55 mm
+pitch 1.0000 to (386, 3) z 20 grip 0.31 max X 391.46 mm min jaw clearance 9.88 mm
+pitch 1.0000 to (386, 3) z 20 grip 0.35 max X 391.40 mm min jaw clearance 10.36 mm
+pitch 1.0000 to (386, 3) z 20 grip 0.49854 max X 391.40 mm min jaw clearance 10.85 mm
+pitch 1.0000 to (386, 3) z 20 grip 1.081456455 max X 391.40 mm min jaw clearance 10.85 mm
+pitch 0.9599 to (328.4, -0.6) z 19 grip 0.35 max X 334.12 mm min jaw clearance 9.32 mm
+pitch 0.9599 to (328.4, -0.6) z 60 grip 0.31 max X 334.12 mm min jaw clearance 8.88 mm
+pitch 0.9599 to (386, 3) z 60 grip 0.31 max X 391.32 mm min jaw clearance 49.82 mm
+pitch 0.9599 to (386, 3) z 20 grip 0.31 max X 391.76 mm min jaw clearance 10.15 mm
+pitch 0.9599 to (386, 3) z 20 grip 0.35 max X 391.72 mm min jaw clearance 10.62 mm
+pitch 0.9599 to (386, 3) z 20 grip 0.49854 max X 391.72 mm min jaw clearance 11.16 mm
+pitch 0.9599 to (386, 3) z 20 grip 1.081456455 max X 391.72 mm min jaw clearance 11.16 mm

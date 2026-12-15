@@ -1,0 +1,46 @@
+[WARN] [1797079339.726134921] [arm_driver]: G15 gripper-only check armed, waiting for torque request
+[WARN] [1797079339.736677032] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797079339.747375818] [arm_driver]: STS (mode, torque, goal, actual) {'shoulder_pan': (0, 0, 0, 2060), 'shoulder_lift': (0, 0, 0, 997), 'elbow_flex': (0, 0, 0, 3092), 'wrist_flex': (0, 0, 0, 2493), 'wrist_roll': (0, 0, 3067, 3063), 'gripper': (0, 0, 2383, 2376)}
+[ERROR] [1797079353.490296691] [arm_driver]: Bench check aborted: timeout
+[WARN] [1797079353.604277444] [arm_driver]: Bench check torque off: {'shoulder_pan': (0, 0, 0, 2060), 'shoulder_lift': (0, 0, 0, 997), 'elbow_flex': (0, 0, 0, 3092), 'wrist_flex': (0, 0, 0, 2493), 'wrist_roll': (0, 0, 3067, 3063), 'gripper': (0, 0, 2394, 2387)}
+[WARN] [1797079359.768100775] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓

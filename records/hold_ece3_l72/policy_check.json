@@ -1,0 +1,47 @@
+{
+  "physical_execution": false,
+  "placement": {
+    "x_m": 0.3285199545733331,
+    "y_m": -0.002349262656076675,
+    "yaw_rad": -0.132708888779839
+  },
+  "ready_error": "robot is outside ready pose",
+  "policy_xy_from_ready": [
+    0.931686520576477,
+    -0.5125812888145447
+  ],
+  "simulation": {
+    "trial": 1,
+    "seed": 0,
+    "initial_x_m": 0.3285199545733331,
+    "initial_y_m": -0.002349262656076675,
+    "initial_yaw_rad": -0.132708888779839,
+    "success": 1,
+    "termination_reason": "success",
+    "elapsed_s": 5.35,
+    "last_stage": "HOLD",
+    "mean_action_change": 0.037359732834139604,
+    "ik_reject_count": 0,
+    "success_time_s": 5.35,
+    "return": 15.437377,
+    "ticks": 107,
+    "t_enter_APPROACH": 0.0,
+    "t_enter_ALIGN_DESCEND": 1.2000000000000008,
+    "t_enter_CLOSE": 1.450000000000001,
+    "t_enter_LIFT": 1.5500000000000012,
+    "t_enter_TRANSPORT": 1.8500000000000014,
+    "t_enter_LOWER_RELEASE": 2.9499999999998967,
+    "t_enter_RETREAT": 3.299999999999858,
+    "t_enter_HOLD": 3.5499999999998306
+  },
+  "phase_times": {
+    "APPROACH": 0.0,
+    "ALIGN_DESCEND": 1.2000000000000008,
+    "CLOSE": 1.450000000000001,
+    "LIFT": 1.5500000000000012,
+    "TRANSPORT": 1.8500000000000014,
+    "LOWER_RELEASE": 2.9499999999998967,
+    "RETREAT": 3.299999999999858,
+    "HOLD": 3.5499999999998306
+  }
+}

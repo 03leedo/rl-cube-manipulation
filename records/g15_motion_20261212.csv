@@ -1,0 +1,6 @@
+﻿log,joint,start_tick,last_goal_tick,torque_off_tick,delta_deg,result
+bench,gripper,2371,2383,2376,0.439,tracking
+wrist,wrist_roll,3033,3067,3063,2.637,reached
+opening,gripper,2376,2394,2387,0.967,timeout
+opening2,gripper,2387,2459,2451,5.625,timeout
+roll10,wrist_roll,3063,2950,2954,-9.58,reached
