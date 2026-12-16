@@ -141,6 +141,9 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
     policies/descend_ftpc_n_s12/policy.zip:
       policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
       descend_residual_scale_m: 0.002
+    policies/sim_grip_ft3_s12/policy.zip:
+      policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
+      descend_residual_scale_m: 0.002
   feedback_timeout_s: 0.20  # PC에서 관절 또는 짝이 맞는 FK 수신이 끊긴 시간
   cube_stream_timeout_s: 0.30  # PC 수신 간격. 가림이나 파지 중에도 적용
   observation_timeout_s: 0.30  # Jetson 촬영 시각과 FK 시차, 준비 완료 후 새 관측 대기
