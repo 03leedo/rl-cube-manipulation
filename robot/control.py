@@ -496,7 +496,8 @@ def main():
     if args.from_current:
         if args.mode != 'policy' or args.ready_pose:
             parser.error('--from-current requires --mode policy without --ready-pose')
-        args.prepare_first = True
+        # 사전 점검은 실제로 움직이지 않고 같은 정렬 목표로 첫 정책 목표만 푼다 (12/16 접힌 준비 자세).
+        args.prepare_first = not args.check_start
     if args.check_start and (args.mode != 'policy' or args.prepare_first):
         parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':

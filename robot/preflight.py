@@ -53,6 +53,10 @@ def check_start(node, trial, ros):
     else:
         raise ValueError(f'preflight: no continuous 2 s of live inputs ({last_error})')
 
+    if getattr(trial.args, 'from_current', False):
+        # Same ready goal the real start will use: only the wrist turns to the policy pitch.
+        # The configured folded ready pose cannot solve the first policy target itself.
+        trial.align_from_current(q)
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
     path = ready.plan(trial.arm, q, fk, trial.period,
                       open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))

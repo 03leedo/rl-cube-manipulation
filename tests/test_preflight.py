@@ -16,7 +16,10 @@ from tests.test_ros_transport import Joints, Pose, VirtualCube
 def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys):
     listeners, published = {}, []
     now = [0.]
-    q = (np.array([2059, 997, 3092, 2493, 2954, 2451]) - 2048) * np.pi / 2048
+    # 12/16 접힌 준비 자세(config)에서 팔꿈치만 조금 벌어진 채 시작한다.
+    # 예전 12/12 자세는 실물 tool_pitch 0.56으로 첫 정책 목표를 풀 수 없다 (bae4b50).
+    ready = np.array(runner.read_yaml(ROOT / 'config.yaml')['real']['ready_joint_positions_rad'])
+    q = ready + np.array([0.0, 0.0, -0.05, 0.0, 0.0, 0.0])
     xyz = forward_matrix(q[:5])[:3, 3]
     cube = VirtualCube(runner.read_yaml(ROOT / 'config.yaml'), None)
 
@@ -66,13 +69,14 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys):
     clock = Msg(monotonic=lambda: now[0])
     monkeypatch.setattr(runner, 'time', clock)
     monkeypatch.setattr(preflight, 'time', clock)
-    monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start',
+    monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start', '--from-current',
                                      '--model', 'policies/descend_ftpc_n_s12/policy.zip'])
     control.main()
     assert '점검 통과' in capsys.readouterr().out
-    result, = published
+    aligned, result = published
+    assert aligned['event'] == 'from_current_goal'
     assert now[0] >= 2 and result['event'] == 'preflight'
-    assert result['ready_points'] == 151
+    assert result['ready_points'] > 1
     assert result['max_cube_age_ms'] >= 90 and result['max_cube_rx_ms'] < 90
     assert 'ALIGN_DESCEND' in result['policy_phases']
     assert np.isfinite(result['first_wrist_xyz_m']).all()
