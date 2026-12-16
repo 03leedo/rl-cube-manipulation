@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,10 @@ import numpy as np
 import yaml
 
 from robot.control import PHASE_NAMES, ControllerState, Phase, PhaseController
+
+# 실물 STS 엔코더 한 칸(4096 tick/rev). 실물 robot.runner처럼 CLOSE에서 그리퍼 각이 이만큼 안에서
+# 멈춘 뒤에야 잡힘으로 본다 (#68).
+_ENCODER_TICK_RAD = 2 * np.pi / 4096
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -894,6 +898,7 @@ class PickPlaceEnv(gym.Env):
         self.robot.set_pose(self.initial_qpos)
         self._driver_command = self.data.ctrl[self.robot.actuators].copy()
         self._servo_velocity = np.zeros(6)
+        self._grasp_sample: float | None = None
         mj.mj_forward(self.model, self.data)
         center_base = np.array([x, y, self.success_config.surface_z + self.success_config.cube_half_size + 2e-4])
         center_world = self.robot.base_to_world(center_base)
@@ -962,6 +967,14 @@ class PickPlaceEnv(gym.Env):
     def _tick(self, action: np.ndarray) -> tuple[float, dict]:
         m = self._measured
         state = self._controller_state(m)
+        if self.controller.phase == Phase.CLOSE:
+            # 실물 runner와 같다: 닫히는 중에 양쪽 jaw가 닿는 순간 들어 올리면 큐브가 기울어 빠진다.
+            # 다음 제어 주기에서 그리퍼 각이 엔코더 한 칸 안으로 멈춘 것을 확인한 뒤에 잡힘으로 본다.
+            angle = float(m["gripper_angle"])
+            previous = self._grasp_sample
+            settled = state.grasped and previous is not None and abs(angle - previous) <= _ENCODER_TICK_RAD
+            self._grasp_sample = angle if state.grasped else None
+            state = replace(state, grasped=bool(settled))
         previous_action = np.asarray(self.controller.previous_action_xy, dtype=np.float64)
         phase_before = self.controller.phase
         dt = float(self.data.time) - self._last_update_time

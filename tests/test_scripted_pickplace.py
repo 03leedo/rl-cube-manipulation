@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from learning.env import PickPlaceEnv, load_config
-from robot.control import ControllerConfig, PhaseController
+from robot.control import ControllerConfig, Phase, PhaseController
 
 
 def run_scripted(env, **reset_kwargs):
@@ -51,6 +51,37 @@ def test_scripted_policy_with_real_joint_motion():
         assert sum(r["termination_reason"] == "success" for r in results) >= 8
         # 실물처럼 느려진다: 예전 4.65 s → 약 7.3 s
         assert min(r["elapsed_s"] for r in results if r["success"]) > 5.5
+    finally:
+        e.close()
+
+
+def test_lift_waits_until_gripper_settles():
+    """실물 robot.runner처럼 CLOSE에서 그리퍼 각이 엔코더 한 칸 안으로 멈춘 뒤에야 든다 (#68).
+
+    닫히는 중에 양쪽 jaw가 닿는 순간 들면 큐브가 기울어 빠졌다.
+    """
+    from learning.env import _ENCODER_TICK_RAD
+
+    e = PickPlaceEnv(config_path="config.yaml")
+    angles, lifted_after = [], []
+    original = e._tick
+
+    def tick(action):
+        before = e.controller.phase
+        if before == Phase.CLOSE:
+            angles.append(e.robot.gripper_angle())
+        out = original(action)
+        if before == Phase.CLOSE and e.controller.phase == Phase.LIFT:
+            lifted_after.append(len(angles))
+        return out
+
+    e._tick = tick
+    try:
+        info = run_scripted(e, seed=0)
+        assert info["success"]
+        assert len(lifted_after) == 1
+        last = angles[: lifted_after[0]]
+        assert len(last) >= 2 and abs(last[-1] - last[-2]) <= _ENCODER_TICK_RAD
     finally:
         e.close()
 
