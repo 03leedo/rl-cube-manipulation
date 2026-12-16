@@ -1,0 +1,15 @@
+from types import SimpleNamespace
+from week06_ee_control.hardware_interface import FeetechBus,load_joint_config
+import scservo_sdk as sdk,subprocess,math
+cfg=load_joint_config("ros2_ws/src/week06_ee_control/config/joints.yaml")
+if subprocess.run(['fuser',cfg.device]).returncode!=1: raise RuntimeError('port busy')
+port=sdk.PortHandler(cfg.device)
+if not port.openPort():raise RuntimeError('port unavailable')
+try:
+ if not port.setBaudRate(cfg.baudrate):raise RuntimeError('baud')
+ bus=object.__new__(FeetechBus);bus.config=cfg;bus._controller=SimpleNamespace(packet_handler=sdk.sms_sts(port))
+ readings=[bus.inspect_hold() for _ in range(8)]
+ for name in cfg.joint_names:
+  ticks=[s[name][3] for s in readings]; angle=bus.tick_to_rad(name,ticks[-1]); low,high=cfg.limit_rad[name]
+  print(name, min(ticks),max(ticks),round(angle,5),round(math.degrees(angle),2),'deg','OK' if low<=angle<=high else 'OUT OF RANGE', 'torque',set(s[name][1] for s in readings))
+finally:port.closePort()

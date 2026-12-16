@@ -28,6 +28,9 @@ class RobotAdapterTests(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         self.cfg = read_yaml(CONFIG)
+        self.cfg['real']['self_align_grasp'] = False  # tested separately
+        self.cfg['real']['hold_occlusion_grace_s'] = 0.0  # strict default behaviour
+        self.cfg['real']['place_correction_xy_m'] = None  # real-only placement trim
         # Synthetic fixtures only. Deliberately use a goal inside the course FK limits.
         self.q = np.array([0., -.5, .9, .6, 0., .8])
         self.frame = forward_matrix(self.q)
@@ -228,10 +231,10 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertEqual(obs.dtype, np.float32)
         np.testing.assert_array_equal(obs, [0,0,0,0,1,0,0,0,1,-.5,.5,-.5])
         arm = Arm(self.cfg)
-        # #54: 목표 중심 X=0.39에 놓을 수 있게 0.40까지. 그 너머는 여전히 거부한다.
-        check_workspace((.39, 0, .05), 1., arm.hardware['pose_range_limit'])
+        # #54: 목표 중심 X=0.39에 놓을 수 있게. 12/16 눕힌 잡기 자세에서 손목이 0.40을 넘어 0.42까지.
+        check_workspace((.41, 0, .05), 1., arm.hardware['pose_range_limit'])
         with self.assertRaisesRegex(ValueError, 'X_LIMIT'):
-            check_workspace((.405, 0, .05), 1., arm.hardware['pose_range_limit'])
+            check_workspace((.425, 0, .05), 1., arm.hardware['pose_range_limit'])
 
     def test_shared_observation_rejects_incompatible_policy_inputs(self):
         for override in ({'version': 'unknown'}, {'size': 13},

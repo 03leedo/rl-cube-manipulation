@@ -469,8 +469,14 @@ class PhaseController:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=['manual', 'policy', 'ready'], required=True)
+    parser.add_argument('--open-empty-gripper', action='store_true',
+                        help='빈 집게임을 확인한 경우 준비 이동 전에 집게를 자동 개방')
     parser.add_argument('--prepare-first', action='store_true',
                         help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')
+    parser.add_argument('--from-current', action='store_true',
+                        help='준비 자세를 거치지 않고 현재 위치에서 손목만 정책 자세(고정 pitch)로 맞춘 뒤 정책 실행')
+    parser.add_argument('--hover', action='store_true',
+                        help='보정용: 정책 접근 후 큐브 위 접근 높이에서 멈춤 (내려가지 않음)')
     parser.add_argument('--config', default='config.yaml')
     parser.add_argument('--ready-pose', help='robot.ready_pose로 저장한 준비 자세 YAML (ready, policy 전용)')
     parser.add_argument('--model')
@@ -485,10 +491,18 @@ def main():
     mode.add_argument('--check-start', action='store_true',
                       help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
     args = parser.parse_args()
+    if args.hover and args.mode != 'policy':
+        parser.error('--hover requires --mode policy')
+    if args.from_current:
+        if args.mode != 'policy' or args.ready_pose:
+            parser.error('--from-current requires --mode policy without --ready-pose')
+        args.prepare_first = True
     if args.check_start and (args.mode != 'policy' or args.prepare_first):
         parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':
         parser.error('--prepare-first requires --mode policy')
+    if args.open_empty_gripper and not (args.mode == 'ready' or args.prepare_first or args.check_start):
+        parser.error('--open-empty-gripper requires ready, --prepare-first or --check-start')
     if args.ready_pose and args.mode == 'manual':
         parser.error('--ready-pose requires --mode ready or policy')
     if args.mode == 'ready' and (args.model or any(args.delta) or args.roll_delta or args.grip != 'hold'):

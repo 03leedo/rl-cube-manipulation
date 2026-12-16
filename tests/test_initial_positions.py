@@ -42,3 +42,23 @@ def test_previous_goals_do_not_change_initial_pose(arm):
     rows = {k: (0, 0, t + 8, t) for k, (_, _, _, t) in rows.items()}
     assert bus.initial_positions(rows) == old
     assert not bus._controller.mock_calls
+
+
+def test_outside_resting_pose_is_observable_but_never_a_hold(arm):
+    bus, rows, _ = arm
+    rows['shoulder_lift'] = (0, 0, 0, 830)
+    assert 'shoulder_lift' in bus.idle_diagnostics(rows)[0]
+    with pytest.raises(RuntimeError, match='shoulder_lift'):
+        bus.initial_positions(rows)
+    rows['wrist_flex'] = (0, 1, 0, 2708)
+    with pytest.raises(RuntimeError, match='wrist_flex'):
+        bus.idle_diagnostics(rows)
+    assert not bus._controller.mock_calls
+
+
+def test_idle_sample_rejects_bad_ticks(arm):
+    bus, rows, _ = arm
+    assert bus.idle_diagnostics(rows) == []
+    rows['shoulder_lift'] = (0, 0, 0, 4096)
+    with pytest.raises(RuntimeError):
+        bus.idle_diagnostics(rows)

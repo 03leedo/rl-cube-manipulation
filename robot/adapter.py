@@ -166,7 +166,11 @@ class Arm:
                                    'surface_z_m', 'tool_pitch_rad') if self.real.get(key) is None]
         if missing:
             raise ValueError('missing real policy calibration: ' + ', '.join(missing))
-        self.controller = PhaseController(self.cfg)
+        # Real-arm-only tolerances for phase transitions (never the policy's observation).
+        overrides = self.real.get('controller_tolerance_overrides') or {}
+        if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m'}:
+            raise ValueError('unsupported controller_tolerance_overrides')
+        self.controller = PhaseController({**self.cfg, 'control': {**self.cfg['control'], **overrides}})
         self.held = None
         self.offset = vector(self.real['gripper_frame_to_grasp_center'], 3, 'gripper_frame_to_grasp_center')
         self.axis = unit_axis(self.real['wrist_yaw_mapping'])
@@ -221,6 +225,11 @@ class Arm:
     def state(self, frame_xyz, q, cube):
         rotation = forward_matrix(q[:5])[:3, :3]
         centre = frame_xyz + rotation @ self.offset
+        correction = self.real.get('place_correction_xy_m')
+        if correction and self.controller.phase in (Phase.TRANSPORT, Phase.LOWER_RELEASE):
+            # Real arm only: report the carried point shifted so that the controller
+            # sets the cube down where it was measured to land short (12/16 trials).
+            centre = centre + np.array([float(correction[0]), float(correction[1]), 0.0])
         xy, yaw = (cube['x_m'], cube['y_m']), cube['yaw_rad']
         capture = cube.get('capture_stamp_sec')
         in_band = self.grasp_range[0] <= q[5] <= self.grasp_range[1]
@@ -239,6 +248,21 @@ class Arm:
             bottom = self.bottom_z(cube)
             if bottom is None and self.area_reference is None:
                 bottom = self.surface
+        if (self.real.get('self_align_grasp') and self.held is None
+                and self.controller.phase <= Phase.CLOSE):
+            # Real arm only: keep the calibrated jaw orientation for every cube.
+            # The jaws open wide enough for a turned cube, which squares up against
+            # the fixed jaw as they close. Tell the controller the cube is square to
+            # the jaw axis, and move the target off the fixed jaw by the extra
+            # half-width a turned cube has along that axis.
+            # The jaw heading is the one measured in the hand-posed calibration grasp,
+            # so the arm reproduces that posture and its offset holds exactly.
+            axis = float(self.real.get('self_align_heading_rad', self.control['grasp_axis_yaw_rad']))
+            turn = math.remainder(yaw - axis, math.pi / 2)
+            half = self.cfg['task']['cube_size_m'] / 2
+            extra = half * (abs(math.cos(turn)) + abs(math.sin(turn))) - half
+            xy = (xy[0] + extra * math.cos(axis), xy[1] + extra * math.sin(axis))
+            yaw = math.remainder(axis, math.pi / 2)
         opened = q[5] >= self.open_min
         grasped = in_band and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance
         supported = (bottom is not None
@@ -252,7 +276,14 @@ class Arm:
                                bool(supported), bottom_inside(xy, yaw, self.cfg['task']))
 
     def target(self, command, joints):
-        solution = solve(joints[:5], command.target_position_m, self.pitch,
+        position = np.asarray(command.target_position_m, float)
+        correction = self.real.get('place_correction_xy_m')
+        if correction and command.phase in (Phase.TRANSPORT, Phase.LOWER_RELEASE):
+            # state() reported the carried point shifted by the correction, so the
+            # command is in that shifted frame: undo it for the real grasp centre.
+            # Without this the arm drifts backwards by the correction every step.
+            position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
+        solution = solve(joints[:5], position, self.pitch,
                          offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
                          yaw_period=command.grasp_yaw_period_rad)
         xyz = tuple(forward_matrix(solution)[:3, 3])

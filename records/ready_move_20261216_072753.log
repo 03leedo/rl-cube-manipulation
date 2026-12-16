@@ -1,0 +1,29 @@
+[INFO] [1797424074.955441110] [g15_control]: {"event": "monitor", "monotonic_s": 7325.805146039, "samples": {}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424075.908857248] [g15_control]: {"event": "monitor", "monotonic_s": 7326.805057105, "samples": {}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424076.908483375] [g15_control]: {"event": "monitor", "monotonic_s": 7327.804869636, "samples": {"joints": {"value": [0.0521553467881118, 1.026233147095494, -1.244058418975255, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.008315784999467724}, "fk": {"value": [0.39304326583378196, -0.026544981567617035, 0.04951315379157756], "age_s": 0.008111555999676057}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424077.844275852] [g15_control]: {"event": "started", "monotonic_s": 7328.741568275, "mode": "ready", "real": true}
+[INFO] [1797424077.908445857] [g15_control]: {"event": "finished", "monotonic_s": 7328.805456386, "elapsed_s": 0.3069917279999572, "reason": "expired control command", "success": false}
+[INFO] [1797424077.909959935] [g15_control]: {"event": "monitor", "monotonic_s": 7328.807282151, "samples": {"joints": {"value": [0.0521553467881118, 1.026233147095494, -1.244058418975255, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.010430131999783043}, "fk": {"value": [0.39304326583378196, -0.026544981567617035, 0.04951315379157756], "age_s": 0.010268881000229158}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424078.908807222] [g15_control]: {"event": "monitor", "monotonic_s": 7329.805101129, "samples": {"joints": {"value": [0.0521553467881118, 1.0400389741864646, -1.239456476611598, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.008038754999688535}, "fk": {"value": [0.3916054416208415, -0.026469917928696594, 0.044059992886698124], "age_s": 0.007863838999583095}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+Traceback (most recent call last):
+  File "/usr/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/usr/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/wen/term_project_wen/robot/control.py", line 513, in <module>
+    main()
+  File "/home/wen/term_project_wen/robot/control.py", line 507, in main
+    run(args)
+  File "/home/wen/term_project_wen/robot/runner.py", line 682, in run
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

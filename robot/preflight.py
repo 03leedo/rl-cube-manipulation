@@ -54,7 +54,8 @@ def check_start(node, trial, ros):
         raise ValueError(f'preflight: no continuous 2 s of live inputs ({last_error})')
 
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
-    path = ready.plan(trial.arm, q, fk, trial.period)
+    path = ready.plan(trial.arm, q, fk, trial.period,
+                      open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
     if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
         raise ValueError('preflight: feedback expired while planning ready path')
     goal, target = path[-1]

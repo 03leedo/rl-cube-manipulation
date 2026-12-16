@@ -219,3 +219,79 @@ def test_small_drift_keeps_sampled_goal_not_old_goal(arm):
     request(driver)
     assert driver._torque_enabled and sim.reg[1][42] == 2059
     assert driver._target[0] == sim.bus.tick_to_rad('shoulder_pan', 2059)
+
+
+def test_shoulder_recovery_only(arm):
+    sim, driver = arm
+    sim.reg[2][56] = 887
+    request(driver)
+    assert driver._torque_enabled
+    assert sim.reg[2][42] == 887
+    for i, tick in enumerate([883, 887, 890], 1):
+        driver.ns += 1
+        q = list(driver._commanded)
+        q[1] = sim.bus.tick_to_rad('shoulder_lift', tick)
+        driver._on_target(NS(name=sim.bus.config.joint_names, position=q,
+                             header=NS(stamp=NS(sec=1, nanosec=i))))
+        assert driver._target[1] == sim.bus.tick_to_rad('shoulder_lift', max(887, tick))
+
+
+@pytest.mark.parametrize('fault', ['lag', 'goal', 'torque', 'read'])
+def test_timeout_reads_hold_once_without_rearming(arm, fault):
+    sim, driver = arm
+    request(driver)
+    motor = sim.reg[3]
+    motor[56] -= 8
+    if fault == 'goal':
+        motor[42] += 3
+    if fault == 'torque':
+        motor[40] = 0
+    if fault == 'read':
+        sim.packet_handler.read2ByteTxRx = lambda *_: (0, -1, 0)
+    registers = motor.copy()
+    count = len(sim.packets)
+    driver._last_target_time = -1.
+    with patch.object(sim.bus, 'inspect_hold', wraps=sim.bus.inspect_hold) as inspect:
+        driver._control_step()
+        driver._control_step()
+        inspect.assert_called_once()
+    assert len(sim.packets) == count and motor == registers
+    if fault == 'lag':
+        assert any('elbow_flex' in c.args[0] and 'error_ticks=8' in c.args[0]
+                   for c in driver.logger.info.call_args_list)
+    else:
+        driver.logger.error.assert_called_once()
+
+
+def test_elbow_block_read_without_writes(arm):
+    sim, driver = arm
+    block = [0] * 31
+    block[0] = 1
+    block[2:4] = [255, 11]
+    block[16:24] = [7, 12, 1, 128, 22, 4, 119, 29]
+    block[26] = 1
+    block[29:31] = [4, 128]
+    read = Mock(return_value=(block, 0, 2))
+    sim.packet_handler.readTxRx = read
+    assert sim.bus.elbow_feedback() == dict(
+        motor_id=3, device_error=2, torque=1, goal_tick=3071, position_tick=3079,
+        speed_raw=32769, load_raw=1046, voltage_v=11.9, temperature_c=29,
+        moving=1, current_raw=32772)
+    read.assert_called_once_with(3, 40, 31)
+    assert not sim.packets and not driver._torque_enabled
+    for response in [([], -1, 0), (block[:-1], 0, 0)]:
+        read.return_value = response
+        with pytest.raises(RuntimeError, match='elbow read failed'):
+            sim.bus.elbow_feedback()
+
+
+def test_elbow_diagnostics_no_bus_access_while_releasing_or_unobserved(arm):
+    sim, driver = arm
+    driver._elbow_pub = Mock()
+    with patch.object(sim.bus, 'elbow_feedback') as read:
+        driver._elbow_pub.get_subscription_count.return_value = 0
+        driver._publish_elbow_feedback()
+        driver._release_pending = True
+        driver._elbow_pub.get_subscription_count.return_value = 1
+        driver._publish_elbow_feedback()
+        read.assert_not_called()

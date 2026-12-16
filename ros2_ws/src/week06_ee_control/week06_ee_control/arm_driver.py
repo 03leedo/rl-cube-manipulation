@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read arm joints, accept IK targets, and drive the physical servos."""
 
+import json
 import math
 import time
 from typing import List, Optional
@@ -60,6 +61,25 @@ class ArmDriver(Node):
             1.0 / self._config.control_hz,
             self._control_step,
         )
+
+        if self.declare_parameter("elbow_diagnostics", False).value:
+            from std_msgs.msg import String
+            self._elbow_pub = self.create_publisher(String, "/g15/elbow_feedback", 10)
+            self.create_timer(0.05, self._publish_elbow_feedback)
+
+    def _publish_elbow_feedback(self):
+        """Use the driver executor so no other process competes for the serial bus."""
+        if not self._elbow_pub.get_subscription_count() or self._release_pending:
+            return
+        from std_msgs.msg import String
+        start = time.monotonic()
+        row = dict(stamp_ns=self.get_clock().now().nanoseconds, monotonic_s=start)
+        try:
+            row.update(self._bus.elbow_feedback())
+        except Exception as exc:
+            row['read_error'] = str(exc)
+        row['read_ms'] = 1000 * (time.monotonic() - start)
+        self._elbow_pub.publish(String(data=json.dumps(row)))
 
     def _clear_targets(self):
         self._torque_requested = self._torque_enabled = False
@@ -143,6 +163,11 @@ class ArmDriver(Node):
                     self._last_disabled_warning = now
                 return
             self._ignored_target_time = None
+        # The extended shoulder range is for holding and returning from rest only.
+        j2 = self._config.joint_names.index("shoulder_lift")
+        if ordered[j2] < min(-1.74533, self._commanded[j2]) - 1e-10:
+            self.get_logger().error("Rejecting outward shoulder motion in recovery range")
+            return
         self._last_stamp_ns = ns
         self._target = ordered
         self._last_target_time = now - age / 1e9
@@ -183,6 +208,22 @@ class ArmDriver(Node):
         )
         return True
 
+    def _log_hold_feedback(self) -> None:
+        """Compare the last transmitted ticks to the STS latch once, after motion."""
+        try:
+            rows = self._bus.inspect_hold()
+            for name, angle in zip(self._config.joint_names, self._commanded):
+                mode, torque, goal, actual = rows[name]
+                sent = self._bus.rad_to_tick(name, angle)
+                line = (f"STS hold {name}: mode={mode} torque={torque} "
+                        f"sent={sent} goal={goal} actual={actual} error_ticks={goal-actual}")
+                if mode != 0 or torque != 1 or goal != sent:
+                    self.get_logger().error(line)
+                else:
+                    self.get_logger().info(line)
+        except Exception as exc:
+            self.get_logger().error(f"STS hold readback unavailable: {exc}")
+
     def _control_step(self) -> None:
         """Apply torque requests and move one speed-limited step."""
         try:
@@ -204,7 +245,8 @@ class ArmDriver(Node):
             # released servo by continuously replaying a timed-out target.
             self._target = list(self._commanded)
             self._last_target_time = None
-            self.get_logger().warning("Joint target timeout: holding the last commanded pose")
+            self.get_logger().warning("Joint target timeout: no further targets sent")
+            self._log_hold_feedback()
             return
 
         dt = 1.0 / self._config.control_hz
@@ -259,8 +301,15 @@ def main(args=None) -> None:
         bus.disable_torque()
         node = ArmDriver(bus)
         node.get_logger().warning("Servo torque disabled on startup")
+        gain = node.declare_parameter("position_p_gain", 0).value
+        if gain:
+            arm = [name for name in config.joint_names if name != "gripper"]
+            node.get_logger().warning(
+                f"STS P gain set until power-off: {bus.set_position_p_gain(gain, arm)}"
+            )
         rows = bus.inspect_hold()
-        bus.initial_positions(rows)
+        for violation in bus.idle_diagnostics(rows):
+            node.get_logger().warning(f"Torque OFF, monitoring only: {violation}")
         node.get_logger().info(f"STS (mode, torque, previous goal, actual) {rows}")
         rclpy.spin(node)
     except KeyboardInterrupt:

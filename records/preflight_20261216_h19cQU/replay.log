@@ -1,0 +1,22 @@
+J3 targets per waypoint
+0 planned 3077.0 IK 3077 observations 1 range_ms [-89, -89] observed ticks [3077]
+1 planned 3073.76 IK 3077 observations 1 range_ms [-39, -39] observed ticks [3077]
+2 planned 3070.521 IK 3071 observations 19 range_ms [11, 911] observed ticks [3078, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079, 3079]
+last target repetitions 24
+start, goal, end [2120, 969, 3077, 2608, 3133, 2457] [2119, 974, 3071, 2612, 3132, 2457] [2120, 973, 3079, 2611, 3133, 2457]
+J3 tolerance ticks 6.518986469044034
+wrist xyz mm: start, goal, measured
+[200.267 -26.011  38.697]
+[199.905 -25.72   39.251]
+[198.972 -25.867  36.61 ]
+measured minus IK (mm) [-0.933 -0.147 -2.641]
+replace only J3 with IK (mm) [ 0.258 -0.279  0.385]
+first two planned wrist displacements from start (mm) [0.463, 0.925]
+final planned J3 margin at 3077 / 3079 (ticks) [0.039534413674330186, -1.9604655863257354]
+gravity alone (Nm) [ 0.       0.00842  0.41643  0.08275  0.00254 -0.00062]
+gravity alone (Nm) [ 0.       0.00793  0.41562  0.0816   0.0025  -0.00063]
+model gains [998.22 998.22 998.22 998.22 998.22 998.22]
+gravity 1 J3 only False ticks at 10/50/100/950 ms [3074.562 3071.754 3071.325 3071.272] contacts {('world', 'object_cube')}
+gravity 1 J3 only True ticks at 10/50/100/950 ms [3074.878 3071.954 3071.325 3071.272] contacts {('world', 'object_cube')}
+gravity 0 J3 only False ticks at 10/50/100/950 ms [3073.95  3071.407 3071.04  3071.   ] contacts set()
+gravity 0 J3 only True ticks at 10/50/100/950 ms [3074.267 3071.633 3071.041 3071.   ] contacts set()

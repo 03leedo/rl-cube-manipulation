@@ -34,6 +34,7 @@ def setup():
         gripper_frame_to_grasp_center=sim_grasp_center_in_real_frame(cfg),
         wrist_yaw_mapping=SIM_JAW_AXIS_IN_REAL_FRAME,
         tool_pitch_rad=1.0, surface_z_m=float(cfg["model"]["surface_z_m"]),
+        self_align_grasp=False,  # real-only grasp heuristic; parity covers the sim behaviour
         joint_tolerance_rad=0.05, grasp_gripper_range_rad=[0.03, 0.25],
         gripper_open_rad=None, gripper_closed_rad=None,   # 시뮬 기준 각도로 비교
         grasp_xy_tolerance_m=float(cfg["real"]["grasp_xy_tolerance_m"]), ready_joint_positions_rad=list(cfg["model"]["initial_qpos"]))

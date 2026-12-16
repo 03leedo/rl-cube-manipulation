@@ -194,6 +194,27 @@ class FeetechBus:
         except Exception as exc:
             raise TorqueOffError(f"torque OFF unconfirmed: {exc}") from exc
 
+    def set_position_p_gain(self, gain, names):
+        """Write the STS P coefficient (address 21) with torque off, without
+        unlocking EEPROM, so the value lasts only until power-off. Verify it."""
+        import scservo_sdk as sdk
+        gain = int(gain)
+        if not 1 <= gain <= 64:
+            raise ValueError(f"P gain out of range: {gain}")
+        handler = self._controller.packet_handler
+        for name in names:
+            motor = self.config.servo_id[name]
+            torque = self._read(handler.read1ByteTxRx, motor, sdk.SMS_STS_TORQUE_ENABLE)
+            if torque != 0:
+                raise RuntimeError(f"P gain write requires torque off: {name}")
+            result, error = handler.write1ByteTxRx(motor, 21, gain)
+            if result != sdk.COMM_SUCCESS or error:
+                raise RuntimeError(f"P gain write failed: {name} comm={result} error={error}")
+            value = self._read(handler.read1ByteTxRx, motor, 21)
+            if value != gain:
+                raise RuntimeError(f"P gain readback mismatch: {name}={value}")
+        return {name: gain for name in names}
+
     @staticmethod
     def _read(method, motor, address):
         import scservo_sdk as sdk
@@ -201,6 +222,27 @@ class FeetechBus:
         if result != sdk.COMM_SUCCESS or error:
             raise RuntimeError(f"motor={motor} register={address} comm={result} error={error}")
         return value
+
+    def elbow_feedback(self):
+        """Read one STS3215 register block, without writing or changing torque."""
+        import scservo_sdk as sdk
+
+        motor = self.config.servo_id['elbow_flex']
+        first = 40  # torque enable through present current (70), inclusive
+        data, result, error = self._controller.packet_handler.readTxRx(motor, first, 31)
+        if result != sdk.COMM_SUCCESS or len(data) != 31:
+            raise RuntimeError(f"elbow read failed: comm={result} bytes={len(data)}")
+
+        def word(addr):
+            i = addr - first
+            return data[i] | (data[i + 1] << 8)
+
+        # Preserve raw load/current words, including direction bits. These
+        # fields have not been calibrated to mechanical torque or amperes.
+        return dict(motor_id=motor, device_error=error, torque=data[0],
+                    goal_tick=word(42), position_tick=word(56), speed_raw=word(58),
+                    load_raw=word(60), voltage_v=data[22] / 10, temperature_c=data[23],
+                    moving=data[26], current_raw=word(69))
 
     def inspect_hold(self):
         """Read STS registers without changing torque, mode or goals."""
@@ -221,8 +263,8 @@ class FeetechBus:
             )
         return rows
 
-    def initial_positions(self, rows, *, torque=0):
-        """Validate a full STS sample. Old goal registers are not initial targets."""
+    def _validated_sample(self, rows, torque):
+        """Check all motor identities, modes and encoder data before reporting limits."""
         names = self.config.joint_names
         if (len(names) != 6 or len(set(names)) != 6 or set(rows) != set(names)
                 or set(self.config.servo_id) != set(names)
@@ -230,14 +272,29 @@ class FeetechBus:
                 or any(not 1 <= i < 254 for i in self.config.servo_id.values())):
             raise RuntimeError("incomplete initial position sample")
         positions = []
+        violations = []
         for name in names:
             mode, enabled, _, actual = rows[name]
             angle = self.tick_to_rad(name, actual)
             low, high = self.config.limit_rad[name]
             if (mode != 0 or enabled != torque or not 0 <= actual < self.config.ticks_per_rev
-                    or not low <= angle <= high or self.rad_to_tick(name, angle) != actual):
+                    or not math.isfinite(angle) or self.rad_to_tick(name, angle) != actual):
                 raise RuntimeError(f"invalid hold state: {name} {mode=} {enabled=} {actual=}")
+            if not low <= angle <= high:
+                violations.append(f"{name}={angle:.5f} rad outside [{low}, {high}]")
             positions.append(angle)
+        return positions, violations
+
+    def idle_diagnostics(self, rows):
+        """Report an out-of-range resting joint only with verified torque off."""
+        _, violations = self._validated_sample(rows, torque=0)
+        return violations
+
+    def initial_positions(self, rows, *, torque=0):
+        """Motion and hold requests always enforce the configured limits."""
+        positions, violations = self._validated_sample(rows, torque)
+        if violations:
+            raise RuntimeError("invalid hold state: " + ", ".join(violations))
         return positions
 
     def _verify_hold(self, ticks, *, allow_off):

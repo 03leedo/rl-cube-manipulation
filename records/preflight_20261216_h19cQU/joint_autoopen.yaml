@@ -1,0 +1,22 @@
+header:
+  stamp:
+    sec: 1797418148
+    nanosec: 955589456
+  frame_id: ''
+name:
+- shoulder_pan
+- shoulder_lift
+- elbow_flex
+- wrist_flex
+- wrist_roll
+- gripper
+position:
+- 0.11044661672776616
+- -1.7809516947352293
+- 1.5846021538858672
+- 0.8528933180644165
+- 1.6643691548559207
+- 0.47093210188089185
+velocity: []
+effort: []
+---

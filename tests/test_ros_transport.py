@@ -12,12 +12,27 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+import tempfile
+from pathlib import Path
+
+import yaml
+
 from robot.adapter import JOINTS, PACKAGE, bottom_inside, policy_config, read_yaml
 from robot.runner import run
 from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import heading
 from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
 from tests.fake_arm import ROOT, VirtualSTS
 
+
+
+BASELINE_REAL = dict(
+    controller_tolerance_overrides=None, grasp_gripper_range_rad=[0.26, 0.36],
+    gripper_frame_to_grasp_center=[-0.0165, 0.0, -0.01], hold_occlusion_grace_s=None,
+    joint_tolerance_rad=0.01, occlusion_hold_s=2.5, place_correction_xy_m=None, ready_abort_rad=None,
+    ready_joint_positions_rad=[-0.050621366, -1.072252571, 0.852893318, 1.219514726, 1.507903114, 0.630466104],
+    ready_settle_samples=None, ready_speed_fraction=None, ready_tolerance_rad=0.05,
+    self_align_grasp=None, self_align_heading_rad=None, tool_pitch_rad=0.9599310885968813,
+    xy_lag_gain=None)
 
 class Pose:
     def __init__(self):
@@ -132,7 +147,16 @@ class TransportTests(unittest.TestCase):
                 pass
 
         q = [0., -.5, .9, .6, 0., .8]
-        config = ROOT / 'config.yaml'
+        # These replays were validated with the simulation-matched real section.
+        # The 12/16 hardware tuning (folded ready pose, flat hand-posed grasp, place
+        # trim) is checked on the arm; pin the earlier values here.
+        cfg = read_yaml(ROOT / 'config.yaml')
+        cfg['real'].update(BASELINE_REAL)
+        handle = tempfile.NamedTemporaryFile('w', suffix='.yaml', dir=ROOT, delete=False)
+        with handle:
+            yaml.safe_dump(cfg, handle, allow_unicode=True, sort_keys=False)
+        config = Path(handle.name)
+        self.addCleanup(config.unlink)
         cfg = read_yaml(config)
         args = Msg(mode=mode, config=config, real=real, record=None,
                    model=ROOT / (model or cfg['real']['model_path']), prepare_first=mode == 'policy',

@@ -1,0 +1,29 @@
+[INFO] [1797424043.247468568] [g15_control]: {"event": "monitor", "monotonic_s": 7294.102462527, "samples": {"joints": {"value": [0.05062136600022616, 1.012427320004523, -1.248660361338912, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.007689117000154511}, "fk": {"value": [0.3944280259114804, -0.026069724809626382, 0.054994142080529745], "age_s": 0.007507738000640529}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424044.205928118] [g15_control]: {"event": "monitor", "monotonic_s": 7295.102816149, "samples": {"joints": {"value": [0.05062136600022616, 1.012427320004523, -1.248660361338912, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.00873477000004641}, "fk": {"value": [0.3944280259114804, -0.026069724809626382, 0.054994142080529745], "age_s": 0.00850798100054817}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424045.205393686] [g15_control]: {"event": "monitor", "monotonic_s": 7296.102400343, "samples": {"joints": {"value": [0.05062136600022616, 1.012427320004523, -1.248660361338912, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.005023237999921548}, "fk": {"value": [0.3944280259114804, -0.026069724809626382, 0.054994142080529745], "age_s": 0.004829729999983101}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424046.206030537] [g15_control]: {"event": "monitor", "monotonic_s": 7297.102341308, "samples": {"joints": {"value": [0.05062136600022616, 1.012427320004523, -1.248660361338912, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.003929647999939334}, "fk": {"value": [0.3944280259114804, -0.026069724809626382, 0.054994142080529745], "age_s": 0.0037203319998297957}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+[INFO] [1797424046.830937792] [g15_control]: {"event": "started", "monotonic_s": 7297.728232391, "mode": "ready", "real": true}
+[INFO] [1797424046.835718850] [g15_control]: {"event": "finished", "monotonic_s": 7297.733088394, "elapsed_s": 0.22912672600068618, "reason": "stale joints", "success": false}
+[INFO] [1797424047.205604609] [g15_control]: {"event": "monitor", "monotonic_s": 7298.102360637, "samples": {"joints": {"value": [0.05062136600022616, 1.026233147095494, -1.244058418975255, 1.2425244381873692, 1.6858448858863198, 0.619728238305799], "age_s": 0.005371373000343738}, "fk": {"value": [0.3930835686054593, -0.026001602334722995, 0.04951315523348289], "age_s": 0.005188265000469983}}, "running": false, "cube_rx_age_s": null, "cube_occluded": false, "target": null}
+Traceback (most recent call last):
+  File "/usr/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/usr/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/wen/term_project_wen/robot/control.py", line 513, in <module>
+    main()
+  File "/home/wen/term_project_wen/robot/control.py", line 507, in main
+    run(args)
+  File "/home/wen/term_project_wen/robot/runner.py", line 679, in run
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

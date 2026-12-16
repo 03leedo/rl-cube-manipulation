@@ -19,7 +19,11 @@ class ReadyTest(unittest.TestCase):
         self.cfg = read_yaml('config.yaml')
         self.cfg['real']['gripper_open_rad'] = .63
         self.cfg['real'].update(ready_joint_positions_rad=self.goal,
-                                observation_timeout_s=.30, joint_tolerance_rad=.01)
+                                observation_timeout_s=.30, joint_tolerance_rad=.01,
+                                ready_abort_rad=None, ready_tolerance_rad=.05,
+                                # Synthetic ready pose was chosen for the earlier tool calibration.
+                                tool_pitch_rad=0.9599310885968813,
+                                gripper_frame_to_grasp_center=[-0.0295, 0.012, -0.0008])
         self.events = []
         self.args = SimpleNamespace(mode='ready', real=True)
         self.t = Trial(self.args, self.cfg,
@@ -97,6 +101,88 @@ class ReadyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'tracking'):
             self.t.output()
 
+    def test_auto_open_before_arm_motion(self):
+        self.args.open_empty_gripper = True
+        self.start[5] = .472466
+        self.sample(self.start)
+        t = self.t
+        t.start()
+        self.assertGreater(t.opening_end, 0)
+        for i in range(t.opening_end + 1):
+            point = t.path[i][0]
+            np.testing.assert_array_equal(point[:5], self.start[:5])
+            self.assertEqual(t.output().gripper_rad, point[5])
+            t.sent(i)
+            t.feedback(dict(stamp_ns=i, ok=True))
+            t.step()
+            self.assertEqual(i, t.index)
+            self.clock += .05
+            self.sample(point)
+            t.step()
+        self.assertEqual(t.index, t.opening_end + 1)
+        self.assertAlmostEqual(point[5], .63)
+        self.sample(self.start)
+        with self.assertRaisesRegex(ValueError, 'open gripper required'):
+            t.output()
+
+    def test_auto_open_stalled(self):
+        self.args.open_empty_gripper = True
+        self.start[5] = .2
+        self.sample(self.start)
+        t = self.t
+        t.start()
+        with self.assertRaisesRegex(ValueError, 'ready waypoint timeout'):
+            for i in range(30):
+                t.output()
+                t.sent(i)
+                t.feedback(dict(stamp_ns=i, ok=True))
+                self.clock += .05
+                self.sample(self.start)
+                t.step()
+        self.assertLess(t.index, t.opening_end)
+
+    def test_slow_elbow_keeps_same_target_until_measured_arrival(self):
+        t = self.t
+        t.start()
+        q = self.start.copy()
+        q[2] += .015
+        original = t.target
+        for i in range(10):
+            t.sent(i)
+            t.feedback(dict(stamp_ns=i, ok=True))
+            self.clock += .05
+            self.sample(q)
+            t.step()
+            self.assertIs(t.output(), original)
+        self.assertEqual(self.events[-1][1]['worst_joint'], 'elbow_flex')
+        self.clock += .05
+        self.sample(self.start)
+        t.step()
+        self.assertEqual(t.index, 1)
+
+    def test_sensor_updates_cannot_replace_ik_feedback(self):
+        t = self.t
+        t.start()
+        t.sent(1)
+        t.feedback(dict(stamp_ns=1, ok=True))
+        q = self.start.copy()
+        q[2] += .015
+        with self.assertRaisesRegex(ValueError, 'IK feedback timeout'):
+            for i in range(9):
+                self.clock += .05
+                self.sample(q)
+                t.step()
+
+    def test_auto_open_guards(self):
+        self.args.open_empty_gripper = True
+        for axis, angle in [(5, .31), (1, -1.87)]:
+            q = self.start.copy()
+            q[axis] = angle
+            self.sample(q)
+            with self.assertRaises(ValueError):
+                self.t.start()
+            self.assertIsNone(self.t.output())
+
     def test_partial_open_rejected(self):
         self.start[5] = .495476
         self.sample(self.start)
@@ -136,7 +222,7 @@ class ReadyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inconsistent'):
             self.t.start()
         self.sample(self.start)
-        self.goal[3] -= .25
+        self.goal[3] -= 1.0  # wrist pitch below PITCH_LIMIT
         with self.assertRaises(ValueError):
             self.t.start()
         self.assertIsNone(self.t.output())

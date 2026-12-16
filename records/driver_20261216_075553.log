@@ -1,0 +1,447 @@
+[WARN] [1797425754.252258414] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797425754.265239460] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2131, 2131), 'shoulder_lift': (0, 0, 903, 903), 'elbow_flex': (0, 0, 3087, 3087), 'wrist_flex': (0, 0, 2657, 2657), 'wrist_roll': (0, 0, 2517, 2517), 'gripper': (0, 0, 2533, 2533)}
+[WARN] [1797425763.804180134] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[ERROR] [1797425786.206998035] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.261471414] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.293762443] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.324241827] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.372171162] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.408808023] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.461725472] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[WARN] [1797425786.479214721] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797425786.498224283] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2131 goal=2131 actual=2131 error_ticks=0
+[INFO] [1797425786.499164458] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=903 goal=903 actual=903 error_ticks=0
+[INFO] [1797425786.499964279] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3087 goal=3087 actual=3087 error_ticks=0
+[INFO] [1797425786.500756228] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2657 goal=2657 actual=2657 error_ticks=0
+[INFO] [1797425786.501507281] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=2517 goal=2517 actual=2517 error_ticks=0
+[INFO] [1797425786.502336927] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2533 goal=2533 actual=2533 error_ticks=0
+[ERROR] [1797425786.506354593] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.527363772] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.571902555] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.625501584] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.656493295] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.690709732] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.747283658] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.772692013] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.806438458] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.856041165] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.893521656] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.944848871] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425786.973116858] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.005795573] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.059745104] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.090988436] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.124504669] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.172377363] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.207877662] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.255994136] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.295475300] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.323731894] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.372594045] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.405418971] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.456243682] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.489551464] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.523026864] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.572618275] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.606253006] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.657187895] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[ERROR] [1797425787.691329899] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[WARN] [1797425835.879093778] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797425835.901799978] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2089 goal=2089 actual=2091 error_ticks=-2
+[INFO] [1797425835.904288692] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1679 goal=1679 actual=1682 error_ticks=-3
+[INFO] [1797425835.905235779] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2712 goal=2712 actual=2720 error_ticks=-8
+[INFO] [1797425835.906088914] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2209 goal=2209 actual=2209 error_ticks=0
+[INFO] [1797425835.907018753] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3169 goal=3169 actual=3171 error_ticks=-2
+[INFO] [1797425835.907810638] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2463 error_ticks=-4
+[WARN] [1797425993.691671693] [arm_driver]: Servo torque disabled
+[WARN] [1797426444.882894268] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797426545.051062730] [arm_driver]: Servo torque disabled
+[WARN] [1797426577.198012889] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797426595.138339659] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426595.154405344] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2124 goal=2124 actual=2122 error_ticks=2
+[INFO] [1797426595.155587380] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1829 goal=1829 actual=1829 error_ticks=0
+[INFO] [1797426595.156574533] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2897 goal=2897 actual=2907 error_ticks=-10
+[INFO] [1797426595.157535126] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1783 goal=1783 actual=1783 error_ticks=0
+[INFO] [1797426595.158679497] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=2984 goal=2984 actual=2982 error_ticks=2
+[INFO] [1797426595.159836445] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2457 error_ticks=2
+[WARN] [1797426751.646736377] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426751.688572043] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2122 goal=2122 actual=2122 error_ticks=0
+[INFO] [1797426751.689872098] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1642 goal=1642 actual=1650 error_ticks=-8
+[INFO] [1797426751.693171162] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2885 goal=2885 actual=2898 error_ticks=-13
+[INFO] [1797426751.694608531] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1983 goal=1983 actual=1981 error_ticks=2
+[INFO] [1797426751.695581284] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=2983 goal=2983 actual=2983 error_ticks=0
+[INFO] [1797426751.696570005] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2457 goal=2457 actual=2457 error_ticks=0
+[WARN] [1797426781.478293856] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426781.489235837] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2142 goal=2142 actual=2139 error_ticks=3
+[INFO] [1797426781.493121088] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=934 goal=934 actual=934 error_ticks=0
+[INFO] [1797426781.497493771] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3000 goal=3000 actual=3002 error_ticks=-2
+[INFO] [1797426781.499478446] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2927 goal=2927 actual=2919 error_ticks=8
+[INFO] [1797426781.500659522] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3034 goal=3034 actual=3032 error_ticks=2
+[INFO] [1797426781.501458096] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2457 goal=2457 actual=2457 error_ticks=0
+[WARN] [1797426815.367176702] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426815.378263550] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2107 goal=2107 actual=2110 error_ticks=-3
+[INFO] [1797426815.379416754] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2385 goal=2385 actual=2388 error_ticks=-3
+[INFO] [1797426815.380405507] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2076 goal=2076 actual=2086 error_ticks=-10
+[INFO] [1797426815.381291986] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2049 goal=2049 actual=2047 error_ticks=2
+[INFO] [1797426815.382032767] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3227 goal=3227 actual=3229 error_ticks=-2
+[INFO] [1797426815.382733739] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2178 goal=2178 actual=2220 error_ticks=-42
+[WARN] [1797426949.939371212] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426949.956579830] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2110 goal=2110 actual=2109 error_ticks=1
+[INFO] [1797426949.957993295] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2389 goal=2389 actual=2393 error_ticks=-4
+[INFO] [1797426949.959161731] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2086 goal=2086 actual=2090 error_ticks=-4
+[INFO] [1797426949.960300151] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2047 goal=2047 actual=2047 error_ticks=0
+[INFO] [1797426949.961416202] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3229 goal=3229 actual=3229 error_ticks=0
+[INFO] [1797426949.962571006] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2452 error_ticks=7
+[WARN] [1797426968.527310606] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797426968.544436982] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2142 goal=2142 actual=2140 error_ticks=2
+[INFO] [1797426968.545589034] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=935 goal=935 actual=936 error_ticks=-1
+[INFO] [1797426968.546408088] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2999 goal=2999 actual=2999 error_ticks=0
+[INFO] [1797426968.547134341] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2926 goal=2926 actual=2920 error_ticks=6
+[INFO] [1797426968.547819473] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3034 goal=3034 actual=3036 error_ticks=-2
+[INFO] [1797426968.548488380] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2452 goal=2452 actual=2452 error_ticks=0
+[WARN] [1797427023.418740223] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797427023.428119321] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2211 goal=2211 actual=2214 error_ticks=-3
+[INFO] [1797427023.429013079] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2209 goal=2209 actual=2208 error_ticks=1
+[INFO] [1797427023.429804209] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2730 goal=2730 actual=2731 error_ticks=-1
+[INFO] [1797427023.430621484] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1570 goal=1570 actual=1573 error_ticks=-3
+[INFO] [1797427023.431373030] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3159 goal=3159 actual=3160 error_ticks=-1
+[INFO] [1797427023.432097566] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2178 goal=2178 actual=2212 error_ticks=-34
+[WARN] [1797427092.899552417] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797427092.910096495] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2211 goal=2211 actual=2214 error_ticks=-3
+[INFO] [1797427092.910957034] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2210 goal=2210 actual=2209 error_ticks=1
+[INFO] [1797427092.911690721] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2733 goal=2733 actual=2731 error_ticks=2
+[INFO] [1797427092.912527996] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1571 goal=1571 actual=1570 error_ticks=1
+[INFO] [1797427092.913258931] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3160 goal=3160 actual=3160 error_ticks=0
+[INFO] [1797427092.914010091] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2452 error_ticks=7
+[WARN] [1797427111.120305164] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797427111.130189600] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2142 goal=2142 actual=2146 error_ticks=-4
+[INFO] [1797427111.131278530] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=934 goal=934 actual=934 error_ticks=0
+[INFO] [1797427111.132249600] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3000 goal=3000 actual=3002 error_ticks=-2
+[INFO] [1797427111.133416869] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2926 goal=2926 actual=2921 error_ticks=5
+[INFO] [1797427111.134822960] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3034 goal=3034 actual=3036 error_ticks=-2
+[INFO] [1797427111.136100632] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2452 goal=2452 actual=2451 error_ticks=1
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+[WARN] [1797427169.646968896] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797427169.659849121] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2114 goal=2114 actual=2111 error_ticks=3
+[INFO] [1797427169.660807102] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2110 goal=2110 actual=2124 error_ticks=-14
+[INFO] [1797427169.661558101] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2457 goal=2457 actual=2469 error_ticks=-12
+[INFO] [1797427169.662318731] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1942 goal=1942 actual=1942 error_ticks=0
+[INFO] [1797427169.663031201] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3226 goal=3226 actual=3225 error_ticks=1
+[INFO] [1797427169.663741942] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2452 error_ticks=7
+[WARN] [1797427260.973396830] [arm_driver]: Servo torque disabled
+[ERROR] [1797427287.975156814] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2687
+[WARN] [1797427303.464346736] [arm_driver]: 토크가 꺼져 있어 IK 목표를 실행하지 않습니다.
+[WARN] [1797427322.839241175] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+Warning: Motor 6 error: [ServoStatus] Overload error!
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen/ros2_ws/install/week06_ee_control/lib/week06_ee_control/arm_driver", line 33, in <module>
+    sys.exit(load_entry_point('week06-ee-control', 'console_scripts', 'arm_driver')())
+  File "/home/wen/term_project_wen/ros2_ws/build/week06_ee_control/week06_ee_control/arm_driver.py", line 314, in main
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 773, in _spin_once_impl
+    raise handler.exception()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/task.py", line 254, in __call__
+    self._handler.send(None)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 463, in handler
+    await call_coroutine(entity, arg)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 371, in _execute_timer
+    await await_or_execute(tmr.callback)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 107, in await_or_execute
+    return callback(*args)
+  File "/home/wen/term_project_wen/ros2_ws/build/week06_ee_control/week06_ee_control/arm_driver.py", line 101, in _read_and_publish_state
+    self._state_publisher.publish(message)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/publisher.py", line 70, in publish
+    self.__publisher.publish(msg)
+rclpy._rclpy_pybind11.RCLError: Failed to publish: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+[ros2run]: Process exited with failure 1

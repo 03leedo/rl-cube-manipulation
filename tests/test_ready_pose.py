@@ -88,7 +88,7 @@ def test_reject_unusable_record(cfg, fault):
     elif fault == 'closed':
         msg.position[0] = .31
     elif fault == 'moving':
-        msg.position[-1] += .02
+        msg.position[-1] += 2 * cfg['real']['joint_tolerance_rad']
     elif fault == 'replay':
         msg = message(q, 2)
     elif fault == 'source_gap':

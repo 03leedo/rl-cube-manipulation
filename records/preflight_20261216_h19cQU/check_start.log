@@ -1,0 +1,1 @@
+제어 실행 준비 실패: preflight: no continuous 2 s of live inputs ({'joints': 'shoulder_lift outside limits: -1.8193012144323704', 'cube': 'invalid cube observation (no_target)'})

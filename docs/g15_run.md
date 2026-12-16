@@ -250,6 +250,23 @@ ros2 service call /g15/ready/start std_srvs/srv/Trigger '{}'
 
 `success: false`이면 메시지를 확인하고 중지한다. P3에서 `ready_plan`과 `finished`의 `ready_reached`를 확인하고 실제로 도착했는지 본다. 열린 그리퍼 각도는 유지한다. **P1만 Ctrl+C로 종료**한다. J1~J5와 P3은 그대로 둔다.
 
+### G15 어깨 복귀 범위
+
+J2의 시작 자세 하한은 −103°다. −103°에서 −100° 사이에서는 드라이버가 직전 명령보다
+더 작은 각도를 거부한다. 현재 각도를 유지하거나 기존 범위로 복귀하는 데만 사용한다.
+준비 자세와 정책 목표는 기존 ±100° 안에 둔다. 서보 자체의 제한값은 변경하지 않는다.
+설정 변경 후에는 드라이버와 IK 노드가 모두 새 설정을 읽어야 한다.
+
+### 빈 집게 자동 개방 옵션
+
+집게가 비어 있고 벌어지는 경로에 장애물이 없음을 직접 확인한 경우에만
+사전 검사(`--check-start`)와 준비 이동(`--mode ready` 또는 아래 B의 `--prepare-first`) 양쪽에
+`--open-empty-gripper`를 추가한다. 사전 검사와 `--dry-run`은 실제 명령을 보내지 않는다.
+
+실행기를 켠 뒤 시작 서비스를 호출하면 팔 5축의 목표를 현재 각도로 유지하면서 집게를 단계적으로 연다.
+이미 개방 기준 이상이면 각도를 유지한다. 시작 각도가 파지 범위 안이면 개방을 거부한다.
+개방 목표에 도달했다는 측정값을 받은 후에만 팔 이동을 시작한다. 관절 한계와 추종 오차 검사는 그대로 적용한다.
+
 ## 5. 학습한 정책 실행
 
 ### P1 · 정책 실행기 대기
@@ -315,6 +332,7 @@ J1에 `Servo torque disabled`가 표시되는지 확인한다. 해제 여부가 
 | `camera_timeout`, `stale_after_inference`, `processing_error` | 카메라와 GPU 추론 상태를 확인한다. 이 오류에는 가림 유예가 없다. |
 | `missing fresh cube after ready` | 준비 도착 후 새 유효 영상이 없었다. 큐브가 가려졌는지 확인한다. |
 | `stale joints`, `stale fk` | 0.20초 안에 관절과 같은 시각으로 짝지은 FK를 받지 못했다. |
+| `ready waypoint timeout` | 1초 내에 경유점에 도달하지 못했다. control.jsonl의 ready_tracking, ik_target과 드라이버의 STS hold 기록에서 지령과 실측을 비교한다. [G15 실측 사례](../records/g15_elbow_20261216.md) |
 | `IK feedback timeout` | J3에서 0.30초 이내에 IK 응답을 받지 못했다. |
 | `policy config mismatch` | 모델과 옆의 `config_resolved.yaml`, `config.yaml`의 모델 경로별 제어 설정 조합을 확인한다. |
 

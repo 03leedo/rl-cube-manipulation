@@ -1,0 +1,36 @@
+[WARN] [1797417935.244499489] [arm_driver]: Servo torque disabled on startup
+[WARN] [1797417935.257982021] [arm_driver]: Torque OFF, monitoring only: shoulder_lift=-1.76715 rad outside [-1.74533, 1.74533]
+[INFO] [1797417935.258859105] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 0, 2121), 'shoulder_lift': (0, 0, 0, 896), 'elbow_flex': (0, 0, 0, 3086), 'wrist_flex': (0, 0, 0, 2739), 'wrist_roll': (0, 0, 0, 3131), 'gripper': (0, 0, 0, 2356)}
+[WARN] [1797418399.508923253] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓

@@ -131,7 +131,10 @@ class Trial:
                 # Check the previous arrival before accepting a late recovery packet.
                 if key == 'cube':
                     self.check_cube_stream(now)
-                if (key in self.samples and now - self.samples[key][1] >
+                previous = None if key not in self.samples else self.samples[key][1]
+                if previous is not None and key != 'cube':
+                    previous = max(previous, getattr(self, 'plan_done', 0.0))
+                if (previous is not None and now - previous >
                         (self.cube_limit() if key == 'cube' else self.feedback_timeout)):
                     self.stop(f'stale {key}')
             if stamp is not None:
@@ -163,9 +166,17 @@ class Trial:
             if required:
                 self.stop(f'invalid {key}: {exc}')
 
+    def ready_abort(self):
+        limit = self.arm.real.get('ready_abort_rad')
+        return float(limit) if limit is not None else 3 * self.arm.real['joint_tolerance_rad']
+
     def snapshot(self, now):
         for key in ('joints', 'fk'):
-            if key not in self.samples or now - self.samples[key][1] > self.feedback_timeout:
+            # Callbacks cannot run while start() plans a long ready path; give a
+            # fresh sample one feedback window after planning ends, not before.
+            received = None if key not in self.samples else max(self.samples[key][1],
+                                                                 getattr(self, 'plan_done', 0.0))
+            if received is None or now - received > self.feedback_timeout:
                 raise ValueError(f'missing or stale {key}')
         joints = self.samples['joints'][0] if self.fk_joints is None else self.fk_joints
         cube = None
@@ -189,9 +200,16 @@ class Trial:
             timeout = .30  # Preview only. Real control always requires a configured timeout.
         self.timeout = positive(timeout, 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
+        if self.preparing and getattr(self.args, 'from_current', False):
+            self.align_from_current(joints)
         if self.preparing:
             self.arrival_time = None
-            self.path = ready.plan(self.arm, joints, fk, self.period)
+            self.path = ready.plan(self.arm, joints, fk, self.period,
+                                   open_empty_gripper=getattr(self.args, 'open_empty_gripper', False))
+            self.opening_end = -1
+            if joints[5] < self.arm.open_threshold():
+                self.opening_end = next(i for i, (point, _) in enumerate(self.path)
+                                        if point[5] == self.path[-1][0][5])
             if time.monotonic() - now > self.timeout:
                 raise ValueError('ready preflight expired, no commands sent')
             self.index = 0
@@ -200,7 +218,7 @@ class Trial:
             self.last_ready_sample = None
             self.waypoint_since = now
             self.target = self.path[0][1]
-            self.report('ready_plan', points=len(self.path), start=joints.tolist(),
+            self.report('ready_plan', points=len(self.path), opening_steps=max(0, self.opening_end), start=joints.tolist(),
                         goal=self.path[-1][0].tolist(), **asdict(self.path[-1][1]))
         elif self.args.mode == 'manual':
             self.initial = self.arm.manual(fk, joints, self.args, initial=True)
@@ -211,8 +229,14 @@ class Trial:
             self.check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
+        self.plan_done = time.monotonic() if self.preparing else 0.0
+        if self.preparing:
+            # The first waypoint is generated when planning finishes.
+            self.generated = self.waypoint_since = self.plan_done
         self.occluded_since = None
         self.grasp_sample = None
+        self.xy_lag = np.zeros(3)
+        self.lag_fk = None
         self.last_hold_capture = None
         self.ack_at = None
         self.first_sent = None
@@ -222,6 +246,39 @@ class Trial:
             policy = dict(model=str(self.args.model),
                           policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
+
+    def align_from_current(self, joints):
+        """Use the current wrist position, re-solved at the policy's fixed tool pitch,
+        as this trial's ready goal: only the wrist turns into the policy posture."""
+        from robot.adapter import forward_matrix, solve
+        q = self.arm.feedback(joints)
+        xyz = forward_matrix(q[:5])[:3, 3].copy()
+        xyz[2] = max(xyz[2], float(self.arm.cfg['control']['approach_height_m']))
+        last = None
+        for shrink in (1.0, 1.1, 1.2, 1.3, 1.45, 1.6, 1.75, 1.9, .94, .88):
+            goal = xyz.copy()
+            goal[:2] *= shrink
+            try:
+                angles = solve(q[:5], goal, self.arm.pitch, roll=float(q[4]))
+                target = np.r_[np.rint(angles / self.arm.encoder_tick) * self.arm.encoder_tick, q[5]]
+                ready.check_pose(self.arm, target)
+                # The driver refuses outward shoulder motion below -100 deg.
+                if target[1] < min(q[1], -1.74533):
+                    raise ValueError('shoulder would move outward in recovery range')
+                # The policy's first target is the grasp centre at approach height:
+                # it must be solvable with the real tool calibration.
+                frame = forward_matrix(target[:5])
+                centre = frame[:3, 3] + frame[:3, :3] @ self.arm.offset
+                centre[2] = float(self.arm.cfg['control']['approach_height_m'])
+                solve(target[:5], centre, self.arm.pitch, offset=self.arm.offset, axis=self.arm.axis,
+                      yaw=float(self.arm.real.get('self_align_heading_rad', math.pi / 2)), yaw_period=math.pi)
+                break
+            except ValueError as error:
+                last = error
+        else:
+            raise ValueError(f'from-current: no policy posture near current wrist ({last})')
+        self.arm.real['ready_joint_positions_rad'] = target.tolist()
+        self.report('from_current_goal', joints=target.tolist(), frame_xyz=goal.tolist())
 
     def check_policy_start(self, fk, joints, cube):
         controller = self.arm.controller
@@ -261,6 +318,9 @@ class Trial:
             raise ValueError('time_limit')
         if self.ik_expired(now):
             raise ValueError('IK feedback timeout')
+        if (self.preparing and self.args.real and self.arrival_time is None
+                and now - self.waypoint_since >= 1.0):
+            raise ValueError('ready waypoint timeout')
         return values
 
     def watchdog(self):
@@ -277,25 +337,40 @@ class Trial:
                 return
         else:
             ready.check_pose(self.arm, q, fk)
-            self.arm.require_open(q[5])
+            if self.index > self.opening_end:
+                self.arm.require_open(q[5])
             if self.arrival_time is not None:
                 self.arm.ready(q)
                 self._handoff(now, q, fk)
                 return
-            if now - self.waypoint_since > 1.0:
-                raise ValueError('ready waypoint timeout')
             sample = self.samples['fk'][1]
             if self.first_ack is None or sample <= self.first_ack or sample == self.last_ready_sample:
                 return
             self.last_ready_sample = sample
-            error = np.max(np.abs(q[:5] - self.path[self.index][0][:5]))
+            # A fresh matched observation after IK acknowledgement revalidates
+            # this stationary setpoint, never the absolute waypoint deadline.
+            if now - self.generated > self.ik_timeout:
+                raise ValueError('expired control command')
+            axes = 6 if self.index <= self.opening_end else 5
+            planned = self.path[self.index][0]
+            delta = planned - q
+            worst = int(np.argmax(np.abs(delta[:axes])))
+            error = abs(delta[worst])
+            self.report('ready_tracking', index=self.index, planned=planned.tolist(),
+                        measured=q.tolist(), worst_joint=JOINTS[worst],
+                        error_rad=float(delta[worst]), elapsed_s=now-self.waypoint_since)
+            if np.max(np.abs(delta)) > self.ready_abort():
+                raise ValueError('ready tracking error')
+            self.generated = sample
+            if self.index == self.opening_end and q[5] < self.arm.open_threshold():
+                return
             if error > self.arm.real['joint_tolerance_rad']:
                 self.settled = 0
                 return
             if self.index == len(self.path) - 1:
                 self.arm.ready(q)
                 self.settled += 1
-                if self.settled >= 3:
+                if self.settled >= int(self.arm.real.get('ready_settle_samples') or 3):
                     if not self.prepare_first:
                         self.stop('ready_reached', success=True)
                         return
@@ -331,6 +406,54 @@ class Trial:
         self.preparing = False
         self.report('policy_started', cube_seq=self.seq)
 
+    def compensate_lag(self, target, fk, q=None):
+        """Real arm only: integrate the XYZ gap between the wrist target and FK so
+        a compliant servo that stalls short of a small step still advances."""
+        gain = float(self.arm.real.get('xy_lag_gain') or 0)
+        if target is None or not self.args.real or gain <= 0:
+            return target
+        limit = positive(self.arm.real['xy_lag_limit_m'], 'xy_lag_limit_m')
+        gap = np.asarray(target.frame_xyz, float) - np.asarray(fk, float)
+        here = np.asarray(fk, float)
+        moved = None if self.lag_fk is None else float(np.linalg.norm(here - self.lag_fk))
+        self.lag_fk = here
+        if moved is not None and moved < float(self.arm.real.get('xy_lag_stall_m') or 5e-4):
+            # Integrate only while the wrist is stalled short of its target.
+            self.xy_lag = np.clip(self.xy_lag + gain * gap, -limit, limit)
+        else:
+            # While the arm moves, bleed the correction off to avoid overshoot.
+            self.xy_lag *= float(self.arm.real.get('xy_lag_decay') or .8)
+        x, y, z = target.frame_xyz
+        # The correction itself never pushes a target out of the IK workspace.
+        limits, margin = self.arm.hardware['pose_range_limit'], 1e-3
+        def bound(value, base, key):
+            low, high = limits[key]
+            return min(max(value, min(base, low + margin)), max(base, high - margin))
+        nz = bound(z + float(self.xy_lag[2]), z, 'Z_LIMIT')
+        nx = bound(x + float(self.xy_lag[0]), x, 'X_LIMIT')
+        ny = bound(y + float(self.xy_lag[1]), y, 'Y_LIMIT')
+        radius = math.hypot(nx, ny)
+        high = max(math.hypot(x, y), limits['RADIUS_LIMIT'][1] - margin)
+        if radius > high:
+            nx, ny = nx * high / radius, ny * high / radius
+        out = replace(target, frame_xyz=(nx, ny, nz))
+        if q is None or math.hypot(nx, ny) < float(self.arm.real.get('xy_lag_reach_check_m') or .37):
+            return out
+        # Near full extension the raised target may leave the fixed-pitch reach:
+        # drop the Z part, then the whole correction, rather than stop on IK.
+        from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import solve
+        for xyz in ((nx, ny, nz), (nx, ny, z), (x, y, z)):
+            try:
+                solve(np.asarray(q[:5], float), xyz, target.pitch, roll=target.roll)
+            except ValueError:
+                continue
+            if xyz != (nx, ny, nz):
+                self.xy_lag[2] = 0.0 if xyz[2] == z else self.xy_lag[2]
+                if xyz == (x, y, z):
+                    self.xy_lag[:] = 0.0
+            return replace(target, frame_xyz=xyz)
+        return target
+
     def step(self):
         if self.started is None:
             return
@@ -346,9 +469,15 @@ class Trial:
             return
         controller = self.arm.controller
         if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
+            # Keep commanding the same retreat pose while waiting for a fresh frame:
+            # the gripper must clear the camera's view before the cube can be seen.
+            if self.target is not None:
+                self.generated = time.monotonic()
             return
         state = self.arm.state(fk, q, cube)
-        if self.occluded_since is not None and controller.phase in (Phase.RETREAT, Phase.HOLD):
+        grace = float(self.arm.real.get('hold_occlusion_grace_s') or 0.0)
+        if (self.occluded_since is not None and controller.phase in (Phase.RETREAT, Phase.HOLD)
+                and time.monotonic() - self.occluded_since > grace):
             # An estimated position cannot prove continuous placement in the goal.
             state = replace(state, bottom_inside=False)
         if self.args.real and not self.arm.height_known(cube):
@@ -373,7 +502,12 @@ class Trial:
         if cmd.done:
             self.stop(cmd.reason, cmd.success)
             return
-        self.target = self.arm.target(cmd, q)
+        if getattr(self.args, 'hover', False) and cmd.phase != Phase.APPROACH:
+            # Calibration: stop above the cube with the grasp yaw, before descending.
+            self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
+            self.stop('hover_reached', True)
+            return
+        self.target = self.compensate_lag(self.arm.target(cmd, q), fk, q)
         self.generated = now
 
     def output(self):
@@ -383,8 +517,11 @@ class Trial:
         q, xyz, _ = self.check(now)
         if self.preparing and self.args.real:
             ready.check_pose(self.arm, q, xyz)
-            self.arm.require_open(q[5])
-            if np.max(np.abs(q - self.path[self.index][0])) > 3 * self.arm.real['joint_tolerance_rad']:
+            if self.index > self.opening_end:
+                self.arm.require_open(q[5])
+            elif q[5] > self.path[self.index][0][5] + self.arm.real['joint_tolerance_rad']:
+                raise ValueError('ready: gripper ahead of opening target')
+            if np.max(np.abs(q - self.path[self.index][0])) > self.ready_abort():
                 raise ValueError('ready tracking error')
         if self.target is not None and now - self.generated > self.ik_timeout:
             raise ValueError('expired control command')
@@ -426,7 +563,9 @@ def run(args):
         def report(event, **fields):
             line = json.dumps(dict(event=event, monotonic_s=time.monotonic(), **fields),
                               allow_nan=False, ensure_ascii=False)
-            status.publish(String(data=line))
+            # Detailed joint traces belong in the local record, not the status stream.
+            if event not in ('ready_tracking', 'ik_target'):
+                status.publish(String(data=line))
             if log:
                 log.write(line + '\n')
                 log.flush()
@@ -504,6 +643,12 @@ def run(args):
             report('preflight', **result)
             print('G15 사전 점검 통과', json.dumps(result, ensure_ascii=False))
             return
+        if args.real and log and (args.mode == 'ready' or trial.prepare_first):
+            def record_ik_target(msg):
+                if trial.started is not None and trial.preparing:
+                    report('ik_target', names=list(msg.name), positions=list(msg.position),
+                           stamp_ns=msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
+            node.create_subscription(JointState, '/joint_targets', record_ik_target, depth)
         if args.real:
             pose_pub = node.create_publisher(PoseStamped, topics['target_pose_topic'], 10)
             roll_pub = node.create_publisher(Float32, topics['wrist_roll_topic'], 10)

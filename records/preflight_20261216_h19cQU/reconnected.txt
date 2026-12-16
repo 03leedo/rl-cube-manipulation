@@ -1,0 +1,12 @@
+shoulder_pan servo limits ticks [756, 3556]
+shoulder_pan 2121 2121 0.11198 6.42 deg OK torque {0}
+shoulder_lift servo limits ticks [844, 3258]
+shoulder_lift 895 895 -1.76868 -101.34 deg OUT OF RANGE torque {0}
+elbow_flex servo limits ticks [872, 3089]
+elbow_flex 3086 3086 1.59227 91.23 deg OK torque {0}
+wrist_flex servo limits ticks [796, 3194]
+wrist_flex 2739 2739 1.05998 60.73 deg OK torque {0}
+wrist_roll servo limits ticks [104, 3969]
+wrist_roll 3131 3131 1.6613 95.19 deg OK torque {0}
+gripper servo limits ticks [2004, 3581]
+gripper 2037 2037 -0.01687 -0.97 deg OK torque {0}
