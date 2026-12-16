@@ -799,6 +799,28 @@ class PickPlaceEnv(gym.Env):
         self._driver_command = None
         self._servo_velocity = np.zeros(6)
         self.gripper_open_rad = float(ctrl["gripper_open_rad"])
+        # 실물 서보 처짐·정체 (12/16 실물). STS P 게인이 낮아 중력 부하에서 손목이 5~9 mm 처지고
+        # 작은 목표 이동에서 멈췄다(접근·운반 시간 초과 9/20). 시뮬 kp 998은 거의 처지지 않는다.
+        #   kp_range: 회차마다 팔 5축 위치 게인을 이 범위에서 뽑는다 (kp 30~60이 실물 증상을 재현).
+        #   lag_compensation: 실물 runner.compensate_lag와 같은 XYZ 적분 보정 {gain, limit_m, stall_m, decay}
+        #   controller_tolerance_overrides: 실물 real.controller_tolerance_overrides와 같은 단계 전환 허용값
+        servo = dict(cfg["model"].get("real_servo") or {})
+        self.servo_kp_range = None if servo.get("kp_range") is None else tuple(float(v) for v in servo["kp_range"])
+        self._base_kp = self.model.actuator_gainprm[self.robot.actuators[:5], 0].copy()
+        lag = servo.get("lag_compensation") or {}
+        self.lag_gain = float(lag.get("gain", 0.0))
+        self.lag_limit = float(lag.get("limit_m", 0.012))
+        self.lag_stall = float(lag.get("stall_m", 0.0005))
+        self.lag_decay = float(lag.get("decay", 0.8))
+        self.tolerance_overrides = dict(servo.get("controller_tolerance_overrides") or {})
+        if set(self.tolerance_overrides) - {"z_tolerance_m", "xy_tolerance_m"}:
+            raise ConfigError(f"model.real_servo.controller_tolerance_overrides: {self.tolerance_overrides}")
+        self.servo_kp = None
+        self._lag = np.zeros(3)
+        self._lag_eef = None
+        # 실물 self_align_grasp (12/16)를 시뮬에도 (없으면 끔). 방향은 control.grasp_axis_yaw_rad.
+        self.self_align_grasp = bool(cfg["model"].get("self_align_grasp", False))
+        self.self_align_heading = float(ctrl.get("grasp_axis_yaw_rad", 0.5 * np.pi))
         self.gripper_closed_rad = float(ctrl["gripper_closed_rad"])
         self.open_margin = 0.05                     # 이 범위 안이면 "실제로 열림"으로 측정
         self.max_ik_rejects = 20                    # 연속 IK 실패 20틱(1초)이면 ik_valid=False
@@ -853,10 +875,22 @@ class PickPlaceEnv(gym.Env):
 
     def _controller_state(self, m: dict) -> ControllerState:
         status = m["status"]
+        cube_xyz, cube_yaw = np.asarray(m["seen_cube"][0], dtype=np.float64).copy(), float(m["seen_cube"][1])
+        if self.self_align_grasp and self.controller.phase <= Phase.CLOSE:
+            # 실물 robot.adapter.Arm.state의 self_align_grasp와 같다 (12/16 실물).
+            # 손목은 늘 같은 가로 방향, 넓게 벌린 jaw가 닫히며 돌아간 큐브를 돌려 맞춘다.
+            # 제어기에는 큐브가 jaw 축과 나란하다고 알리고, 돌아간 큐브가 축 방향으로 더 차지하는
+            # 반폭만큼 고정 jaw에서 목표를 비킨다.
+            axis = self.self_align_heading
+            turn = float(np.remainder(cube_yaw - axis + np.pi / 4, np.pi / 2) - np.pi / 4)
+            half = 0.5 * float(self.config["task"]["cube_size_m"])
+            extra = half * (abs(np.cos(turn)) + abs(np.sin(turn))) - half
+            cube_xyz[:2] += extra * np.array([np.cos(axis), np.sin(axis)])
+            cube_yaw = float(np.remainder(axis + np.pi / 4, np.pi / 2) - np.pi / 4)
         return ControllerState(
             eef_position_m=tuple(float(v) for v in m["eef"]),
-            cube_position_m=tuple(float(v) for v in m["seen_cube"][0]),
-            cube_yaw_rad=float(m["seen_cube"][1]),
+            cube_position_m=tuple(float(v) for v in cube_xyz),
+            cube_yaw_rad=cube_yaw,
             gripper_yaw_rad=float(m["jaw_yaw"]),
             gripper_open=m["gripper_open"],
             grasped=m["grasped"],
@@ -892,6 +926,14 @@ class PickPlaceEnv(gym.Env):
             # 배치·노이즈 추출 뒤에 뽑는다 → 같은 seed면 배치와 노이즈는 랜덤화 유무와 무관하게 같다.
             self.friction_scale = float(self.np_random.uniform(*self.friction_scale_range))
             self.model.geom_friction[:, 0] = self._base_friction * self.friction_scale
+        if self.servo_kp_range is not None:
+            # 배치·노이즈·마찰 추출 뒤에 뽑는다 → 같은 seed면 배치는 랜덤화 유무와 무관하게 같다.
+            self.servo_kp = float(self.np_random.uniform(*self.servo_kp_range))
+            for a in self.robot.actuators[:5]:
+                self.model.actuator_gainprm[a, 0] = self.servo_kp
+                self.model.actuator_biasprm[a, 1] = -self.servo_kp
+        self._lag = np.zeros(3)
+        self._lag_eef = None
 
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
@@ -913,7 +955,10 @@ class PickPlaceEnv(gym.Env):
 
         self.initial_placement = (x, y, yaw)
         self._tracker = SuccessTracker(self.success_config)
-        self.controller = PhaseController(self.config)
+        if self.tolerance_overrides:
+            self.controller = PhaseController({**self.config, "control": {**self.config["control"], **self.tolerance_overrides}})
+        else:
+            self.controller = PhaseController(self.config)
         self._ik_reject_streak = 0
         self._ik_reject_count = 0
         self._last_update_time = 0.0
@@ -1098,6 +1143,17 @@ class PickPlaceEnv(gym.Env):
         offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
         grip = self.robot.grip_position()
         target = np.asarray(command.target_position_m, dtype=np.float64) - offset
+        if self.lag_gain > 0.0:
+            # 실물 runner.compensate_lag: 손목이 멈춘 동안만 목표-실측 차이를 누적, 움직이면 감쇠
+            here = np.asarray(m["eef"], dtype=np.float64)
+            moved = None if self._lag_eef is None else float(np.linalg.norm(here - self._lag_eef))
+            self._lag_eef = here.copy()
+            if moved is not None and moved < self.lag_stall:
+                gap = np.asarray(command.target_position_m, dtype=np.float64) - here
+                self._lag = np.clip(self._lag + self.lag_gain * gap, -self.lag_limit, self.lag_limit)
+            else:
+                self._lag *= self.lag_decay
+            target = target + self._lag
         # 한 주기에 잡는 중심이 움직이는 거리를 제한한다. 제한이 없으면 LIFT·내려놓기에서
         # 50 mm를 0.05 s에 내려가 큐브를 작업면에 박는다 (#5).
         step = target - grip

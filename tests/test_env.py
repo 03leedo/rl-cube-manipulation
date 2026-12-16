@@ -309,3 +309,65 @@ def test_joint_motion_rejects_bad_config():
         _motion_env(servo_accel_rad_s2=0.0)
     with pytest.raises(ConfigError):
         _motion_env(joint_speed_limit_rad_s=[1.0] * 6, joint_speed_limit_mode="fast")
+
+
+def _servo_env(**servo):
+    import copy
+    cfg = copy.deepcopy(load_config("config.yaml"))
+    cfg["model"]["real_servo"] = servo
+    return PickPlaceEnv(config=cfg)
+
+
+def test_real_servo_sets_arm_gain_and_keeps_placement():
+    """12/16 실물 처짐: 회차마다 팔 5축 kp를 뽑아도 같은 seed의 배치는 같다 (#70)."""
+    base = PickPlaceEnv(config=load_config("config.yaml"))
+    soft = _servo_env(kp_range=[60.0, 60.0], controller_tolerance_overrides={"z_tolerance_m": 0.008})
+    base.reset(seed=5)
+    soft.reset(seed=5)
+    assert soft.initial_placement == base.initial_placement
+    arm = soft.robot.actuators[:5]
+    assert np.allclose(soft.model.actuator_gainprm[arm, 0], 60.0)
+    assert np.allclose(soft.model.actuator_biasprm[arm, 1], -60.0)
+    gripper = soft.robot.actuators[5]
+    assert soft.model.actuator_gainprm[gripper, 0] == base.model.actuator_gainprm[gripper, 0]
+    assert soft.controller.config.z_tolerance_m == 0.008
+    assert base.controller.config.z_tolerance_m == load_config("config.yaml")["control"]["z_tolerance_m"]
+
+
+def test_real_servo_lag_compensation_integrates_only_while_stalled():
+    """실물 runner.compensate_lag와 같이 멈춘 동안만 목표-실측 차이를 누적한다 (#70)."""
+    env = _servo_env(lag_compensation={"gain": 0.5, "limit_m": 0.003, "stall_m": 0.0005, "decay": 0.8})
+    env.reset(seed=3)
+    m = env._measured
+    command = type("C", (), {})()
+    command.target_position_m = tuple(m["eef"] + np.array([0.0, 0.0, 0.010]))
+    command.grasp_yaw_rad, command.grasp_yaw_period_rad, command.gripper_open = 0.0, np.pi / 2, True
+    env._apply_command(command, m)          # 첫 측정: 이동량을 모른다
+    assert np.allclose(env._lag, 0.0)
+    env._apply_command(command, m)          # 같은 측정 = 멈춤: 차이 0.010의 절반, 한도 3 mm
+    assert np.allclose(env._lag, [0.0, 0.0, 0.003])
+    moved = dict(m, eef=m["eef"] + np.array([0.0, 0.0, 0.002]))
+    env._apply_command(command, moved)      # 움직이면 감쇠
+    assert np.allclose(env._lag, [0.0, 0.0, 0.0024])
+
+
+def test_real_servo_rejects_unknown_tolerance_override():
+    with pytest.raises(ConfigError):
+        _servo_env(controller_tolerance_overrides={"yaw_tolerance_rad": 0.2})
+
+
+def test_self_align_grasp_reports_cube_square_to_jaw_axis():
+    """실물 self_align_grasp와 같은 변환: 돌아간 큐브는 jaw 축과 나란하다고 보고, 늘어난 반폭만큼 비킨다."""
+    import copy
+    cfg = copy.deepcopy(load_config("config.yaml"))
+    cfg["model"]["self_align_grasp"] = True
+    env = PickPlaceEnv(config=cfg)
+    env.reset(seed=0, options={"placement": {"x_m": 0.30, "y_m": 0.0, "yaw_rad": np.pi / 4}})
+    m = env._measured
+    state = env._controller_state(m)
+    axis = float(cfg["control"]["grasp_axis_yaw_rad"])
+    half = 0.5 * cfg["task"]["cube_size_m"]
+    extra = half * (np.sqrt(2.0) - 1.0)
+    seen = np.asarray(m["seen_cube"][0])
+    assert np.allclose(state.cube_position_m[:2], seen[:2] + extra * np.array([np.cos(axis), np.sin(axis)]), atol=2e-4)
+    assert abs(np.remainder(state.cube_yaw_rad - axis + np.pi / 4, np.pi / 2) - np.pi / 4) < 1e-9
