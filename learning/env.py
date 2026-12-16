@@ -136,6 +136,9 @@ class RewardConfig:
     # 놓은 큐브가 목표 영역 가장자리에 걸려 HOLD 유지에 실패하는 경우를 줄인다. 기본 0(끔).
     place_center_weight: float = 0.0
     place_center_scale_m: float = 0.01
+    # 잡기 전(APPROACH·ALIGN_DESCEND)에 큐브가 수평으로 밀린 거리(m)마다 -w (#68). 서보가 늦게 따라와
+    # 하강 중 jaw가 큐브를 쳐서 밀면 시간 초과에만 걸리고 벌점이 없어 정책이 피할 이유가 없었다. 기본 0(끔).
+    cube_push_weight: float = 0.0
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -153,6 +156,7 @@ class RewardConfig:
             grasp_center_scale_m=float(reward.get("grasp_center_scale_m") or 0.004),
             place_center_weight=float(reward.get("place_center_weight") or 0.0),
             place_center_scale_m=float(reward.get("place_center_scale_m") or 0.01),
+            cube_push_weight=float(reward.get("cube_push_weight") or 0.0),
         )
 
 
@@ -169,6 +173,7 @@ class RewardStep:
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
     grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
+    cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -194,6 +199,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "action_change": -config.action_change_weight * change,
         "grasp_center": float(center),
         "place_center": float(place),
+        "cube_push": -config.cube_push_weight * float(step.cube_push_m),
     }
     return float(sum(terms.values())), terms
 
@@ -851,7 +857,10 @@ class PickPlaceEnv(gym.Env):
             gripper_open=m["gripper_open"],
             grasped=m["grasped"],
             lifted=m["lifted_now"],
-            released=bool(status.released),
+            # 제어기 단계 전환은 실물 robot.adapter.Arm.state와 같은 정의(열림 + 작업면 지지)를 쓴다 (#68).
+            # jaw 접촉까지 보면 놓은 큐브에 고정 jaw가 기대 있는 동안 팔이 물러나지 못해 LOWER_RELEASE가
+            # 시간 초과됐다(100만 Step 학습 실패 1위). 성공 판정(SuccessTracker)은 여전히 jaw 비접촉을 요구한다.
+            released=bool(m["gripper_open"] and status.supported),
             supported=bool(status.supported),
             bottom_inside=bool(status.bottom_inside),
             valid=True,
@@ -912,7 +921,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center")}
+                                             "grasp_center", "place_center", "cube_push")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1004,6 +1013,8 @@ class PickPlaceEnv(gym.Env):
         if phase_before == Phase.ALIGN_DESCEND and phase == Phase.CLOSE:
             # 닫기를 결정한 측정(m)에서 잡는 중심과 실제 큐브 중심(참값)의 수평 거리
             step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
+        if phase_before in (Phase.APPROACH, Phase.ALIGN_DESCEND):
+            step.cube_push_m = float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2]))
         if phase_before == Phase.LOWER_RELEASE and phase == Phase.RETREAT:
             goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
             step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))

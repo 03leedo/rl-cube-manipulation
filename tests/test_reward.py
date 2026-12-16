@@ -100,3 +100,15 @@ def test_place_center_term_rewards_cube_released_near_goal_centre():
     cfg["reward"].update(place_center_weight=2.0, place_center_scale_m=0.008)
     loaded = RewardConfig.from_config(cfg, "smooth")
     assert (loaded.place_center_weight, loaded.place_center_scale_m) == (2.0, 0.008)
+
+
+def test_cube_push_penalty_scales_with_distance():
+    """잡기 전에 큐브를 민 거리만큼 벌점 (#68). 기본은 꺼짐."""
+    base = {"reward": {"progress_weight": 10.0, "success_bonus": 10.0, "failure_penalty": 5.0,
+                       "baseline_action_change_weight": 0.0, "smooth_action_change_weight": 0.0}}
+    off = RewardConfig.from_config(base, "baseline")
+    on = RewardConfig.from_config({"reward": {**base["reward"], "cube_push_weight": 100.0}}, "baseline")
+    pushed = RewardStep(0.1, 0.1, True, np.zeros(2), np.zeros(2), False, False, False, cube_push_m=0.01)
+    assert compute_reward(pushed, off)[1]["cube_push"] == 0.0
+    total, terms = compute_reward(pushed, on)
+    assert terms["cube_push"] == pytest.approx(-1.0) and total == pytest.approx(-1.0)

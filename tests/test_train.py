@@ -177,7 +177,8 @@ def test_policy_selector_tie_prefers_later_step(tmp_path, monkeypatch):
         saved = []
 
         def save(self, path):
-            self.saved.append(self.step)
+            if path.name == "policy_best.zip":      # 평가마다 남기는 checkpoints/는 따로 센다 (#68)
+                self.saved.append(self.step)
 
     selector = train.PolicySelector(train.SelectionConfig(10, 0, (200, 201)), None, tmp_path, 100)
     selector.model = Model()

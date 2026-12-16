@@ -127,6 +127,7 @@ reward:
   grasp_center_scale_m: 0.004
   place_center_weight: 3.0
   place_center_scale_m: 0.01
+  cube_push_weight: 100.0           # 잡기 전 큐브를 1 cm 밀 때마다 -1 (#68)
   baseline_action_change_weight: 0.0
   smooth_action_change_weight: 0.05 # 개발 seed로 조정, 최종 비교 전에 고정
 vision:  # 박한별: Jetson 모델·보정·검출 설정
