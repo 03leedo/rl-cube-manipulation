@@ -275,6 +275,27 @@ class RobotAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'yaw_period'):
             solve(self.q[:5], centre, 1., offset=offset, axis=axis, yaw=rotated, yaw_period=1.0)
 
+    def test_place_correction_shifts_report_but_zero_action_keeps_arm_still(self):
+        """#69: 운반·내리기에서 보정한 위치를 보고해도, 행동 0이면 실제 잡는 중심은 그대로여야 한다.
+        12/16 첫 적용에서는 매 단계 보정값만큼 목표가 뒤로 밀려 팔이 베이스 쪽으로 물러났다."""
+        from robot.control import ControlCommand
+        self.cfg['real']['place_correction_xy_m'] = [-.008, .003]
+        arm = Arm(self.cfg)
+        arm.configure_policy()
+        held = self.q.copy()
+        held[5] = .20
+        cube = dict(self.cube, x_m=self.xyz[0], bottom_z_m=.02)
+        yaw = heading(self.frame[:3, :3], [1, 0, 0])
+        for phase, shift in [(Phase.APPROACH, (0., 0.)), (Phase.TRANSPORT, (-.008, .003)),
+                             (Phase.LOWER_RELEASE, (-.008, .003))]:
+            with self.subTest(phase=phase.name):
+                arm.controller.phase = phase
+                state = arm.state(self.xyz, held, cube)
+                np.testing.assert_allclose(state.eef_position_m[:2], self.xyz[:2] + np.array(shift), atol=1e-9)
+                command = ControlCommand(state.eef_position_m, yaw, False, phase)
+                target = arm.target(command, held)
+                np.testing.assert_allclose(target.frame_xyz, self.xyz, atol=5e-4)
+
     def test_missing_depth_never_lifts_and_assumes_table_only_without_calibration(self):
         arm = Arm(self.cfg)
         arm.configure_policy()
