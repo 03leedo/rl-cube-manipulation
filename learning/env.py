@@ -816,6 +816,11 @@ class PickPlaceEnv(gym.Env):
         if set(self.tolerance_overrides) - {"z_tolerance_m", "xy_tolerance_m"}:
             raise ConfigError(f"model.real_servo.controller_tolerance_overrides: {self.tolerance_overrides}")
         self.servo_kp = None
+        # 실물 시작 위치 랜덤화 (12/16 --from-current). 실물은 손으로 접어 둔 자세에서 손목만 정책 pitch로
+        # 맞춰 시작해 잡는 중심이 x 0.16~0.26, y -0.12~0.01, z 0.07~0.08로 회차마다 달랐다. 시뮬은 늘
+        # (0.229, 0, 0.034)에서 시작해 이런 큰 접근 오차를 본 적이 없다. {x_m, y_m, z_m: [하한, 상한]}
+        start = cfg["model"].get("initial_grasp_center_range")
+        self.initial_center_range = None if start is None else {k: tuple(float(v) for v in start[k]) for k in ("x_m", "y_m", "z_m")}
         self._lag = np.zeros(3)
         self._lag_eef = None
         # 실물 self_align_grasp (12/16)를 시뮬에도 (없으면 끔). 방향은 control.grasp_axis_yaw_rad.
@@ -938,6 +943,12 @@ class PickPlaceEnv(gym.Env):
         mj = self._mj
         mj.mj_resetData(self.model, self.data)
         self.robot.set_pose(self.initial_qpos)
+        if self.initial_center_range is not None:
+            # 배치·노이즈·마찰·kp 추출 뒤에 뽑는다 → 같은 seed면 배치는 랜덤화 유무와 무관하게 같다.
+            r = self.initial_center_range
+            goal = np.array([self.np_random.uniform(*r["x_m"]), self.np_random.uniform(*r["y_m"]),
+                             self.np_random.uniform(*r["z_m"])])
+            self._start_from(goal)
         self._driver_command = self.data.ctrl[self.robot.actuators].copy()
         self._servo_velocity = np.zeros(6)
         self._grasp_sample: float | None = None
@@ -976,6 +987,24 @@ class PickPlaceEnv(gym.Env):
         self._measured = self._measure()
         self._emit_tick()
         return self._observation(), self._info()
+
+    def _start_from(self, centre: np.ndarray) -> bool:
+        """잡는 중심이 centre에 오도록 팔 4축을 IK로 맞춘다(roll·그리퍼는 초기값). 못 풀면 초기 자세 유지."""
+        mj = self._mj
+        pose = self.initial_qpos.copy()
+        for _ in range(3):                     # 잡는 중심 offset은 손목 방향에 따라 조금 달라 두 번 더 맞춘다
+            self.robot.set_pose(pose)
+            mj.mj_forward(self.model, self.data)
+            offset = self._grasp_center() - self.robot.grip_position()
+            result = self.robot.solve_ik(centre - offset, float(pose[ROLL]), seed=pose[:4])
+            if not result.ok:
+                self.robot.set_pose(self.initial_qpos)
+                mj.mj_forward(self.model, self.data)
+                return False
+            pose[:4] = result.joints
+        self.robot.set_pose(pose)
+        mj.mj_forward(self.model, self.data)
+        return True
 
     def _check_initial_penetration(self, x: float, y: float, yaw: float) -> None:
         """불가능한 초기 침투 상태면 오류. 어려운 공식 배치를 다시 뽑는 일은 하지 않는다."""

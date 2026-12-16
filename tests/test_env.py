@@ -371,3 +371,17 @@ def test_self_align_grasp_reports_cube_square_to_jaw_axis():
     seen = np.asarray(m["seen_cube"][0])
     assert np.allclose(state.cube_position_m[:2], seen[:2] + extra * np.array([np.cos(axis), np.sin(axis)]), atol=2e-4)
     assert abs(np.remainder(state.cube_yaw_rad - axis + np.pi / 4, np.pi / 2) - np.pi / 4) < 1e-9
+
+
+def test_initial_grasp_center_range_moves_start_and_keeps_placement():
+    """실물 --from-current처럼 회차마다 다른 시작 위치. 배치는 같은 seed면 그대로 (#70)."""
+    import copy
+    cfg = copy.deepcopy(load_config("config.yaml"))
+    cfg["model"]["initial_grasp_center_range"] = {"x_m": [0.24, 0.24], "y_m": [-0.05, -0.05], "z_m": [0.08, 0.08]}
+    moved = PickPlaceEnv(config=cfg)
+    base = PickPlaceEnv(config=load_config("config.yaml"))
+    moved.reset(seed=4)
+    base.reset(seed=4)
+    assert moved.initial_placement == base.initial_placement
+    assert np.allclose(moved._measured["eef"], [0.24, -0.05, 0.08], atol=0.002)
+    assert not np.allclose(base._measured["eef"], [0.24, -0.05, 0.08], atol=0.01)
