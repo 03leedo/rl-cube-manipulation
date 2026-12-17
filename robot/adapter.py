@@ -173,7 +173,12 @@ class Arm:
         overrides = self.real.get('controller_tolerance_overrides') or {}
         if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m'}:
             raise ValueError('unsupported controller_tolerance_overrides')
-        self.controller = PhaseController({**self.cfg, 'control': {**self.cfg['control'], **overrides}})
+        merged = {**self.cfg, 'control': {**self.cfg['control'], **overrides}}
+        if merged['control'].get('policy_mode') == 'full':
+            from robot.full_control import FullController
+            self.controller = FullController(merged)
+        else:
+            self.controller = PhaseController(merged)
         self.held = None
         self.last_target = None
         self.reject_streak = 0
@@ -352,7 +357,19 @@ def policy_config(config, config_path, model_path):
         if (Path(config_path).parent / path).resolve() == Path(model_path).resolve():
             if set(values) - {'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m'}:
                 raise ValueError('unsupported policy control override')
-            return {**config, 'control': {**config['control'], **values}}
+            config = {**config, 'control': {**config['control'], **values}}
+            break
+    snapshot_path = Path(model_path).with_name('config_resolved.yaml')
+    if snapshot_path.is_file():
+        from robot.full_control import FULL_OBSERVATION_VERSION
+        snapshot = read_yaml(snapshot_path)
+        if snapshot.get('observation', {}).get('version') == FULL_OBSERVATION_VERSION:
+            # full 모드(#73): 관측 계약과 행동 크기·높이 한계는 학습 스냅샷을 따른다.
+            # 나머지 control(높이·허용값·시간)은 load_policy가 스냅샷과 같은지 확인한다.
+            control = {k: v for k, v in config['control'].items() if k not in (
+                'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m')}
+            control.update({k: snapshot['control'][k] for k in ('policy_mode', 'action_size', 'full')})
+            config = {**config, 'observation': snapshot['observation'], 'control': control}
     return config
 
 
@@ -371,6 +388,8 @@ def load_policy(model_path, config_path, config):
     for section in ('task', 'observation', 'control'):
         if snapshot[section] != config[section]:
             raise ValueError(f'policy config mismatch: {section}')
+    if config['control'].get('policy_mode') == 'full':
+        return _load_full(model_path, config)
     build_observation(0, (0, 0), (0, 0), config)
     model = SAC.load(model_path, device='cpu')
     if model.observation_space.shape != (12,) or model.action_space.shape != (2,):
@@ -384,5 +403,26 @@ def load_policy(model_path, config_path, config):
         obs = build_observation(controller.phase, error, controller.previous_action_xy, config)
         action, _ = model.predict(obs, deterministic=True)
         return vector(action, 2, 'policy action')
+
+    return predict
+
+
+def _load_full(model_path, config):
+    """full 모드 SAC: 관측 25개 -> 행동 4개(dx·dy·dz·집게)."""
+    from stable_baselines3 import SAC
+
+    from robot.full_control import FULL_ACTION_SIZE, FULL_OBSERVATION_SIZE, build_full_observation
+
+    model = SAC.load(model_path, device='cpu')
+    if (model.observation_space.shape != (FULL_OBSERVATION_SIZE,)
+            or model.action_space.shape != (FULL_ACTION_SIZE,)):
+        raise ValueError('full policy requires observation[25] and action[4]')
+    if not (np.all(model.action_space.low == -1) and np.all(model.action_space.high == 1)):
+        raise ValueError('unexpected SAC action bounds')
+
+    def predict(controller, state):
+        obs = np.asarray(build_full_observation(controller, state, config), dtype=np.float32)
+        action, _ = model.predict(obs, deterministic=True)
+        return vector(action, FULL_ACTION_SIZE, 'policy action')
 
     return predict

@@ -1,0 +1,5 @@
+[demo] 25613 transitions, script success 203/400
+[dagger 1] 12468 transitions, success 106/200
+[dagger 2] 11029 transitions, success 147/200
+[dagger 3] 10442 transitions, success 163/200
+real	30m23.852s

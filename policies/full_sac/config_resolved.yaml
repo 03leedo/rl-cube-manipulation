@@ -1,0 +1,139 @@
+task:
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m:
+  - 0.27
+  - 0.33
+  spawn_y_m:
+  - -0.06
+  - 0.06
+  spawn_yaw_rad:
+  - -3.141592653589793
+  - 3.141592653589793
+  goal_center_xy_m:
+  - 0.39
+  - 0.0
+  goal_side_m: 0.05
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+  lift_min_height_m: 0.01
+  resting_tolerance_m: 0.003
+  max_resting_tilt_rad: 0.1745
+model:
+  scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945
+  initial_qpos:
+  - -5.21229e-05
+  - -0.767110505
+  - 1.51528516
+  - 0.0
+  - 0.0
+  - 0.2
+  max_joint_delta_rad: 0.22
+  max_eef_step_m: 0.008
+  grasp_center_offset_m:
+  - -0.01
+  - 0.0
+  - 0.0165
+  ik:
+    iterations: 40
+    position_iterations: 15
+    damping: 0.01
+    orientation_weight: 0.05
+    max_pitch_rad: 0.7
+    max_position_error_m: 0.002
+    fixed_joint_pitch_rad: 0.9599310885968813
+control:
+  action_size: 4
+  policy_period_s: 0.05
+  real_publish_hz: 25.0
+  action_scale_xy_m: 0.008
+  approach_height_m: 0.06
+  grasp_height_m: 0.019
+  transport_height_m: 0.06
+  place_height_m: 0.02
+  xy_tolerance_m: 0.004
+  z_tolerance_m: 0.004
+  yaw_tolerance_rad: 0.1
+  phase_timeout_s: 10.0
+  place_offset_xy_m:
+  - -0.004
+  - 0.003
+  transport_action_smoothing: 0.5
+  grasp_axis_yaw_rad: 1.5707963
+  grasp_axis_fixed_side: true
+  descend_side_offset_m: 0.004
+  hold_clear_back_m: 0.06
+  gripper_open_rad: 0.35
+  gripper_closed_rad: 0.0
+  policy_mode: full
+  full:
+    action_scale_m: 0.008
+    min_height_m: 0.015
+    max_height_m: 0.1
+observation:
+  version: g15_full_xyzg_v2
+  size: 26
+  stage_order:
+  - APPROACH
+  - ALIGN_DESCEND
+  - CLOSE
+  - LIFT
+  - TRANSPORT
+  - LOWER_RELEASE
+  - RETREAT
+  - HOLD
+  error_scale_m: 0.15
+  fine_scale_m: 0.01
+reward:
+  progress_weight: 1.0
+  success_bonus: 10.0
+  failure_penalty: 5.0
+  baseline_action_change_weight: 0.0
+  smooth_action_change_weight: 0.02
+  time_penalty: 0.01
+  drift_weight: 20.0
+training:
+  observation_noise:
+    cube_xy_bias_std_m: 0.001
+    cube_xy_std_m: 0.0004
+    cube_yaw_std_rad: 0.035
+  friction_scale_range:
+  - 0.7
+  - 1.3
+  reach_floor_probability: 0.5
+  reach_floor_max_m: 0.007
+  algorithm: SAC
+  policy: MlpPolicy
+  net_arch:
+  - 256
+  - 256
+  learning_rate: 0.0003
+  buffer_size: 1000000
+  batch_size: 256
+  gamma: 0.98
+  tau: 0.005
+  ent_coef: 0.005
+  demo_episodes: 400
+  demo_noise_std: 0.3
+  bc_epochs: 30
+  critic_warmup: 20000
+  bc_weight: 2.0
+effective:
+  algorithm: SAC
+  init: behaviour_cloning
+  environment_version: g15_full_xyzg_env_v1
+  observation_version: g15_full_xyzg_v2
+  seed: 31
+  steps: 100000
+  workers: 8
+  demo_episodes: 400
+  demo_success: 203
+  dagger_rounds: 3
+  dagger_episodes: 200
+  packages:
+    stable_baselines3: 2.9.2
+    torch: 2.9.1
+    gymnasium: 1.3.0
+    mujoco: 3.11.0
+    numpy: 1.26.4

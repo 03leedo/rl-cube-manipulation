@@ -25,6 +25,8 @@ from tests.fake_arm import ROOT, VirtualSTS
 
 
 
+FULL_MODEL = 'policies/full_sac/policy_final.zip'
+
 BASELINE_REAL = dict(
     controller_tolerance_overrides=None, grasp_gripper_range_rad=[0.26, 0.36],
     gripper_frame_to_grasp_center=[-0.0165, 0.0, -0.01], hold_occlusion_grace_s=None,
@@ -350,7 +352,9 @@ class TransportTests(unittest.TestCase):
         sequence = [e for e in events if e['event'] != 'published']
         assert [e['event'] for e in sequence[:5]] == [
             'ready_plan', 'started', 'ready_reached', 'policy_started', 'step']
-        expected = cfg['control'].get('policy_phases', ['APPROACH', 'TRANSPORT'])
+        full = cfg['control'].get('policy_mode') == 'full'
+        expected = (['APPROACH', 'CLOSE', 'LIFT', 'TRANSPORT'] if full
+                    else cfg['control'].get('policy_phases', ['APPROACH', 'TRANSPORT']))
         assert sequence[1]['policy_phases'] == expected
         # The first post-arrival image needs one frame period plus delivery time.
         assert sequence[3]['monotonic_s'] - sequence[2]['monotonic_s'] >= .14 - 1e-9
@@ -370,10 +374,11 @@ class TransportTests(unittest.TestCase):
             return
         assert end['success'], events[-3:]
         assert end['elapsed_s'] <= cfg['task']['time_limit_s']
-        assert phases == cfg['observation']['stage_order']
+        stages = [p for p in cfg['observation']['stage_order'] if not (full and p == 'ALIGN_DESCEND')]
+        assert phases == stages
         retreat = next(e for e in steps if e['phase'] == 'RETREAT')
         assert end['monotonic_s'] - retreat['monotonic_s'] >= cfg['task']['hold_time_s'] - 1e-9
-        for phase in expected:
+        for phase in (['APPROACH', 'TRANSPORT'] if full else expected):
             assert any(np.linalg.norm(e['action_xy']) > 0 for e in steps if e['phase'] == phase)
         assert cube.max_lift >= cfg['task']['lift_min_height_m']
         assert bottom_inside(cube.xy, cube.yaw, cfg['task'])
@@ -409,12 +414,22 @@ class TransportTests(unittest.TestCase):
         self.exercise(True, mode='policy', contact_rad=.309864,
                       model='policies/grasp_place_sac/policy_final.zip')
 
+    def test_logged_pose_through_ready_to_full_policy(self):
+        # #73 full 모드: SAC가 XYZ 이동과 집게 시점까지 정한다. 준비 자세·안전 검사는 그대로.
+        self.exercise(True, mode='policy', contact_rad=.309864, model=FULL_MODEL)
+
     def test_seed9_through_ready_to_descend_policy(self):
         with (ROOT / 'records/eval_e7d2820_072620/trials.csv').open(encoding='utf-8') as log:
             row = next(r for r in csv.DictReader(log) if int(r['seed']) == 9)
         pose = {key: float(row['initial_' + key]) for key in ('x_m', 'y_m', 'yaw_rad')}
         self.exercise(True, mode='policy', contact_rad=.309864, placement=pose,
                       model='policies/descend_ftpc_n_s12/policy.zip')
+
+    def test_seed9_through_ready_to_full_policy(self):
+        with (ROOT / 'records/eval_e7d2820_072620/trials.csv').open(encoding='utf-8') as log:
+            row = next(r for r in csv.DictReader(log) if int(r['seed']) == 9)
+        pose = {key: float(row['initial_' + key]) for key in ('x_m', 'y_m', 'yaw_rad')}
+        self.exercise(True, mode='policy', contact_rad=.309864, placement=pose, model=FULL_MODEL)
 
     def test_disconnect_during_transport_stops_even_with_gripper_contact(self):
         for case in ('visible', 'occluded'):

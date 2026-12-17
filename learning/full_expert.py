@@ -1,0 +1,82 @@
+"""full 모드와 같은 행동 4개(dx·dy·dz·집게)로 쓴 규칙 스크립트.
+
+두 가지 용도: (1) 비교실험의 규칙 기준선, (2) SAC actor 초기화용 시연(행동 복제).
+기존 PhaseController의 순서(접근 → 정렬 하강 → 닫기 → 들기 → 운반 → 내리기 → 열기)를 따른다.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from robot.control import Phase
+
+
+def _toward(eef, target, scale):
+    return np.clip((np.asarray(target, dtype=np.float64) - np.asarray(eef, dtype=np.float64)) / scale, -1.0, 1.0)
+
+
+STALL_M = 0.0008      # 0.25 s 동안 이만큼도 못 내려갔으면 멈춘 것으로 본다
+STALL_BAND_M = 0.010  # 목표 높이 위 이 범위 안에서 멈추면 그 자리에서 닫거나 연다
+
+
+def _arrived(controller, eef_z, goal_z):
+    """목표 높이에 닿았거나, 그 근처에서 더 내려가지 못하고 멈췄는지."""
+    if eef_z - goal_z <= 0.002:
+        return True
+    history = controller.z_history
+    return (eef_z - goal_z <= STALL_BAND_M and len(history) > 5
+            and history[0] - eef_z < STALL_M and np.all(np.asarray(controller.previous_action)[2] < -0.1))
+
+
+def expert_action(controller, state, config) -> np.ndarray:
+    ctrl = config["control"]
+    scale = controller.scale
+    eef = np.asarray(state.eef_position_m)
+    xy_tol = ctrl["xy_tolerance_m"] * 0.75
+    z_tol = 0.002
+    if controller.phase == Phase.APPROACH:
+        cube = np.asarray(state.cube_position_m[:2])
+        dxy = float(np.linalg.norm(eef[:2] - cube))
+        aligned = controller._aligned(state)
+        if (dxy > xy_tol and eef[2] > ctrl["approach_height_m"] - 0.006) or not aligned or dxy > 0.006:
+            # 접근 높이에서 큐브 위로 간다. 멀리 있으면 높이부터 맞춘다.
+            z = ctrl["approach_height_m"] if dxy > 0.006 or eef[2] > ctrl["approach_height_m"] - 0.004 else eef[2]
+            move = _toward(eef, (*cube, z), scale)
+            return np.r_[move, 1.0]
+        if not _arrived(controller, eef[2], ctrl["grasp_height_m"]):
+            # 내려가는 동안 고정 jaw 반대쪽으로 비켜 큐브 윗모서리를 밀지 않는다 (#48).
+            side = cube
+            if eef[2] > ctrl["grasp_height_m"] + ctrl["z_tolerance_m"]:
+                d = float(ctrl.get("descend_side_offset_m") or 0.0)
+                side = cube - d * np.array([math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)])
+            return np.r_[_toward(eef, (*side, ctrl["grasp_height_m"]), scale), 1.0]
+        return np.r_[_toward(eef, (*cube, ctrl["grasp_height_m"]), scale), -1.0]
+    if controller.phase == Phase.CLOSE:
+        return np.array([0.0, 0.0, 0.0, -1.0])
+    if controller.phase in (Phase.LIFT, Phase.TRANSPORT):
+        place = np.asarray(controller.place_xy)
+        dxy = float(np.linalg.norm(eef[:2] - place))
+        lifted = controller._lifted
+        if not lifted or (dxy > xy_tol and eef[2] < ctrl["transport_height_m"] - 0.004 and dxy > 0.006):
+            target = (*eef[:2], ctrl["transport_height_m"]) if not lifted or dxy > 0.006 else (*place, eef[2])
+            return np.r_[_toward(eef, target, scale), -1.0]
+        if dxy > xy_tol:
+            return np.r_[_toward(eef, (*place, ctrl["transport_height_m"]), scale), -1.0]
+        if not _arrived(controller, eef[2], ctrl["place_height_m"]):
+            return np.r_[_toward(eef, (*place, ctrl["place_height_m"]), scale), -1.0]
+        return np.r_[_toward(eef, (*place, ctrl["place_height_m"]), scale), 1.0]
+    return np.zeros(4)
+
+
+class ExpertPolicy:
+    """FullEnv와 함께 쓰는 predict(obs) 형태의 래퍼 (관측 대신 환경 내부 상태를 읽는다)."""
+
+    def __init__(self, env):
+        self.env = env
+
+    def predict(self, obs, deterministic=True):
+        env = self.env
+        state = env._controller_state(env._measured)
+        return expert_action(env.controller, state, env.config).astype(np.float32), None

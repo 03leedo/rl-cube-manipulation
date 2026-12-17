@@ -246,7 +246,8 @@ class Trial:
         policy = {}
         if self.args.mode == 'policy':
             policy = dict(model=str(self.args.model),
-                          policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
+                          policy_phases=[p.name for p in getattr(self.arm.controller, 'POLICY_PHASES',
+                                                                self.arm.controller.config.policy_phases)])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
 
     def align_from_current(self, joints):
@@ -476,7 +477,8 @@ class Trial:
                        and abs(float(q[5]) - previous[1]) <= self.arm.encoder_tick)
             self.grasp_sample = (sample_time, float(q[5])) if state.grasped else None
             state = replace(state, grasped=bool(settled))
-        action = self.predict(controller, state) if controller.policy_active else (0, 0)
+        action = (self.predict(controller, state) if controller.policy_active
+                  else (0,) * getattr(controller, 'ACTION_SIZE', 2))
         now = time.monotonic()
         self.check(now)
         cmd, _ = controller.update(state, action, now - self.last_update)
