@@ -2,6 +2,12 @@
 
 002분반 15조 · 이도헌, 박한별, 곽동헌
 
+## 12월 16일 G15 이동 절차를 유지한 하강 XY 보정
+
+[새 모델](policies/descend_xy_sac/policy_final.zip)은 12월 16일 실물 기록에 쓰인 [기존 SAC](policies/descend_ftpc_n_s12/policy.zip)의 접근·운반 출력을 그대로 쓴다. 하강 정렬(`ALIGN_DESCEND`)에서만 기존 SAC의 XY 출력 75%와 새로 학습한 SAC의 출력 25%를 합친다. 보정 한도는 기존과 같은 축별 ±2 mm다. 높이, 손목, 집게, 단계 전환과 안전 검사는 원래 제어기가 담당한다.
+
+기존 `--from-current` 실행 절차에서 모델 인자만 `--model policies/descend_xy_sac/policy_final.zip`으로 바꿔 선택한다. 이 브랜치의 [정책 코드](learning/descend_xy.py)와 모델 폴더의 설정 파일이 함께 필요하다. 원본 경로와 기본 설정은 유지했다. 새 정책의 실물 동작은 아직 검증하지 않았다. [시뮬레이션 비교와 오프라인 G15 검사, 학습 재현 방법](records/descend_xy_sac/README.md)을 확인한다.
+
 ## 로봇팔 전체 동작을 강화학습으로 제어하는 실험
 
 `codex/arm-rl-retrain`의 [기본 정책](records/arm_rl/README.md)은 0.05초마다 XYZ 이동량, 손목 기울기와 집게 방향, 집게 개폐를 결정한다. [집기 방향을 SAC로 보정하는 모델](policies/arm_rl_sac/policy_final.arm.zip)은 이 정책을 고정하고 집기 직전과 닫기 시작 시점에만 현재 큐브 관측으로 집게 방향을 조정한다. 두 모델 모두 MuJoCo 전용이며 8단계 제어기를 거치지 않는다.
