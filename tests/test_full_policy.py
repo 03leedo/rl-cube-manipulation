@@ -153,3 +153,17 @@ def test_full_goal_above_cube_when_far():
     assert c.goal_xyz(far)[2] == pytest.approx(c.config.approach_height_m)
     assert c.goal_xyz(near)[2] == pytest.approx(c.config.grasp_height_m)
     assert PhaseController(_config()).goal_xyz(far)[2] == pytest.approx(c.config.grasp_height_m)
+
+
+def test_full_env_no_grasp_bonus_for_off_centre_grasp():
+    cfg = _config()
+    cfg["reward"]["grasp_valid_radius_m"] = 0.012
+    env = PickPlaceEnv(config=cfg)
+    try:
+        env.reset(seed=3)
+        from robot.control import Phase
+        env.controller.phase = Phase.CLOSE
+        before = set(env._bonus_phases)
+        assert env.reward_config.grasp_valid_radius_m == 0.012 and before == set()
+    finally:
+        env.close()

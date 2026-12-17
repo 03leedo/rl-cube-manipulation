@@ -147,6 +147,16 @@ class RewardConfig:
     # full 모드(#73): 목표 밖에서 놓은 순간 바로 -w. 실패 벌점은 10초 뒤 HOLD 시간 초과에야 와서(할인 후 거의 0)
     # 들자마자 놓는 쪽으로 배웠다(운반 5~8틱 만에 열기). 기본 0(끔).
     release_outside_penalty: float = 0.0
+    # full 모드(#73) 12/17 영상 확인:
+    # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
+    #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
+    # drag_weight: 운반 중 큐브가 바닥에 닿은 채 수평으로 0.5 mm 넘게 움직이면(끌면) 틱마다 -w.
+    #   목표 근처에서 바닥에 내려놓고 끌어 넣어 성공하는 회차가 있었다. 내려놓기만 하는 건 벌점 없음. 기본 0(끔).
+    # jaw_hit_weight: 닫기 전(APPROACH) 열린 집게가 큐브에 닿으면 틱마다 -w.
+    #   내려오다 고정 jaw가 큐브 윗면에 부딪히는 회차가 있었다. 기본 0(끔).
+    grasp_valid_radius_m: float = 0.0
+    drag_weight: float = 0.0
+    jaw_hit_weight: float = 0.0
     # 잡기 품질 (#71). 손목 방향·잡는 위치를 규칙으로 정하지 않고, 잡은 결과가 얼마나 흔들렸는지로 알려 준다.
     # 들어 올리면 대부분 집게 면에 평행해지므로 들기 직후 각도는 품질을 못 가른다. 규칙 스크립트 200회
     # (기울기 0.56)에서 결과를 가른 것은 아래 두 가지였다 (중앙값).
@@ -186,6 +196,9 @@ class RewardConfig:
             grasp_slip_weight=float(reward.get("grasp_slip_weight") or 0.0),
             grasp_pitch_weight=float(reward.get("grasp_pitch_weight") or 0.0),
             release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
+            grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
+            drag_weight=float(reward.get("drag_weight") or 0.0),
+            jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
             grasp_pitch_target_rad=float(reward.get("grasp_pitch_target_rad", 0.56)),
             grasp_pitch_scale_rad=float(reward.get("grasp_pitch_scale_rad", 0.5)),
         )
@@ -205,6 +218,8 @@ class RewardStep:
     grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
     released_outside: bool = False       # full 모드: 이 틱에 목표 밖에서 놓았다 (#73)
+    dragging: bool = False               # full 모드: 운반 중 큐브를 바닥에 끌고 있다 (#73)
+    jaw_hit: bool = False                # full 모드: 닫기 전 열린 집게가 큐브에 닿았다 (#73)
     cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
     close_push_m: float = 0.0            # CLOSE 틱 동안 큐브 수평 이동 (#71)
     close_turn_rad: float = 0.0          # CLOSE 틱 동안 큐브 yaw 변화 (90도 주기) (#71)
@@ -241,6 +256,8 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "place_center": float(place),
         "cube_push": -config.cube_push_weight * float(step.cube_push_m),
         "release": -config.release_outside_penalty * float(step.released_outside),
+        "drag": -config.drag_weight * float(step.dragging),
+        "jaw_hit": -config.jaw_hit_weight * float(step.jaw_hit),
         "grasp_quality": -(config.close_push_weight * float(step.close_push_m)
                            + config.close_turn_weight * float(step.close_turn_rad)
                            + config.grasp_slip_weight * float(step.grasp_slip_m)),
@@ -1171,7 +1188,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1310,6 +1327,16 @@ class PickPlaceEnv(gym.Env):
             # 닫기·놓기 "명령"만으로 들어가는 단계(CLOSE, LOWER_RELEASE)에는 주지 않는다. 주면 시작하자마자
             # 닫고 버티는 쪽으로 배웠다(10만 Step 3개 run 모두 CLOSE 시간 초과). 잡힘·들림·놓임에만 준다.
             step.phase_done = first and phase in (Phase.LIFT, Phase.TRANSPORT)
+            radius = self.reward_config.grasp_valid_radius_m
+            centred = radius <= 0.0 or float(np.linalg.norm(after["pose"].center - after["eef"])) <= radius
+            if phase in (Phase.LIFT, Phase.TRANSPORT) and not centred:
+                step.phase_done = False          # 가짜 잡힘: 보너스 없고, 첫 진입 기회도 남겨 둔다
+                first = False
+            if (phase_before == Phase.TRANSPORT and phase == Phase.TRANSPORT and after["contacts"].surface
+                    and float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2])) > 5e-4):
+                step.dragging = True
+            if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
+                step.jaw_hit = True
             if phase == Phase.HOLD and phase_before != Phase.HOLD:
                 step.released_outside = not bool(self._controller_state(after).bottom_inside)
             if first and phase == Phase.HOLD:
