@@ -28,9 +28,9 @@ class Phase(IntEnum):
 
 PHASE_NAMES = tuple(phase.name for phase in Phase)
 _EPS = 1e-9
-# 정책(SAC)이 XY를 정할 수 있는 단계 (#56). 접근·운반은 항상 정책이고, 하강 정렬은 선택이다.
-# 그 밖의 단계(닫기·들기·내리기·후퇴·유지)는 정책 관측·행동이 의미 없는 규칙 구간이다.
-_POLICY_CAPABLE = (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.TRANSPORT)
+# 정책(SAC)이 XY를 정할 수 있는 단계 (#56). 접근·운반은 항상 정책이고, 하강 정렬(잡기)과
+# 내려놓기(LOWER_RELEASE, 집게를 열기 전까지)는 선택이다. 닫기·들기·후퇴·유지는 규칙 구간이다.
+_POLICY_CAPABLE = (Phase.APPROACH, Phase.ALIGN_DESCEND, Phase.TRANSPORT, Phase.LOWER_RELEASE)
 
 
 def _policy_phases(value):
@@ -41,7 +41,7 @@ def _policy_phases(value):
     except (KeyError, ValueError, TypeError) as exc:
         raise ValueError(f'policy_phases must contain phase names: {value!r}') from exc
     if not phases <= set(_POLICY_CAPABLE) or not {Phase.APPROACH, Phase.TRANSPORT} <= phases:
-        raise ValueError('policy_phases must include APPROACH and TRANSPORT and may add ALIGN_DESCEND only')
+        raise ValueError('policy_phases must include APPROACH and TRANSPORT and may add ALIGN_DESCEND, LOWER_RELEASE only')
     return tuple(sorted(phases))
 
 
@@ -105,6 +105,9 @@ class ControllerConfig:
     # 0보다 크면 하강 중 정책 행동을 잔차(residual)로 쓴다: XY = 규칙 목표점(goal_xy) + 행동 × 이 값(m).
     # 0이면 접근·운반과 같이 현재 위치 + 행동 × action_scale_xy_m. ALIGN_DESCEND가 정책 단계일 때만 쓴다.
     descend_residual_scale_m: float = 0.0
+    # 내려놓기를 정책이 맡을 때의 잔차 크기(m): XY = place_xy + 행동 × 이 값. 높이, 집게를 여는
+    # 조건(놓는 높이 도달)과 이후 후퇴·유지는 규칙 그대로다. LOWER_RELEASE가 정책 단계일 때만 쓴다.
+    place_residual_scale_m: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -134,6 +137,10 @@ class ControllerConfig:
             raise ValueError('descend_residual_scale_m must be in [0, 0.01)')
         if self.descend_residual_scale_m > 0.0 and Phase.ALIGN_DESCEND not in self.policy_phases:
             raise ValueError('descend_residual_scale_m needs ALIGN_DESCEND in policy_phases')
+        if not 0.0 <= self.place_residual_scale_m < 0.01:
+            raise ValueError('place_residual_scale_m must be in [0, 0.01)')
+        if (self.place_residual_scale_m > 0.0) != (Phase.LOWER_RELEASE in self.policy_phases):
+            raise ValueError('LOWER_RELEASE policy needs place_residual_scale_m > 0 and vice versa')
         if not 0.0 <= self.hold_clear_back_m < 0.15:
             raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
@@ -160,7 +167,8 @@ class ControllerConfig:
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
                     'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
-                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m'):
+                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m',
+                    'place_residual_scale_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -255,6 +263,7 @@ class PhaseController:
         self._grasp_yaw = None
         self._place_yaw = None
         self._approach_yaw = None
+        self._place_target = None
         self._last_command = None
 
     @property
@@ -268,7 +277,9 @@ class PhaseController:
 
     @property
     def policy_active(self):
-        return not self.done and self.phase in self.config.policy_phases
+        # 놓기 정책은 집게를 열기 시작하면 끝난다. 여는 동안 XY는 마지막 목표에 고정한다.
+        return (not self.done and self.phase in self.config.policy_phases
+                and not (self.phase == Phase.LOWER_RELEASE and self._releasing))
 
     def goal_xy(self, state: ControllerState):
         """현재 단계의 관측/보상용 목표. 전이 전후의 목표를 섞어 보상하지 않는다."""
@@ -407,7 +418,8 @@ class PhaseController:
             if self._at(state, self.place_xy, cfg.transport_height_m) and turned:
                 self._enter(Phase.LOWER_RELEASE)
         elif phase == Phase.LOWER_RELEASE:
-            if not self._releasing and self._at(state, self.place_xy, cfg.place_height_m):
+            place = self.place_xy if self._place_target is None else self._place_target
+            if not self._releasing and self._at(state, place, cfg.place_height_m):
                 self._releasing = True
             elif self._releasing and state.gripper_open and state.released and not state.grasped:
                 self._enter(Phase.RETREAT)
@@ -437,7 +449,13 @@ class PhaseController:
                 xy = (xy[0] - cfg.hold_clear_back_m * xy[0] / norm, xy[1] - cfg.hold_clear_back_m * xy[1] / norm)
         if self.phase == Phase.ALIGN_DESCEND and not self.policy_active:
             xy = self._descend_xy(state, xy)        # 정책 하강이면 goal_xy에 이미 들어 있다
-        if self.policy_active and self.phase == Phase.ALIGN_DESCEND and cfg.descend_residual_scale_m > 0.0:
+        if self.phase == Phase.LOWER_RELEASE and Phase.LOWER_RELEASE in cfg.policy_phases:
+            if use_policy:
+                xy = tuple(xy[i] + applied[i] * cfg.place_residual_scale_m for i in range(2))
+                self._place_target = xy
+            elif self._place_target is not None:
+                xy = self._place_target             # 여는 동안 마지막 정책 목표 유지
+        elif self.policy_active and self.phase == Phase.ALIGN_DESCEND and cfg.descend_residual_scale_m > 0.0:
             xy = tuple(xy[i] + applied[i] * cfg.descend_residual_scale_m for i in range(2))
         elif self.policy_active:
             xy = tuple(state.eef_position_m[i] + applied[i] * cfg.action_scale_xy_m for i in range(2))

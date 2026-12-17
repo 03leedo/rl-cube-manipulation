@@ -138,13 +138,18 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
     policies/descend_xy_sac/policy_final.zip:
       policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
       descend_residual_scale_m: 0.002
+    # 잡기(하강 XY)와 내려놓기 XY를 SAC가 정한다. 높이·집게 개폐 조건·후퇴·유지·안전 제한은 그대로
+    policies/grasp_place_sac/policy_final.zip:
+      policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT, LOWER_RELEASE]
+      descend_residual_scale_m: 0.002
+      place_residual_scale_m: 0.004
   feedback_timeout_s: 0.20  # PC에서 관절 또는 짝이 맞는 FK 수신이 끊긴 시간
   cube_stream_timeout_s: 0.30  # PC 수신 간격. 가림이나 파지 중에도 적용
   observation_timeout_s: 0.30  # Jetson 촬영 시각과 FK 시차, 준비 완료 후 새 관측 대기
   ik_timeout_s: 0.30  # IK 회신 및 제어 목표 유효 시간
   # 도달 불가 목표(고정 pitch 최대 반경, 작업공간 상자)는 시뮬 env처럼 이동량을 1/2·1/4·1/8로 줄이고, 모두 안 되면
   # 직전 목표를 유지한다. 이 시간 넘게 연속으로 거부될 때만 중단한다 (시뮬 ik_valid 20틱 = 1 s)
-  max_ik_reject_s: 1.0
+  max_ik_reject_s: 1.0  # 0이면 12/16 실물 버전처럼 첫 거부에서 바로 중단
   # 새 영상에서 no_target 또는 unreliable_face가 이어질 때만 마지막 유효 좌표 사용을 연장한다.
   # 0이면 가림도 즉시 정지한다. 시뮬 탑뷰 접근 중 가림은 최대 2.15 s였다 (#50).
   occlusion_hold_s: 30.0  # 12/16 실물: 하강부터 운반까지 그리퍼가 큐브를 계속 가림(8 s 초과). 잡기 전 큐브는 정지, 잡은 뒤는 그리퍼로 판단. 놓은 뒤 성공 판정은 가림 중 인정 안 함

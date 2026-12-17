@@ -1,0 +1,146 @@
+task:
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m:
+  - 0.27
+  - 0.33
+  spawn_y_m:
+  - -0.06
+  - 0.06
+  spawn_yaw_rad:
+  - -3.141592653589793
+  - 3.141592653589793
+  goal_center_xy_m:
+  - 0.39
+  - 0.0
+  goal_side_m: 0.05
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+  lift_min_height_m: 0.01
+  resting_tolerance_m: 0.003
+  max_resting_tilt_rad: 0.1745
+model:
+  scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945
+  initial_qpos:
+  - -5.21229e-05
+  - -0.767110505
+  - 1.51528516
+  - 0.0
+  - 0.0
+  - 0.2
+  max_joint_delta_rad: 0.22
+  max_eef_step_m: 0.008
+  grasp_center_offset_m:
+  - -0.01
+  - 0.0
+  - 0.0165
+  ik:
+    iterations: 40
+    position_iterations: 15
+    damping: 0.01
+    orientation_weight: 0.05
+    max_pitch_rad: 0.7
+    max_position_error_m: 0.002
+    fixed_joint_pitch_rad: 0.9599310885968813
+observation:
+  version: g15_xy_phase8_prev2_v1
+  size: 12
+  stage_order:
+  - APPROACH
+  - ALIGN_DESCEND
+  - CLOSE
+  - LIFT
+  - TRANSPORT
+  - LOWER_RELEASE
+  - RETREAT
+  - HOLD
+  error_scale_m: 0.15
+control:
+  action_size: 2
+  policy_period_s: 0.05
+  real_publish_hz: 25.0
+  action_scale_xy_m: 0.008
+  approach_height_m: 0.06
+  grasp_height_m: 0.019
+  transport_height_m: 0.06
+  place_height_m: 0.02
+  xy_tolerance_m: 0.004
+  z_tolerance_m: 0.004
+  yaw_tolerance_rad: 0.1
+  phase_timeout_s: 10.0
+  place_offset_xy_m:
+  - -0.004
+  - 0.003
+  transport_action_smoothing: 0.5
+  grasp_axis_yaw_rad: 1.5707963
+  grasp_axis_fixed_side: true
+  descend_side_offset_m: 0.004
+  hold_clear_back_m: 0.06
+  gripper_open_rad: 0.35
+  gripper_closed_rad: 0.0
+  policy_phases:
+  - APPROACH
+  - ALIGN_DESCEND
+  - TRANSPORT
+  - LOWER_RELEASE
+  descend_residual_scale_m: 0.002
+  place_residual_scale_m: 0.004
+reward:
+  progress_weight: 0.0
+  success_bonus: 10.0
+  failure_penalty: 5.0
+  phase_bonus: 0.0
+  baseline_action_change_weight: 0.0
+  smooth_action_change_weight: 0.05
+  grasp_center_weight: 8.0
+  grasp_center_scale_m: 0.008
+  place_center_weight: 0.0
+  place_center_scale_m: 0.01
+  original_action_weight: 0.85
+  place_distance_per_mm: 0.4
+  residual_weight: 0.05
+  action_change_weight: 0.05
+training:
+  algorithm: SAC
+  policy: GraspPlacePolicy
+  net_arch:
+  - 128
+  - 128
+  learning_rate: 0.0005
+  learning_starts: 512
+  buffer_size: 30000
+  batch_size: 128
+  gamma: 0.95
+  tau: 0.01
+  ent_coef: auto_0.1
+  clean_probability: 0.5
+  observation_noise:
+    cube_xy_bias_std_m: 0.001
+    cube_xy_std_m: 0.0004
+    cube_yaw_std_rad: 0.035
+  friction_scale_range:
+  - 0.7
+  - 1.3
+effective:
+  variant: smooth
+  algorithm: SAC
+  train_phase: LOWER_RELEASE
+  source_policy: policies/descend_xy_sac/policy_final.zip
+  source_sha256: b17458b62dc825f500732527bbc49700730e2f4ede734e611263fdd1f38d578d
+  environment_version: g15_pickplace_macro_v1
+  observation_version: g15_xy_phase8_prev2_v1
+  seed: 23
+  steps: 12288
+  workers: 8
+  device: cpu
+  threads: 1
+  gradient_steps: 8
+  packages:
+    stable_baselines3: 2.9.2
+    torch: 2.9.1
+    gymnasium: 1.3.0
+    mujoco: 3.11.0
+    numpy: 1.26.4
+  checkpoint: rl_model_12288_steps.zip
+  selection: seeds 5000-5099 clean and friction 0.7 among 4096/8192/12288/16384

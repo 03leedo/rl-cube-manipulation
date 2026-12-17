@@ -404,6 +404,11 @@ class TransportTests(unittest.TestCase):
         self.exercise(True, mode='policy', contact_rad=.309864,
                       model='policies/descend_xy_sac/policy_final.zip')
 
+    def test_logged_pose_through_ready_to_grasp_place_policy(self):
+        # SAC decides the descent and the place XY; ready path and safety checks unchanged.
+        self.exercise(True, mode='policy', contact_rad=.309864,
+                      model='policies/grasp_place_sac/policy_final.zip')
+
     def test_seed9_through_ready_to_descend_policy(self):
         with (ROOT / 'records/eval_e7d2820_072620/trials.csv').open(encoding='utf-8') as log:
             row = next(r for r in csv.DictReader(log) if int(r['seed']) == 9)

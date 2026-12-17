@@ -314,7 +314,8 @@ class Arm:
             # Without this the arm drifts backwards by the correction every step.
             position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
         grip = self.grip_angle(command.gripper_open)
-        if strict:
+        if strict or float(self.real.get('max_ik_reject_s', 1.0)) <= 0:
+            # max_ik_reject_s: 0 keeps the 12/16 behaviour (stop on the first refusal).
             xyz, roll = self.solve_target(joints, position, command)
             return Target(xyz, self.pitch, roll, command.gripper_open, grip)
         q = np.asarray(joints[:5], float)
@@ -349,7 +350,7 @@ def policy_config(config, config_path, model_path):
     overrides = config['real'].get('policy_control_overrides', {})
     for path, values in overrides.items():
         if (Path(config_path).parent / path).resolve() == Path(model_path).resolve():
-            if set(values) - {'policy_phases', 'descend_residual_scale_m'}:
+            if set(values) - {'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m'}:
                 raise ValueError('unsupported policy control override')
             return {**config, 'control': {**config['control'], **values}}
     return config
