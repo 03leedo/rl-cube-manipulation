@@ -7,7 +7,11 @@ SAC 네트워크 하나로만 행동한다. 시연은 env 내부의 실제 위�
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
+
+from robot.control import Phase
 
 
 def teacher_action(env, obs: np.ndarray, pitch_action: float = -0.8) -> np.ndarray:
@@ -55,11 +59,14 @@ def teacher_action(env, obs: np.ndarray, pitch_action: float = -0.8) -> np.ndarr
 
 
 def fill_replay_buffer(model, env, episodes: int, seed0: int, pitch_action: float = -0.8,
-                       teacher_policy=None, noise_std: float = 0.0, success_only: bool = False) -> dict:
+                       teacher_policy=None, noise_std: float = 0.0, success_only: bool = False,
+                       align_yaw: bool = False) -> dict:
     """시연 회차를 model.replay_buffer에 넣는다. 결과 요약을 돌려준다.
 
     teacher_policy가 있으면 스크립트 대신 그 정책(SB3 모델)의 행동으로 회차를 만든다(자기 모방, 12/18).
     noise_std만큼 행동에 가우스 잡음을 더해 다양하게 하고, success_only면 성공 회차만 버퍼에 넣는다.
+    align_yaw면 접근 단계 손목 행동을 측정한 큐브 변에 맞춘다(시연 데이터만, 12/19: 정책이 잡기 전
+    손목을 안 돌려 비스듬히 잡았고, 맞춰 잡은 회차는 잡은 뒤 성공률 85%였다). 실행 시 규칙이 아니다.
     """
     base = env.unwrapped
     rng = np.random.default_rng(seed0)
@@ -77,6 +84,11 @@ def fill_replay_buffer(model, env, episodes: int, seed0: int, pitch_action: floa
             else:
                 action, _ = teacher_policy.predict(obs, deterministic=True)
                 action = np.clip(action + rng.normal(0.0, noise_std, np.shape(action)), -1.0, 1.0).astype(np.float32)
+                if align_yaw and base.controller.phase == Phase.APPROACH:
+                    ctl = base.controller
+                    st = base._controller_state(base._measured)
+                    need = math.remainder(st.cube_yaw_rad - ctl._arm_normal_yaw(st), math.pi / 2)
+                    action[4] = float(np.clip(need / ctl.config.policy_yaw_scale_rad, -1.0, 1.0))
             next_obs, reward, terminated, truncated, info = env.step(action)
             episode.append((obs, next_obs, action, reward, terminated, truncated))
             obs = next_obs

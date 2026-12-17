@@ -383,7 +383,8 @@ def main(argv=None, env_factory=None) -> Path:
             teacher = _SAC.load(str(self_path), device="cpu")
             summary["self_imitation"] = fill_replay_buffer(
                 model, demo_env, int(training.get("self_imitation_episodes") or 200), seed0=20_000_000 + args.seed,
-                teacher_policy=teacher, noise_std=float(training.get("self_imitation_noise", 0.1)), success_only=True)
+                teacher_policy=teacher, noise_std=float(training.get("self_imitation_noise", 0.1)), success_only=True,
+                align_yaw=bool(training.get("self_imitation_align_yaw", False)))
         demo_env.close()
         print(f"[train] demo → replay buffer {summary}", flush=True)
         (run_dir / "demo_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
