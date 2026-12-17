@@ -84,6 +84,9 @@ class Target:
     roll: float
     opened: bool
     gripper_rad: float
+    # '' = full command. 'partial:<fraction>' or 'hold' when the commanded point was
+    # outside the fixed-pitch reach or the IK workspace box (same rule as the MuJoCo env).
+    fallback: str = ''
 
 
 class Arm:
@@ -172,6 +175,8 @@ class Arm:
             raise ValueError('unsupported controller_tolerance_overrides')
         self.controller = PhaseController({**self.cfg, 'control': {**self.cfg['control'], **overrides}})
         self.held = None
+        self.last_target = None
+        self.reject_streak = 0
         self.offset = vector(self.real['gripper_frame_to_grasp_center'], 3, 'gripper_frame_to_grasp_center')
         self.axis = unit_axis(self.real['wrist_yaw_mapping'])
         self.pitch = _number(self.real['tool_pitch_rad'], 'tool_pitch_rad')
@@ -217,6 +222,8 @@ class Arm:
 
     def reset_held(self):
         self.held = None
+        self.last_target = None
+        self.reject_streak = 0
 
     def height_known(self, cube):
         # 면적 보정이 없으면 잡지 않은 큐브는 작업면에 놓였다고 본다 (#53).
@@ -275,7 +282,30 @@ class Arm:
                                bool(opened), bool(grasped), bool(lifted), bool(opened and supported),
                                bool(supported), bottom_inside(xy, yaw, self.cfg['task']))
 
-    def target(self, command, joints):
+    def solve_target(self, joints, position, command):
+        """One strict IK + workspace check for a grasp-centre point. Raises ValueError."""
+        solution = solve(joints[:5], position, self.pitch,
+                         offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
+                         yaw_period=command.grasp_yaw_period_rad)
+        xyz = tuple(float(v) for v in forward_matrix(solution)[:3, 3])
+        check_workspace(xyz, self.pitch, self.hardware['pose_range_limit'])
+        return xyz, float(solution[4])
+
+    def max_reject_steps(self):
+        """Consecutive unreachable steps tolerated before stopping (sim: 20 ticks = 1 s)."""
+        seconds = float(self.real.get('max_ik_reject_s', 1.0))
+        period = positive(self.control['policy_period_s'], 'policy_period_s')
+        return max(1, int(round(seconds / period)))
+
+    def target(self, command, joints, strict=False):
+        """Grasp-centre command -> wrist target the Jetson IK accepts.
+
+        An unreachable point (fixed tool pitch near full extension, workspace box) no
+        longer ends the trial at once. As in learning/env.py the step from the current
+        grasp centre is shortened (1, 1/2, 1/4, 1/8); if none is reachable the last
+        accepted wrist pose is held with the new gripper command. Only a streak longer
+        than real.max_ik_reject_s (default 1 s, the sim's ik_valid limit) stops the trial.
+        """
         position = np.asarray(command.target_position_m, float)
         correction = self.real.get('place_correction_xy_m')
         if correction and command.phase in (Phase.TRANSPORT, Phase.LOWER_RELEASE):
@@ -283,13 +313,35 @@ class Arm:
             # command is in that shifted frame: undo it for the real grasp centre.
             # Without this the arm drifts backwards by the correction every step.
             position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
-        solution = solve(joints[:5], position, self.pitch,
-                         offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
-                         yaw_period=command.grasp_yaw_period_rad)
-        xyz = tuple(forward_matrix(solution)[:3, 3])
-        check_workspace(xyz, self.pitch, self.hardware['pose_range_limit'])
-        return Target(xyz, self.pitch, float(solution[4]), command.gripper_open,
-                      self.grip_angle(command.gripper_open))
+        grip = self.grip_angle(command.gripper_open)
+        if strict:
+            xyz, roll = self.solve_target(joints, position, command)
+            return Target(xyz, self.pitch, roll, command.gripper_open, grip)
+        q = np.asarray(joints[:5], float)
+        frame = forward_matrix(q)
+        here = frame[:3, 3] + frame[:3, :3] @ self.offset
+        error = None
+        for fraction in (1.0, 0.5, 0.25, 0.125):
+            try:
+                xyz, roll = self.solve_target(joints, here + fraction * (position - here), command)
+            except ValueError as exc:
+                error = error or exc
+                continue
+            self.reject_streak = 0
+            tag = '' if fraction == 1.0 else f'partial:{fraction:g}'
+            self.last_target = Target(xyz, self.pitch, roll, command.gripper_open, grip, tag)
+            return self.last_target
+        self.reject_streak = getattr(self, 'reject_streak', 0) + 1
+        if self.reject_streak > self.max_reject_steps():
+            raise ValueError(f'IK rejected {self.reject_streak} steps in a row: {error}')
+        last = getattr(self, 'last_target', None)
+        if last is None:
+            # Nothing accepted yet this trial: hold the measured wrist pose.
+            xyz = tuple(float(v) for v in frame[:3, 3])
+            pitch = float(np.sum(q[1:4]))
+            check_workspace(xyz, pitch, self.hardware['pose_range_limit'])
+            last = Target(xyz, pitch, float(q[4]), command.gripper_open, grip)
+        return Target(last.frame_xyz, last.pitch, last.roll, command.gripper_open, grip, 'hold')
 
 
 def policy_config(config, config_path, model_path):

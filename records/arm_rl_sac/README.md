@@ -43,4 +43,4 @@ python -m records.arm_benchmark --sac-run policies/arm_rl_sac --holdout-start 50
 
 ## 실물 적용 범위
 
-MuJoCo 전용이다. 집게에 가려진 큐브의 관측 누락이나 지연은 시험하지 않았다. 실물 G15 실행기의 관측·행동 규격, 모터 명령과 안전 설정을 변경하지 않았다. 기존 실물 준비 검사 `tests/test_preflight.py::test_preflight_reads_only_and_solves_first_policy_goal`의 첫 목표 역기구학 실패는 남아 있다.
+MuJoCo 전용이다. 집게에 가려진 큐브의 관측 누락이나 지연은 시험하지 않았다. 실물 G15 실행기의 관측·행동 규격, 모터 명령과 안전 설정을 변경하지 않았다. 실물 준비 검사 `tests/test_preflight.py::test_preflight_reads_only_and_solves_first_policy_goal`의 첫 목표 역기구학 실패는 준비 목표 재계산으로 해결했다.

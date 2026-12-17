@@ -54,6 +54,8 @@ def check_start(node, trial, ros):
         raise ValueError(f'preflight: no continuous 2 s of live inputs ({last_error})')
 
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
+    # Same ready goal as the real start: re-solved at the policy pitch if needed.
+    trial.align_ready(q, from_current=getattr(trial.args, 'from_current', False))
     path = ready.plan(trial.arm, q, fk, trial.period,
                       open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
     if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
@@ -65,7 +67,8 @@ def check_start(node, trial, ros):
     command, _ = controller.update(state, trial.predict(controller, state), 0.)
     if command.done:
         raise ValueError(f'preflight: {command.reason}')
-    first = trial.arm.target(command, goal)
+    # Strict: the first target must be reachable, not a held or shortened fallback.
+    first = trial.arm.target(command, goal, strict=True)
     return dict(model=str(trial.args.model), ready_points=len(path), gripper_rad=float(q[5]),
                 cube_xy_m=[cube['x_m'], cube['y_m']], max_cube_rx_ms=round(max_rx * 1000, 1),
                 max_cube_age_ms=round(max_age * 1000, 1), first_wrist_xyz_m=first.frame_xyz,

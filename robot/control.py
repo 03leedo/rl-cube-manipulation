@@ -496,7 +496,8 @@ def main():
     if args.from_current:
         if args.mode != 'policy' or args.ready_pose:
             parser.error('--from-current requires --mode policy without --ready-pose')
-        args.prepare_first = True
+        # --check-start only computes the same from-current goal; it never moves.
+        args.prepare_first = not args.check_start
     if args.check_start and (args.mode != 'policy' or args.prepare_first):
         parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':

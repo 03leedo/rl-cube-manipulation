@@ -8,7 +8,7 @@ import time
 
 import numpy as np
 
-from robot.adapter import Arm, JOINTS, cube_packet, load_policy, policy_config, positive, read_yaml, vector
+from robot.adapter import Arm, JOINTS, cube_packet, forward_matrix, load_policy, policy_config, positive, read_yaml, vector
 from robot.control import Phase
 from robot import ready
 
@@ -200,8 +200,10 @@ class Trial:
             timeout = .30  # Preview only. Real control always requires a configured timeout.
         self.timeout = positive(timeout, 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
-        if self.preparing and getattr(self.args, 'from_current', False):
-            self.align_from_current(joints)
+        if self.preparing and self.args.mode == 'policy':
+            # A ready pose whose first SAC target the IK refuses would stop the run on
+            # its first step: re-solve it at the policy pitch (always with --from-current).
+            self.align_ready(joints, from_current=getattr(self.args, 'from_current', False))
         if self.preparing:
             self.arrival_time = None
             self.path = ready.plan(self.arm, joints, fk, self.period,
@@ -250,35 +252,18 @@ class Trial:
     def align_from_current(self, joints):
         """Use the current wrist position, re-solved at the policy's fixed tool pitch,
         as this trial's ready goal: only the wrist turns into the policy posture."""
-        from robot.adapter import forward_matrix, solve
-        q = self.arm.feedback(joints)
-        xyz = forward_matrix(q[:5])[:3, 3].copy()
-        xyz[2] = max(xyz[2], float(self.arm.cfg['control']['approach_height_m']))
-        last = None
-        for shrink in (1.0, 1.1, 1.2, 1.3, 1.45, 1.6, 1.75, 1.9, .94, .88):
-            goal = xyz.copy()
-            goal[:2] *= shrink
-            try:
-                angles = solve(q[:5], goal, self.arm.pitch, roll=float(q[4]))
-                target = np.r_[np.rint(angles / self.arm.encoder_tick) * self.arm.encoder_tick, q[5]]
-                ready.check_pose(self.arm, target)
-                # The driver refuses outward shoulder motion below -100 deg.
-                if target[1] < min(q[1], -1.74533):
-                    raise ValueError('shoulder would move outward in recovery range')
-                # The policy's first target is the grasp centre at approach height:
-                # it must be solvable with the real tool calibration.
-                frame = forward_matrix(target[:5])
-                centre = frame[:3, 3] + frame[:3, :3] @ self.arm.offset
-                centre[2] = float(self.arm.cfg['control']['approach_height_m'])
-                solve(target[:5], centre, self.arm.pitch, offset=self.arm.offset, axis=self.arm.axis,
-                      yaw=float(self.arm.real.get('self_align_heading_rad', math.pi / 2)), yaw_period=math.pi)
-                break
-            except ValueError as error:
-                last = error
-        else:
-            raise ValueError(f'from-current: no policy posture near current wrist ({last})')
-        self.arm.real['ready_joint_positions_rad'] = target.tolist()
-        self.report('from_current_goal', joints=target.tolist(), frame_xyz=goal.tolist())
+        self.align_ready(joints, from_current=True)
+
+    def align_ready(self, joints, from_current=False):
+        try:
+            target = ready.align_for_policy(self.arm, joints, from_current=from_current)
+        except ValueError as error:
+            prefix = 'from-current' if from_current else 'ready'
+            raise ValueError(f'{prefix}: {error}') from error
+        if target is not None:
+            self.report('from_current_goal' if from_current else 'ready_goal_realigned',
+                        joints=target.tolist(),
+                        frame_xyz=forward_matrix(target[:5])[:3, 3].tolist())
 
     def check_policy_start(self, fk, joints, cube):
         controller = self.arm.controller

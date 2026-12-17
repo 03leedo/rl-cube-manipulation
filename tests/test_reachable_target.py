@@ -1,0 +1,99 @@
+"""Real-arm targets outside the fixed-pitch reach are shortened or held, as in the sim env."""
+import math
+
+import numpy as np
+import pytest
+
+from robot.adapter import Arm, read_yaml
+from robot.control import ControlCommand, Phase
+from robot import ready
+from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
+from tests.fake_arm import ROOT
+
+
+@pytest.fixture
+def arm():
+    cfg = read_yaml(ROOT / 'config.yaml')
+    arm = Arm(cfg)
+    arm.configure_policy()
+    arm.reset_held()
+    return arm
+
+
+def reachable_q(arm):
+    """A pose over the start area at the policy pitch."""
+    from robot.adapter import solve
+    seed = np.array([0., .3, .3, -.04, 1.5])
+    q = solve(seed, np.array([.33, 0., .06]), arm.pitch, offset=arm.offset, axis=arm.axis,
+              yaw=arm.real['self_align_heading_rad'], yaw_period=math.pi)
+    return np.r_[q, arm.grip_angle(False)]
+
+
+def command(xyz, opened=False):
+    return ControlCommand(tuple(xyz), 1.358, opened, Phase.TRANSPORT, grasp_yaw_period_rad=math.pi)
+
+
+def centre(arm, q):
+    frame = forward_matrix(q[:5])
+    return frame[:3, 3] + frame[:3, :3] @ arm.offset
+
+
+def test_reachable_target_is_unchanged(arm):
+    q = reachable_q(arm)
+    goal = centre(arm, q) + [.004, 0, 0]
+    assert arm.target(command(goal), q) == arm.target(command(goal), q, strict=True)
+    assert arm.target(command(goal), q).fallback == ''
+
+
+def test_overshoot_beyond_reach_is_shortened_not_rejected(arm):
+    q = reachable_q(arm)
+    here = centre(arm, q)
+    far = here + [.12, 0, 0]          # x ~ 0.45: outside the arm's reach at pitch 0.56
+    with pytest.raises(ValueError):
+        arm.target(command(far), q, strict=True)
+    target = arm.target(command(far), q)
+    assert target.fallback.startswith('partial:')
+    assert target.frame_xyz[0] > forward_matrix(q[:5])[0, 3]
+
+
+def refuse_all(arm, monkeypatch):
+    def refuse(*_):
+        raise ValueError('IK target unreachable at requested pitch, roll and joint limits')
+    monkeypatch.setattr(arm, 'solve_target', refuse)
+
+
+def test_unreachable_holds_then_stops_after_one_second(arm, monkeypatch):
+    q = reachable_q(arm)
+    ok = arm.target(command(centre(arm, q)), q)
+    impossible = command(centre(arm, q))
+    refuse_all(arm, monkeypatch)
+    limit = arm.max_reject_steps()
+    assert limit == 20                      # 1 s at 0.05 s, the sim env's ik_valid limit
+    for _ in range(limit):
+        held = arm.target(impossible, q)
+        assert held.fallback == 'hold' and held.frame_xyz == ok.frame_xyz
+    with pytest.raises(ValueError, match='IK rejected'):
+        arm.target(impossible, q)
+    # A reachable command resets the streak.
+    monkeypatch.undo()
+    assert arm.target(command(centre(arm, q)), q).fallback == ''
+
+
+def test_held_pose_still_applies_new_gripper_command(arm, monkeypatch):
+    q = reachable_q(arm)
+    arm.target(command(centre(arm, q), opened=False), q)
+    refuse_all(arm, monkeypatch)
+    held = arm.target(command(centre(arm, q), opened=True), q)
+    assert held.fallback == 'hold' and held.opened and held.gripper_rad == arm.grip_angle(True)
+
+
+def test_folded_ready_pose_is_realigned_for_the_policy_pitch(arm):
+    folded = arm.ready_goal()
+    with pytest.raises(ValueError):
+        ready.policy_start_solvable(arm, folded)
+    goal = ready.align_for_policy(arm, folded)
+    assert goal is not None
+    ready.policy_start_solvable(arm, goal)
+    assert np.allclose(arm.ready_goal(), goal)
+    # A pose that already works is kept as configured.
+    assert ready.align_for_policy(arm, goal) is None
