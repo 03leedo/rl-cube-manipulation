@@ -156,6 +156,10 @@ class RewardConfig:
     # 12/18 실패 영상 1~2번: 큐브 위 5.7 cm에서 10초간 멈춰 있었다(멈춰도 벌점이 거의 없고 실패 벌점은 10초 뒤).
     # 정책이 움직이는 매 틱 -w. 기본 0(끔).
     time_weight: float = 0.0
+    # 12/19 진단: 닫기 명령 순간 jaw와 큐브 변이 20도 넘게 어긋나면 성공률 33~44%(10도 미만 91%).
+    # 정책이 잡기 전 손목을 거의 안 돌렸다(오프셋 ±10도, 필요 회전 최대 45도). 닫기 명령 틱에
+    # 어긋난 각(90도 주기) / 45도 × -w. 보상만이고 제어 규칙은 아니다. 기본 0(끔).
+    grasp_align_weight: float = 0.0
     # full 모드(#73) 12/17 영상 확인:
     # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
     #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
@@ -208,6 +212,7 @@ class RewardConfig:
             release_drop_weight=float(reward.get("release_drop_weight") or 0.0),
             drag_free_inside_goal=bool(reward.get("drag_free_inside_goal", False)),
             time_weight=float(reward.get("time_weight") or 0.0),
+            grasp_align_weight=float(reward.get("grasp_align_weight") or 0.0),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
             drag_weight=float(reward.get("drag_weight") or 0.0),
             jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
@@ -231,6 +236,7 @@ class RewardStep:
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
     released_outside: bool = False       # full 모드: 이 틱에 목표 밖에서 놓았다 (#73)
     release_drop_m: float = 0.0          # full 모드: 들고 있다 열기 시작한 틱의 큐브 밑면 높이 (#73)
+    close_misalign_rad: float = 0.0      # full 모드: 닫기 명령 틱의 jaw-큐브 변 어긋난 각 (90도 주기, 절댓값)
     dragging: bool = False               # full 모드: 운반 중 큐브를 바닥에 끌고 있다 (#73)
     jaw_hit: bool = False                # full 모드: 닫기 전 열린 집게가 큐브에 닿았다 (#73)
     cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
@@ -277,6 +283,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
                            + config.grasp_slip_weight * float(step.grasp_slip_m)),
         "grasp_pitch": float(pitch),
         "time": -config.time_weight * float(step.policy_active),
+        "grasp_align": -config.grasp_align_weight * float(step.close_misalign_rad) / (np.pi / 4),
     }
     return float(sum(terms.values())), terms
 
@@ -1231,7 +1238,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit", "time")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit", "time", "grasp_align")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1383,6 +1390,8 @@ class PickPlaceEnv(gym.Env):
                 step.dragging = True
             if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
                 step.jaw_hit = True
+            if phase == Phase.CLOSE and phase_before == Phase.APPROACH:
+                step.close_misalign_rad = abs(float(wrap_angle(m["pose"].yaw - m["jaw_yaw"], 0.5 * np.pi)))
             if phase == Phase.LOWER_RELEASE and phase_before in (Phase.LIFT, Phase.TRANSPORT):
                 step.release_drop_m = max(0.0, float(self._tracker.bottom_height(m["pose"])))
             if phase == Phase.HOLD and phase_before != Phase.HOLD:

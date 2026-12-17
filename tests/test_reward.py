@@ -166,3 +166,11 @@ def test_time_penalty_only_when_on_and_policy_active():
     on = dataclasses.replace(RewardConfig(), time_weight=0.02)
     assert compute_reward(step(), on)[1]["time"] == -0.02
     assert compute_reward(step(policy_active=False), on)[1]["time"] == 0.0
+
+
+def test_grasp_align_penalty_scales_with_misalignment():
+    import dataclasses, math
+    st = dataclasses.replace(step(), close_misalign_rad=math.pi / 8)
+    assert compute_reward(st, RewardConfig())[1]["grasp_align"] == 0.0
+    on = dataclasses.replace(RewardConfig(), grasp_align_weight=2.0)
+    assert abs(compute_reward(st, on)[1]["grasp_align"] + 1.0) < 1e-9
