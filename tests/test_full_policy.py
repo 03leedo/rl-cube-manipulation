@@ -127,3 +127,18 @@ def test_full_env_ik_uses_policy_pitch():
         assert float(env.robot.qpos()[1:4].sum()) == pytest.approx(hi, abs=0.05)
     finally:
         env.close()
+
+
+def test_full_env_start_pitch_is_randomized():
+    cfg = _config()
+    cfg["model"]["initial_grasp_center_range"] = {"x_m": [0.22, 0.26], "y_m": [-0.05, 0.05], "z_m": [0.07, 0.08],
+                                                  "pitch_rad": [0.4, 1.2]}
+    env = PickPlaceEnv(config=cfg)
+    try:
+        pitches = []
+        for seed in range(6):
+            env.reset(seed=seed)
+            pitches.append(float(env.robot.qpos()[1:4].sum()))
+        assert max(pitches) - min(pitches) > 0.2
+    finally:
+        env.close()

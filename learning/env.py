@@ -926,6 +926,8 @@ class PickPlaceEnv(gym.Env):
         # (0.229, 0, 0.034)에서 시작해 이런 큰 접근 오차를 본 적이 없다. {x_m, y_m, z_m: [하한, 상한]}
         start = cfg["model"].get("initial_grasp_center_range")
         self.initial_center_range = None if start is None else {k: tuple(float(v) for v in start[k]) for k in ("x_m", "y_m", "z_m")}
+        # 실물 시작 자세는 손목 기울기도 회차마다 다르다(12/17). pitch_rad가 있으면 시작 기울기도 뽑는다 (#73).
+        self.initial_pitch_range = None if start is None or "pitch_rad" not in start else tuple(float(v) for v in start["pitch_rad"])
         self._lag = np.zeros(3)
         self._lag_eef = None
         # 실물 self_align_grasp (12/16)를 시뮬에도 (없으면 끔). 방향은 control.grasp_axis_yaw_rad.
@@ -1090,7 +1092,8 @@ class PickPlaceEnv(gym.Env):
             r = self.initial_center_range
             goal = np.array([self.np_random.uniform(*r["x_m"]), self.np_random.uniform(*r["y_m"]),
                              self.np_random.uniform(*r["z_m"])])
-            self._start_from(goal)
+            pitch = None if self.initial_pitch_range is None else float(self.np_random.uniform(*self.initial_pitch_range))
+            self._start_from(goal, pitch)
         if self.vision is not None or self.command_delay_range is not None or self.command_lowpass_range is not None:
             # 시작 자세 추출 뒤 별도 RNG → 같은 seed면 배치·노이즈·마찰·시작 자세는 이 설정과 무관하게 같다.
             self._vision_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
@@ -1153,7 +1156,7 @@ class PickPlaceEnv(gym.Env):
         self._emit_tick()
         return self._observation(), self._info()
 
-    def _start_from(self, centre: np.ndarray) -> bool:
+    def _start_from(self, centre: np.ndarray, pitch: float | None = None) -> bool:
         """잡는 중심이 centre에 오도록 팔 4축을 IK로 맞춘다(roll·그리퍼는 초기값). 못 풀면 초기 자세 유지."""
         mj = self._mj
         pose = self.initial_qpos.copy()
@@ -1161,7 +1164,7 @@ class PickPlaceEnv(gym.Env):
             self.robot.set_pose(pose)
             mj.mj_forward(self.model, self.data)
             offset = self._grasp_center() - self.robot.grip_position()
-            result = self.robot.solve_ik(centre - offset, float(pose[ROLL]), seed=pose[:4])
+            result = self.robot.solve_ik(centre - offset, float(pose[ROLL]), seed=pose[:4], joint_pitch=pitch)
             if not result.ok:
                 self.robot.set_pose(self.initial_qpos)
                 mj.mj_forward(self.model, self.data)
@@ -1274,6 +1277,10 @@ class PickPlaceEnv(gym.Env):
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
+        if self.full_policy and phase_before == Phase.CLOSE and phase == Phase.CLOSE:
+            # 닫은 채로 큐브에 다가가도 잡을 수 없다. 닫힌 동안 접근 진행 보상을 주면 일찍 닫고
+            # 다가가는 쪽으로 배웠다(7만 5천 Step, 대부분 CLOSE 시간 초과). 열고 다가가야 점수 (#73).
+            step.d_after = step.d_before
         # 정책 단계 하나를 끝내고 다음 단계로 넘어간 틱. 기본(접근·운반)에서는 기존과 같고,
         # 하강도 정책이면 접근→하강, 하강→닫기에서 각각 준다 (#56).
         first = phase != phase_before and phase not in self._bonus_phases

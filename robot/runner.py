@@ -252,6 +252,16 @@ class Trial:
         as this trial's ready goal: only the wrist turns into the policy posture."""
         from robot.adapter import forward_matrix, solve
         q = self.arm.feedback(joints)
+        control = self.arm.controller.config
+        if control.full:
+            # full 정책은 기울기도 스스로 고른다(#73): 시작 자세를 바꾸지 않고 지금 자세에서 바로 시작한다.
+            lo, hi = control.pitch_range_rad
+            pitch = float(sum(q[1:4]))
+            if not lo - 0.3 <= pitch <= hi + 0.3:
+                raise ValueError(f'from-current: wrist pitch {pitch:.2f} far outside policy range')
+            self.arm.real['ready_joint_positions_rad'] = q.tolist()
+            self.report('from_current_goal', joints=q.tolist(), frame_xyz=forward_matrix(q[:5])[:3, 3].tolist())
+            return
         xyz = forward_matrix(q[:5])[:3, 3].copy()
         xyz[2] = max(xyz[2], float(self.arm.cfg['control']['approach_height_m']))
         last = None
