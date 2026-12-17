@@ -376,6 +376,14 @@ def main(argv=None, env_factory=None) -> Path:
         demo_env = (env_factory or make_env)(config, args.variant, None)
         summary = fill_replay_buffer(model, demo_env, demo_episodes, seed0=10_000_000 + args.seed,
                                      pitch_action=float(training.get("demo_pitch_action", -0.8)))
+        self_path = training.get("self_imitation_policy")
+        if self_path:
+            # 자기 모방(12/18): 지금까지 가장 좋은 정책의 성공 회차를 버퍼에 더 넣는다(스크립트 시연보다 좋은 데이터).
+            from stable_baselines3 import SAC as _SAC
+            teacher = _SAC.load(str(self_path), device="cpu")
+            summary["self_imitation"] = fill_replay_buffer(
+                model, demo_env, int(training.get("self_imitation_episodes") or 200), seed0=20_000_000 + args.seed,
+                teacher_policy=teacher, noise_std=float(training.get("self_imitation_noise", 0.1)), success_only=True)
         demo_env.close()
         print(f"[train] demo → replay buffer {summary}", flush=True)
         (run_dir / "demo_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

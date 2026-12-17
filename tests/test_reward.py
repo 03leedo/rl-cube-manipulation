@@ -158,3 +158,11 @@ def test_release_drop_penalty_scales_with_height():
     assert compute_reward(st, RewardConfig())[1]["release"] == 0.0
     on = dataclasses.replace(RewardConfig(), release_drop_weight=2.0)
     assert abs(compute_reward(st, on)[1]["release"] + 3.0) < 1e-9
+
+
+def test_time_penalty_only_when_on_and_policy_active():
+    import dataclasses
+    assert compute_reward(step(), RewardConfig())[1]["time"] == 0.0
+    on = dataclasses.replace(RewardConfig(), time_weight=0.02)
+    assert compute_reward(step(), on)[1]["time"] == -0.02
+    assert compute_reward(step(policy_active=False), on)[1]["time"] == 0.0

@@ -153,6 +153,9 @@ class RewardConfig:
     # 12/18 사용자 제안: 큐브 밑면이 틱 앞뒤 모두 목표 사각형 안이면 바닥에 닿은 채 움직여도 끌기 벌점 없음.
     # 쥔 채 내려놓은 뒤 목표 안에서 미세 조정하는 것까지 벌하던 것(놓는 높이 벌점과 충돌)을 푼다.
     drag_free_inside_goal: bool = False
+    # 12/18 실패 영상 1~2번: 큐브 위 5.7 cm에서 10초간 멈춰 있었다(멈춰도 벌점이 거의 없고 실패 벌점은 10초 뒤).
+    # 정책이 움직이는 매 틱 -w. 기본 0(끔).
+    time_weight: float = 0.0
     # full 모드(#73) 12/17 영상 확인:
     # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
     #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
@@ -204,6 +207,7 @@ class RewardConfig:
             release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
             release_drop_weight=float(reward.get("release_drop_weight") or 0.0),
             drag_free_inside_goal=bool(reward.get("drag_free_inside_goal", False)),
+            time_weight=float(reward.get("time_weight") or 0.0),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
             drag_weight=float(reward.get("drag_weight") or 0.0),
             jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
@@ -272,6 +276,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
                            + config.close_turn_weight * float(step.close_turn_rad)
                            + config.grasp_slip_weight * float(step.grasp_slip_m)),
         "grasp_pitch": float(pitch),
+        "time": -config.time_weight * float(step.policy_active),
     }
     return float(sum(terms.values())), terms
 
@@ -1226,7 +1231,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit", "time")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
