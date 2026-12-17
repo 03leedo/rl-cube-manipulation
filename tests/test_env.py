@@ -1,4 +1,5 @@
 """PickPlaceEnv의 API·배치 재현·시간·보상 계약 검사 (practice.md 11.1, 10.2, 10.5, 12.2)."""
+import copy
 
 import numpy as np
 import pytest
@@ -442,3 +443,77 @@ def test_widened_policy_keeps_old_actions_and_values():
         q_new = new.critic(torch.as_tensor(obs[None]), act)
     for a, b in zip(q_old, q_new):
         assert a.item() == pytest.approx(b.item(), abs=1e-5)
+
+
+# --- 실물 비전 시간 특성·명령 지연 (12/16 실물 로그) ------------------------------------------
+
+def _vision_env(vision=None, delay=None):
+    cfg = copy.deepcopy(load_config("config.yaml"))
+    if vision is not None:
+        cfg["training"]["vision"] = vision
+    if delay is not None:
+        cfg["model"].setdefault("real_servo", {})["command_delay_ticks"] = delay
+    return PickPlaceEnv(config=cfg)
+
+
+def _true_and_seen(env, ticks):
+    out = []
+    for _ in range(ticks):
+        env._measured = env._measure()
+        out.append((float(env.data.time), env._measured["pose"].center[:2].copy(), env._measured["seen_cube"][0][:2].copy()))
+        env.data.time += 0.05
+        env.data.qpos[env.cube_qpos] += 0.001           # 큐브를 틱마다 1 mm씩 민다
+        env._mj.mj_forward(env.model, env.data)
+    return out
+
+
+def test_vision_latency_delivers_old_frames_and_keeps_placement():
+    plain, late = _vision_env(), _vision_env({"frame_period_s": 0.05, "latency_s": [0.1, 0.1]})
+    try:
+        o1, _ = plain.reset(seed=3)
+        o2, _ = late.reset(seed=3)
+        np.testing.assert_allclose(o1, o2)                     # 첫 관측은 바로 받는다, 배치는 같다
+        rows = _true_and_seen(late, 12)
+        lag = [r[1][0] - r[2][0] for r in rows[6:]]
+        assert all(0.0015 < d < 0.0035 for d in lag), lag     # 0.1~0.15 s 전 위치 = 2~3 mm 뒤
+    finally:
+        plain.close(); late.close()
+
+
+def test_vision_dropout_and_gripper_cover_hold_last_frame():
+    always = {"frame_period_s": 0.05, "latency_s": [0.0, 0.0], "dropout_prob": [0.0, 0.0],
+              "occlusion": {"probability": 1.0, "radius_m": 1.0, "height_m": [1.0, 1.0]}}
+    env = _vision_env(always)
+    try:
+        env.reset(seed=3)
+        rows = _true_and_seen(env, 6)
+        first = rows[0][2]
+        for _, true, seen in rows[1:]:
+            np.testing.assert_allclose(seen, first)            # 계속 가려서 첫 관측 유지
+            assert abs(true[0] - seen[0]) > 0.0
+    finally:
+        env.close()
+    with pytest.raises(ConfigError):
+        _vision_env({"frame_period_s": 0.05, "bogus": 1})
+    with pytest.raises(ConfigError):
+        _vision_env({"frame_period_s": 0.0})
+
+
+def test_command_delay_sends_old_joint_targets():
+    fast, slow = _vision_env(delay=[0, 0]), _vision_env(delay=[3, 3])
+    try:
+        for e in (fast, slow):
+            e.reset(seed=4)
+        assert slow.command_delay == 3
+        a = np.array([1.0, 1.0], np.float32)
+        moved = []
+        for e in (fast, slow):
+            start = e._measured["eef"].copy()
+            for _ in range(3):
+                e.step(a)
+            moved.append(float(np.linalg.norm(e._measured["eef"][:2] - start[:2])))
+        assert moved[1] < 0.3 * moved[0], moved                # 3틱 동안 서보에는 옛 목표만 갔다
+        with pytest.raises(ConfigError):
+            _vision_env(delay=[3, 1])
+    finally:
+        fast.close(); slow.close()

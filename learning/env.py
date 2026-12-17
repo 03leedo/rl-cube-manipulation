@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import copy
+from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -745,6 +746,47 @@ class ObservationNoise:
         return any(v > 0.0 for v in (self.cube_xy_bias_std_m, self.cube_xy_std_m, self.cube_yaw_std_rad))
 
 
+@dataclass(frozen=True)
+class VisionTiming:
+    """실물 탑뷰 비전의 시간 특성 (12/16 실물 로그, records/real_env_stats.py).
+
+    - frame_period_s: 촬영 주기 (실측 17 Hz)
+    - latency_s:      촬영→제어 수신 지연 [하한, 상한], 회차마다 뽑음 (실측 처리 55 ms, 수신 나이 중앙 91 ms)
+    - dropout_prob:   프레임마다 검출이 끊기기 시작할 확률 [하한, 상한], 회차마다 뽑음
+                      (실측 unreliable_face 짧은 끊김, 단계 시간의 5~16 %)
+    - dropout_mean_s: 끊김 길이 평균 (지수분포, 실측 중앙 0.06 s)
+    - occlusion:      그리퍼가 위에서 큐브를 가림 {probability, radius_m, height_m: [하한, 상한]}.
+                      회차마다 probability로 켜고 높이를 뽑는다. 잡는 중심이 큐브에서 수평 radius_m 안,
+                      큐브 윗면 + height_m 아래면 그 프레임은 안 들어온다 (실측 하강~운반 내내 가림 8 s 초과)
+    끊기거나 가린 동안은 실물 runner(occlusion_hold_s)처럼 마지막으로 받은 관측을 계속 쓴다.
+    """
+    frame_period_s: float = 0.0
+    latency_s: tuple = (0.0, 0.0)
+    dropout_prob: tuple = (0.0, 0.0)
+    dropout_mean_s: float = 0.0
+    occlusion: dict | None = None
+
+    @classmethod
+    def from_config(cls, config: dict) -> "VisionTiming | None":
+        raw = (config.get("training") or {}).get("vision")
+        if not raw:
+            return None
+        known = {"frame_period_s", "latency_s", "dropout_prob", "dropout_mean_s", "occlusion"}
+        if set(raw) - known:
+            raise ConfigError(f"training.vision에 모르는 키: {sorted(set(raw) - known)}")
+        pair = lambda v: (float(v[0]), float(v[1])) if isinstance(v, (list, tuple)) else (float(v), float(v))
+        vision = cls(frame_period_s=float(raw.get("frame_period_s", 0.0)), latency_s=pair(raw.get("latency_s", 0.0)),
+                     dropout_prob=pair(raw.get("dropout_prob", 0.0)), dropout_mean_s=float(raw.get("dropout_mean_s", 0.0)),
+                     occlusion=dict(raw["occlusion"]) if raw.get("occlusion") else None)
+        if vision.frame_period_s <= 0.0:
+            raise ConfigError("training.vision.frame_period_s는 0보다 커야 한다")
+        if not (0.0 <= vision.latency_s[0] <= vision.latency_s[1]) or not (0.0 <= vision.dropout_prob[0] <= vision.dropout_prob[1] < 1.0):
+            raise ConfigError(f"training.vision 범위가 잘못됐다: {raw}")
+        if vision.occlusion is not None and set(vision.occlusion) - {"probability", "radius_m", "height_m"}:
+            raise ConfigError(f"training.vision.occlusion에 모르는 키: {vision.occlusion}")
+        return vision
+
+
 class PickPlaceEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 20}
 
@@ -764,6 +806,10 @@ class PickPlaceEnv(gym.Env):
         self.observation_noise = ObservationNoise.from_config(cfg)
         self._noise_rng = None
         self._noise_bias = np.zeros(2)
+        self.vision = VisionTiming.from_config(cfg)
+        self._vision_rng = None
+        self._frames: deque = deque()
+        self._seen = None
         self.environment_version = ENVIRONMENT_VERSION
         self.observation_version = cfg["observation"]["version"]
 
@@ -839,6 +885,15 @@ class PickPlaceEnv(gym.Env):
         self.lag_stall = float(lag.get("stall_m", 0.0005))
         self.lag_decay = float(lag.get("decay", 0.8))
         self.tolerance_overrides = dict(servo.get("controller_tolerance_overrides") or {})
+        # 명령 전달 지연 (12/16 실물). 발행한 손목 목표를 실측 FK가 0.1~0.3 s(중앙 0.25 s) 늦게 따라갔다.
+        # 서보 모델만으로는 시뮬 지연이 0.05 s라, 관절 목표를 회차마다 뽑은 틱 수만큼 늦게 보낸다 [하한, 상한].
+        delay = servo.get("command_delay_ticks")
+        self.command_delay_range = None if delay is None else (int(delay[0]), int(delay[1]))
+        if self.command_delay_range is not None and not (0 <= self.command_delay_range[0] <= self.command_delay_range[1]):
+            raise ConfigError(f"model.real_servo.command_delay_ticks: {delay}")
+        self.command_delay = 0
+        self._planned = None
+        self._command_queue: deque = deque()
         if set(self.tolerance_overrides) - {"z_tolerance_m", "xy_tolerance_m"}:
             raise ConfigError(f"model.real_servo.controller_tolerance_overrides: {self.tolerance_overrides}")
         self.servo_kp = None
@@ -891,18 +946,53 @@ class PickPlaceEnv(gym.Env):
         grasped = contacts.fixed_jaw and contacts.moving_jaw and not gripper_open
         bottom = self._tracker.bottom_height(pose)
         status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
-        seen_xyz, seen_yaw = pose.center.copy(), float(pose.yaw)
-        noise = self.observation_noise
-        if noise.enabled:
-            seen_xyz[:2] += self._noise_bias + self._noise_rng.normal(0.0, noise.cube_xy_std_m, 2)
-            seen_yaw = wrap_angle(seen_yaw + float(self._noise_rng.normal(0.0, noise.cube_yaw_std_rad)))
+        eef = self._grasp_center()
+        seen_xyz, seen_yaw = self._seen_cube(pose, eef)
         return {
             "seen_cube": (seen_xyz, seen_yaw),
             "pose": pose, "contacts": contacts, "gripper_angle": angle,
             "gripper_open": bool(gripper_open), "grasped": bool(grasped),
             "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
-            "eef": self._grasp_center(), "jaw_yaw": self.robot.jaw_yaw(), "status": status,
+            "eef": eef, "jaw_yaw": self.robot.jaw_yaw(), "status": status,
         }
+
+    def _noisy_cube(self, pose: CubePose) -> tuple[np.ndarray, float]:
+        seen_xyz, seen_yaw = pose.center.copy(), float(pose.yaw)
+        noise = self.observation_noise
+        if noise.enabled:
+            seen_xyz[:2] += self._noise_bias + self._noise_rng.normal(0.0, noise.cube_xy_std_m, 2)
+            seen_yaw = wrap_angle(seen_yaw + float(self._noise_rng.normal(0.0, noise.cube_yaw_std_rad)))
+        return seen_xyz, seen_yaw
+
+    def _covered(self, pose: CubePose, eef: np.ndarray) -> bool:
+        if self._occlusion_height is None:
+            return False
+        occ = self.vision.occlusion
+        top = float(pose.center[2]) + 0.5 * float(self.config["task"]["cube_size_m"])
+        near = float(np.linalg.norm(np.asarray(eef[:2]) - pose.center[:2])) < float(occ.get("radius_m", 0.03))
+        return near and float(eef[2]) < top + self._occlusion_height
+
+    def _seen_cube(self, pose: CubePose, eef: np.ndarray) -> tuple[np.ndarray, float]:
+        """제어기·정책이 받는 큐브 관측. training.vision이 있으면 촬영 주기·지연·끊김·가림을 거친다."""
+        if self.vision is None:
+            return self._noisy_cube(pose)
+        v, rng, now = self.vision, self._vision_rng, float(self.data.time)
+        if self._seen is None:                       # 준비 완료 뒤 첫 관측을 받고 시작한다 (실물 runner와 같다)
+            self._seen = self._noisy_cube(pose)
+        while self._next_capture <= now + 1e-9:
+            capture = self._next_capture
+            self._next_capture += v.frame_period_s
+            if capture < self._drop_until:
+                continue
+            if self._dropout_p > 0.0 and rng.random() < self._dropout_p:
+                self._drop_until = capture + float(rng.exponential(max(v.dropout_mean_s, 1e-6)))
+                continue
+            if self._covered(pose, eef):
+                continue
+            self._frames.append((capture + self._latency, self._noisy_cube(pose)))
+        while self._frames and self._frames[0][0] <= now + 1e-9:
+            self._seen = self._frames.popleft()[1]
+        return self._seen[0].copy(), self._seen[1]
 
     def _controller_state(self, m: dict) -> ControllerState:
         status = m["status"]
@@ -975,6 +1065,26 @@ class PickPlaceEnv(gym.Env):
             goal = np.array([self.np_random.uniform(*r["x_m"]), self.np_random.uniform(*r["y_m"]),
                              self.np_random.uniform(*r["z_m"])])
             self._start_from(goal)
+        if self.vision is not None or self.command_delay_range is not None:
+            # 시작 자세 추출 뒤 별도 RNG → 같은 seed면 배치·노이즈·마찰·시작 자세는 이 설정과 무관하게 같다.
+            self._vision_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
+        if self.command_delay_range is not None:
+            self.command_delay = int(self._vision_rng.integers(self.command_delay_range[0], self.command_delay_range[1] + 1))
+        self._planned = None
+        self._command_queue = deque()
+        self._seen = None
+        self._frames = deque()
+        if self.vision is not None:
+            v, rng = self.vision, self._vision_rng
+            self._latency = float(rng.uniform(*v.latency_s))
+            self._dropout_p = float(rng.uniform(*v.dropout_prob))
+            self._drop_until = -1.0
+            self._next_capture = float(rng.uniform(0.0, v.frame_period_s))
+            occ = v.occlusion
+            self._occlusion_height = None
+            if occ and rng.random() < float(occ.get("probability", 1.0)):
+                h = occ.get("height_m", 0.04)
+                self._occlusion_height = float(rng.uniform(*h)) if isinstance(h, (list, tuple)) else float(h)
         self._driver_command = self.data.ctrl[self.robot.actuators].copy()
         self._servo_velocity = np.zeros(6)
         self._grasp_sample: float | None = None
@@ -1092,6 +1202,11 @@ class PickPlaceEnv(gym.Env):
         before = self.data.ctrl[self.robot.actuators].copy()
         self._apply_command(command, m)
         target = self.data.ctrl[self.robot.actuators].copy()
+        if self.command_delay > 0:
+            # 계획한 목표는 그대로 이어 가고(IK 시작값), 서보에는 command_delay 틱 전 목표를 보낸다.
+            self._planned = target.copy()
+            self._command_queue.append(target)
+            target = self._command_queue.popleft() if len(self._command_queue) > self.command_delay else before.copy()
         # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
         # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
         if self.joint_speed_limit is None and self.servo_accel is None:
@@ -1198,7 +1313,7 @@ class PickPlaceEnv(gym.Env):
         q = self.robot.qpos()
         # 관절 목표는 직전 목표에서 이어서 만든다. 측정 관절은 중력·관성으로 목표보다 늦게
         # 따라오므로, 측정값에서 IK를 풀면 목표가 틱마다 흔들린다 (#5 운반 중 진동).
-        previous = self.data.ctrl[self.robot.actuators[:4]].copy()
+        previous = (self.data.ctrl[self.robot.actuators[:4]] if self._planned is None else self._planned[:4]).copy()
         offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
         grip = self.robot.grip_position()
         target = np.asarray(command.target_position_m, dtype=np.float64) - offset
