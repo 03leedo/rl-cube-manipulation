@@ -899,6 +899,13 @@ class PickPlaceEnv(gym.Env):
         if self.command_delay_range is not None and not (0 <= self.command_delay_range[0] <= self.command_delay_range[1]):
             raise ConfigError(f"model.real_servo.command_delay_ticks: {delay}")
         self.command_delay = 0
+        # 서보 1차 지연: 관절 목표를 시간상수 τ(회차마다 [하한, 상한]에서 뽑음)로 따라간다. 실물 STS는 P 게인이
+        # 낮아 목표를 천천히 따라간다. 명령이 통째로 늦게 가는 command_delay_ticks보다 실물 발행 목표처럼 매끄럽다.
+        lowpass = servo.get("command_lowpass_s")
+        self.command_lowpass_range = None if lowpass is None else (float(lowpass[0]), float(lowpass[1]))
+        if self.command_lowpass_range is not None and not (0.0 <= self.command_lowpass_range[0] <= self.command_lowpass_range[1]):
+            raise ConfigError(f"model.real_servo.command_lowpass_s: {lowpass}")
+        self.command_lowpass = 0.0
         self._planned = None
         self._command_queue: deque = deque()
         if set(self.tolerance_overrides) - {"z_tolerance_m", "xy_tolerance_m"}:
@@ -1072,11 +1079,13 @@ class PickPlaceEnv(gym.Env):
             goal = np.array([self.np_random.uniform(*r["x_m"]), self.np_random.uniform(*r["y_m"]),
                              self.np_random.uniform(*r["z_m"])])
             self._start_from(goal)
-        if self.vision is not None or self.command_delay_range is not None:
+        if self.vision is not None or self.command_delay_range is not None or self.command_lowpass_range is not None:
             # 시작 자세 추출 뒤 별도 RNG → 같은 seed면 배치·노이즈·마찰·시작 자세는 이 설정과 무관하게 같다.
             self._vision_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
         if self.command_delay_range is not None:
             self.command_delay = int(self._vision_rng.integers(self.command_delay_range[0], self.command_delay_range[1] + 1))
+        if self.command_lowpass_range is not None:
+            self.command_lowpass = float(self._vision_rng.uniform(*self.command_lowpass_range))
         self._planned = None
         self._command_queue = deque()
         self._seen = None
@@ -1214,6 +1223,13 @@ class PickPlaceEnv(gym.Env):
             self._planned = target.copy()
             self._command_queue.append(target)
             target = self._command_queue.popleft() if len(self._command_queue) > self.command_delay else before.copy()
+        if self.command_lowpass > 0.0:
+            if self._planned is None or self.command_delay == 0:
+                self._planned = target.copy()
+            # 팔 5축만 늦춘다. 그리퍼까지 늦추면 천천히 닫히는 각을 "멈춤"으로 보고 덜 쥔 채 들어 올린다.
+            alpha = min(1.0, self.dt / self.command_lowpass)
+            target = target.copy()
+            target[:5] = before[:5] + (target[:5] - before[:5]) * alpha
         # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
         # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
         if self.joint_speed_limit is None and self.servo_accel is None:

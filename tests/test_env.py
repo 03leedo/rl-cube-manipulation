@@ -517,3 +517,26 @@ def test_command_delay_sends_old_joint_targets():
             _vision_env(delay=[3, 1])
     finally:
         fast.close(); slow.close()
+
+
+def test_command_lowpass_slows_arm_but_not_gripper():
+    fast, slow = _vision_env(), _vision_env()
+    slow.config["model"].setdefault("real_servo", {})
+    slow.command_lowpass_range = (0.3, 0.3)
+    try:
+        fast.reset(seed=4); slow.reset(seed=4)
+        assert slow.command_lowpass == pytest.approx(0.3)
+        a = np.array([1.0, 1.0], np.float32)
+        moved = []
+        for e in (fast, slow):
+            start = e._measured["eef"].copy()
+            for _ in range(4):
+                e.step(a)
+            moved.append(float(np.linalg.norm(e._measured["eef"][:2] - start[:2])))
+        assert moved[1] < 0.8 * moved[0], moved
+    finally:
+        fast.close(); slow.close()
+    with pytest.raises(ConfigError):
+        cfg = copy.deepcopy(load_config("config.yaml"))
+        cfg["model"].setdefault("real_servo", {})["command_lowpass_s"] = [0.3, 0.1]
+        PickPlaceEnv(config=cfg)
