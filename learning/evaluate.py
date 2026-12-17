@@ -96,6 +96,10 @@ def make_env(config: dict, variant: str, render_mode: str | None = None):
     """실제 MuJoCo 환경. 테스트에서는 env_factory로 가짜 환경을 넣는다."""
     from learning.env import PickPlaceEnv
 
+    if variant == "arm_sac":
+        from learning.arm_sac import FeedbackArmEnv
+
+        return FeedbackArmEnv(config=config, render_mode=render_mode)
     if variant == "arm":
         from learning.arm import ArmEnv
 
@@ -114,7 +118,12 @@ def load_model(path: Path):
         from learning.arm import ArmPolicy
 
         return ArmPolicy.load(path)
-    return load_sac(path)
+    model = load_sac(path)
+    if path.name.endswith(".arm.zip"):
+        from learning.arm_sac import ArmSACPolicy
+
+        return ArmSACPolicy.from_sac(model)
+    return model
 
 
 POLICY_FILES = {"final": "policy_final.zip",   # 학습 마지막 Step
@@ -126,24 +135,38 @@ def load_run(run: str, policy: str = "final") -> tuple[Path, dict]:
     run_dir = resolve_path(run) if Path(run).parts[:1] == ("policies",) else RUNS_DIR / run
     policy_path = run_dir / POLICY_FILES[policy]
     config_path = run_dir / "config_resolved.yaml"
-    direct = policy_path.with_suffix(".npz").exists()
-    if direct:
-        policy_path = policy_path.with_suffix(".npz")
-    elif (run_dir / "policy_best.npz").exists() or (run_dir / "policy_final.npz").exists():
-        raise SystemExit(f"{policy_path.with_suffix('.npz')} 파일이 없다. --policy best 또는 final을 확인한다.")
+    arm_files = [policy_path.with_suffix(ext) for ext in (".npz", ".arm.zip")
+                 if any((run_dir / name).with_suffix(ext).exists() for name in POLICY_FILES.values())]
+    if len(arm_files) > 1 or (arm_files and policy_path.exists()):
+        raise ValueError("ambiguous policy files")
+    if arm_files:
+        policy_path = arm_files[0]
+        if not policy_path.exists():
+            raise SystemExit(f"{policy_path} 파일이 없다. --policy best 또는 final을 확인한다.")
     for path in (policy_path, config_path):
         if not path.exists():
             raise SystemExit(f"[evaluate] {path} 이(가) 없다. 먼저 learning.train으로 {run}을 학습한다.")
-    if direct:
-        from learning.arm import ARM_KEYS, OBS_VERSION, VERSION
+    if arm_files:
+        from learning.arm import ARM_KEYS
 
         config = load_config(config_path, required=ARM_KEYS)
         meta = config.get("effective", {})
-        if (meta.get("variant") != "arm" or meta.get("environment_version") != VERSION
+        if policy_path.suffix == ".npz":
+            from learning.arm import OBS_VERSION, VERSION
+
+            variant, size = "arm", 7
+        else:
+            from learning.arm_sac import FEATURES, OBS_SIZE, OBS_VERSION, VARIANT, VERSION, YAW_LIMIT
+
+            variant, size = VARIANT, OBS_SIZE
+            if (meta.get("sac_features") != FEATURES or meta.get("sac_action_size") != 1
+                    or meta.get("yaw_limit_rad") != YAW_LIMIT or meta.get("algorithm") != "SAC"):
+                raise ValueError("incompatible grasp SAC config")
+        if (meta.get("variant") != variant or meta.get("environment_version") != VERSION
                 or meta.get("observation_version") != OBS_VERSION
-                or config.get("observation") != {"version": OBS_VERSION, "size": 7}
+                or config.get("observation") != {"version": OBS_VERSION, "size": size}
                 or config["control"].get("action_size") != 6
-                or meta.get("observation_size") != 7 or meta.get("action_size") != 6):
+                or meta.get("observation_size") != size or meta.get("action_size") != 6):
             raise ValueError("incompatible arm run config")
     else:
         config = load_config(config_path)

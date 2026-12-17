@@ -4,13 +4,14 @@
 
 ## 로봇팔 전체 동작을 강화학습으로 제어하는 실험
 
-`codex/arm-rl-retrain`의 [시뮬레이션 정책](policies/arm_rl_yaw/policy_best.npz)은 0.05초마다 XYZ 이동량, 손목 기울기와 집게 방향, 집게 개폐를 결정한다. 8단계 제어기를 거치지 않는다. [학습 방법과 비교 기록](records/arm_rl/README.md)에 재학습 명령, 실패 사례, 실물 적용 한계를 정리했다.
+`codex/arm-rl-retrain`의 [기본 정책](records/arm_rl/README.md)은 0.05초마다 XYZ 이동량, 손목 기울기와 집게 방향, 집게 개폐를 결정한다. [집기 방향을 SAC로 보정하는 모델](policies/arm_rl_sac/policy_final.arm.zip)은 이 정책을 고정하고 집기 직전과 닫기 시작 시점에만 현재 큐브 관측으로 집게 방향을 조정한다. 두 모델 모두 MuJoCo 전용이며 8단계 제어기를 거치지 않는다.
 
 ```bash
+python -m learning.evaluate --mode evaluate --run policies/arm_rl_sac --seeds 0 1 2 3 4 5 6 7 8 9 --output runs/arm_sac_replay
 python -m learning.evaluate --mode evaluate --run policies/arm_rl_yaw --policy best --seeds 0 1 2 3 4 5 6 7 8 9 --output runs/arm_replay
 ```
 
-공식 10개 배치는 모두 성공했다. 별도 100개 배치에서는 기존 정책이 95회, 새 정책이 92회 성공했다. 새 모델은 MuJoCo 전용이다. 아래 실물 절차는 기존 12차원 관측·2차원 행동 SAC와 8단계 제어기를 사용한다.
+공식 10회는 두 모델 모두 성공했다. 새 배치 100회에서 기본 정책은 94회, SAC 보정 모델은 100회 성공했다. 같은 배치에 관측 오차를 넣으면 각각 94회와 98회였다. [SAC 학습과 비교 기록](records/arm_rl_sac/README.md)에 재현 명령과 실패 사례가 있다. 아래 실물 절차는 기존 12차원 관측·2차원 행동 SAC와 8단계 제어기를 사용한다.
 
 ## 기존 프로젝트와 실물 실행 방식
 
