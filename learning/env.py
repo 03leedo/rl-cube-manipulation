@@ -684,7 +684,8 @@ class SimRobot:
 ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
 
 
-OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14}
+OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14,
+                         "g15_full_v1": 22}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
 
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict, yaw_features=None) -> np.ndarray:
@@ -846,10 +847,18 @@ class PickPlaceEnv(gym.Env):
         self.surface_geoms = {i for i in (name2id(mujoco.mjtObj.mjOBJ_GEOM, n) for n in ("floor", "checker_surface"))
                               if i >= 0}
 
+        self.full_policy = cfg["control"].get("policy_mode", "phases") == "full"
         self.action_size = 3 if float(cfg["control"].get("policy_yaw_scale_rad", 0.0) or 0.0) > 0.0 else 2
+        if self.full_policy:
+            self.action_size = 5
+            obs_cfg = cfg["observation"]
+            if obs_cfg.get("version") != "g15_full_v1" or int(obs_cfg.get("size", 0)) != 22:
+                raise ConfigError("control.policy_mode full은 observation g15_full_v1 (size 22)과 함께 쓴다")
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(self.action_size,), dtype=np.float32)
         size = int(cfg["observation"]["size"])
         low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
+        if self.full_policy:
+            low = -np.ones(size, dtype=np.float32)
         self.observation_space = gym.spaces.Box(low, np.ones(size, dtype=np.float32), dtype=np.float32)
 
         ctrl = cfg["control"]
@@ -1037,6 +1046,7 @@ class PickPlaceEnv(gym.Env):
             supported=bool(status.supported),
             bottom_inside=bool(status.bottom_inside),
             valid=True,
+            gripper_angle_rad=float(m["gripper_angle"]),
             ik_valid=self._ik_reject_streak < self.max_ik_rejects,
         )
 
@@ -1127,6 +1137,7 @@ class PickPlaceEnv(gym.Env):
         self._last_update_time = 0.0
         self._action_changes: list[float] = []
         self._stage_entry = {"APPROACH": 0.0}
+        self._bonus_phases: set = set()      # full 모드: 단계 첫 진입에만 보너스 (열고 닫기 반복으로 못 모으게)
         self._ticks = 0
         self._done = False
         self._termination_reason = ""
@@ -1213,8 +1224,11 @@ class PickPlaceEnv(gym.Env):
             # 종료 관측도 update로 처리한다. 종료 명령이면 물리를 더 진행하지 않는다.
             return self._finish(command.reason, command.success, m, m, previous_action, command)
 
-        destination = np.asarray(self.controller.goal_xy(state), dtype=np.float64)
-        d_before = float(np.linalg.norm(destination - m["eef"][:2]))
+        if self.full_policy:
+            destination = np.asarray(self.controller.goal_xyz(state), dtype=np.float64)
+        else:
+            destination = np.asarray(self.controller.goal_xy(state), dtype=np.float64)
+        d_before = float(np.linalg.norm(destination - m["eef"][:destination.size]))
         before = self.data.ctrl[self.robot.actuators].copy()
         self._apply_command(command, m)
         target = self.data.ctrl[self.robot.actuators].copy()
@@ -1254,14 +1268,26 @@ class PickPlaceEnv(gym.Env):
         applied = np.asarray(command.applied_action_xy, dtype=np.float64)
         if command.policy_used:
             self._action_changes.append(action_change(applied, previous_action))
-        step = RewardStep(d_before, float(np.linalg.norm(destination - after["eef"][:2])), True,
+        step = RewardStep(d_before, float(np.linalg.norm(destination - after["eef"][:destination.size])), True,
                           applied, previous_action, bool(command.policy_used), False, False)
         if not command.policy_used:
             step.d_after = step.d_before     # 진행 보상은 정책 틱에서만 준다
         # 정책 단계 하나를 끝내고 다음 단계로 넘어간 틱. 기본(접근·운반)에서는 기존과 같고,
         # 하강도 정책이면 접근→하강, 하강→닫기에서 각각 준다 (#56).
-        step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
-        if phase_before == Phase.ALIGN_DESCEND and phase == Phase.CLOSE:
+        first = phase != phase_before and phase not in self._bonus_phases
+        if self.full_policy:
+            # 정책이 모든 단계를 정하므로 단계마다 처음 들어갈 때만 보너스. 다시 잡기는 허용하되 보상은 한 번.
+            step.phase_done = first
+            if first:
+                self._bonus_phases.add(phase)
+            if first and phase == Phase.CLOSE:
+                step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
+            if first and phase == Phase.HOLD:
+                goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
+                step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))
+        else:
+            step.phase_done = phase != phase_before and phase_before in self.controller.config.policy_phases
+        if not self.full_policy and phase_before == Phase.ALIGN_DESCEND and phase == Phase.CLOSE:
             # 닫기를 결정한 측정(m)에서 잡는 중심과 실제 큐브 중심(참값)의 수평 거리
             step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
         if phase_before in (Phase.APPROACH, Phase.ALIGN_DESCEND):
@@ -1272,7 +1298,7 @@ class PickPlaceEnv(gym.Env):
                 np.remainder(after["pose"].yaw - m["pose"].yaw + np.pi / 4, np.pi / 2) - np.pi / 4))
         if phase_before in (Phase.LIFT, Phase.TRANSPORT) and phase in (Phase.LIFT, Phase.TRANSPORT):
             step.grasp_slip_m = float(np.linalg.norm((after["pose"].center - after["eef"]) - (m["pose"].center - m["eef"])))
-        if phase_before == Phase.LOWER_RELEASE and phase == Phase.RETREAT:
+        if not self.full_policy and phase_before == Phase.LOWER_RELEASE and phase == Phase.RETREAT:
             goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
             step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))
         reward, terms = compute_reward(step, self.reward_config)
@@ -1285,7 +1311,7 @@ class PickPlaceEnv(gym.Env):
         self._success = bool(success)
         self._termination_reason = reason
         failure = (not success) and reason != "time_limit"
-        d_after = d_before if destination is None else float(np.linalg.norm(destination - m_after["eef"][:2]))
+        d_after = d_before if destination is None else float(np.linalg.norm(destination - m_after["eef"][:destination.size]))
         step = RewardStep(d_before, d_after, destination is not None,
                           np.asarray(command.applied_action_xy, dtype=np.float64), previous_action,
                           bool(command.policy_used), bool(success), failure)
@@ -1381,6 +1407,9 @@ class PickPlaceEnv(gym.Env):
     # ----------------------------------------------------------------------------- 출력
     def _observation(self) -> np.ndarray:
         state = self._controller_state(self._measured)
+        if self.full_policy:
+            return np.asarray(self.controller.full_observation(state, self.config["observation"]["error_scale_m"]),
+                              dtype=np.float32)
         goal = self.controller.goal_xy(state)
         if goal is None:
             goal = state.eef_position_m[:2]

@@ -273,7 +273,8 @@ class Arm:
         z = (self.surface if bottom is None else bottom) + self.cfg['task']['cube_size_m'] / 2
         return ControllerState(tuple(centre), (*xy, z), yaw, heading(rotation, self.axis),
                                bool(opened), bool(grasped), bool(lifted), bool(opened and supported),
-                               bool(supported), bottom_inside(xy, yaw, self.cfg['task']))
+                               bool(supported), bottom_inside(xy, yaw, self.cfg['task']),
+                               gripper_angle_rad=float(q[5]))
 
     def target(self, command, joints):
         position = np.asarray(command.target_position_m, float)
@@ -300,9 +301,12 @@ def policy_config(config, config_path, model_path):
             # 손목 정책(#71)은 행동·관측 크기가 달라 observation과 control을 함께 바꾸고,
             # 실물 손목 고정(real.self_align_grasp)도 정책별로 끌 수 있다.
             control = {k: v for k, v in values.items() if k not in ('observation', 'real')}
-            if set(control) - {'policy_phases', 'descend_residual_scale_m', 'action_size', 'policy_yaw_scale_rad'}:
+            if set(control) - {'policy_phases', 'descend_residual_scale_m', 'action_size', 'policy_yaw_scale_rad',
+                               'policy_mode', 'action_scale_z_m', 'grip_threshold', 'min_height_m', 'max_height_m',
+                               'workspace_x_m', 'workspace_y_m'}:
                 raise ValueError('unsupported policy control override')
-            if set(values.get('real', {})) - {'self_align_grasp'}:
+            # full 정책(#73)은 실물 보정 규칙(처짐 적분 xy_lag_gain, 놓는 위치 보정)도 끈다.
+            if set(values.get('real', {})) - {'self_align_grasp', 'xy_lag_gain', 'place_correction_xy_m'}:
                 raise ValueError('unsupported policy real override')
             if set(values.get('observation', {})) - {'version', 'size'}:
                 raise ValueError('unsupported policy observation override')
@@ -327,7 +331,13 @@ def load_policy(model_path, config_path, config):
     for section in ('task', 'observation', 'control'):
         if snapshot[section] != config[section]:
             raise ValueError(f'policy config mismatch: {section}')
-    build_observation(0, (0, 0), (0, 0), config)
+    full = config['control'].get('policy_mode', 'phases') == 'full'
+    if full:
+        # 규칙 단계 없는 정책 (#73): 관측은 PhaseController.full_observation (시뮬 env와 같은 함수)
+        if config['observation'].get('version') != 'g15_full_v1' or int(config['observation']['size']) != 22:
+            raise ValueError('policy_mode full needs observation g15_full_v1 (size 22)')
+    else:
+        build_observation(0, (0, 0), (0, 0), config)
     size = int(config['observation']['size'])
     actions = int(config['control'].get('action_size', 2))
     model = SAC.load(model_path, device='cpu')
@@ -337,6 +347,10 @@ def load_policy(model_path, config_path, config):
         raise ValueError('unexpected SAC action bounds')
 
     def predict(controller, state):
+        if full:
+            obs = np.asarray(controller.full_observation(state, config['observation']['error_scale_m']), dtype=np.float32)
+            action, _ = model.predict(obs, deterministic=True)
+            return vector(action, actions, 'policy action')
         goal = controller.goal_xy(state)
         error = np.subtract(goal, state.eef_position_m[:2])
         obs = build_observation(controller.phase, error, controller.previous_action_xy, config,
