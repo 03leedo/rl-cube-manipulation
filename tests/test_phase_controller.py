@@ -426,7 +426,8 @@ class PhaseControllerTests(unittest.TestCase):
 
 
 class PolicyWristYawTests(unittest.TestCase):
-    """#71: 세 번째 정책 행동이 접근·하강 중 손목 목표를 바꾸고, 정렬 판정도 그 목표를 따른다."""
+    """#71: 세 번째 정책 행동은 '손목을 돌리지 않은 수평 닫힘축'(팔 방향에 수직) 기준 손목 오프셋.
+    접근 단계에서만 바뀌고, 정렬 판정도 그 목표를 따른다."""
 
     def test_two_actions_unless_yaw_scale_is_set(self):
         self.assertEqual(PhaseController(config()).action_size, 2)
@@ -441,39 +442,47 @@ class PolicyWristYawTests(unittest.TestCase):
                                         'place_height_m': 0.02, 'xy_tolerance_m': 0.003,
                                         'z_tolerance_m': 0.003, 'policy_yaw_scale_rad': 0.5}})
 
-    def test_yaw_action_offsets_wrist_target_and_alignment(self):
+    def test_zero_yaw_action_keeps_jaws_normal_to_arm_for_any_cube_yaw(self):
+        controller = PhaseController(config(policy_yaw_scale_rad=0.6, grasp_axis_yaw_rad=math.pi / 2))
+        for cube_yaw in (0.0, 0.3, 0.7):
+            command, _ = controller.update(state(cube_yaw_rad=cube_yaw), (0.0, 0.0, 0.0), 0.05)
+            self.assertAlmostEqual(command.grasp_yaw_rad, math.pi / 2)      # 큐브 (0.30, 0) → 팔 방향 0
+        controller = PhaseController(config(policy_yaw_scale_rad=0.6, grasp_axis_yaw_rad=math.pi / 2))
+        command, _ = controller.update(state(cube_position_m=(0.30, 0.06, 0.0125)), (0.0, 0.0, 0.0), 0.05)
+        self.assertAlmostEqual(command.grasp_yaw_rad, math.atan2(0.06, 0.30) + math.pi / 2)
+
+    def test_yaw_action_offsets_target_and_alignment_then_freezes_in_descent(self):
         scale = math.pi / 4
-        controller = PhaseController(config(policy_yaw_scale_rad=scale))
-        command, _ = controller.update(state(), (0.0, 0.0, 0.0), 0.05)
-        self.assertAlmostEqual(command.grasp_yaw_rad, 0.0)
-        command, _ = controller.update(state(), (0.0, 0.0, 0.5), 0.05)
-        self.assertAlmostEqual(command.grasp_yaw_rad, 0.5 * scale)
+        controller = PhaseController(config(policy_yaw_scale_rad=scale, grasp_axis_yaw_rad=math.pi / 2))
+        base = math.pi / 2
+        command, _ = controller.update(state(gripper_yaw_rad=base), (0.0, 0.0, 0.5), 0.05)
+        self.assertAlmostEqual(command.grasp_yaw_rad, base + 0.5 * scale)
         self.assertEqual(controller.yaw_features(state())[0], 0.5)
-        # 큐브 위·접근 높이지만 손목이 아직 규칙 방향(0)이면 정책이 고른 방향이 아니라 넘어가지 않는다.
-        above = state(eef_position_m=(0.30, 0.0, 0.12), gripper_yaw_rad=0.0)
+        above = state(eef_position_m=(0.30, 0.0, 0.12), gripper_yaw_rad=base)
         _, phase = controller.update(above, (0.0, 0.0, 0.5), 0.05)
-        self.assertEqual(phase, Phase.APPROACH)
-        _, phase = controller.update(replace(above, gripper_yaw_rad=0.5 * scale), (0.0, 0.0, 0.5), 0.05)
+        self.assertEqual(phase, Phase.APPROACH)                 # 손목이 아직 고른 방향이 아님
+        turned = replace(above, gripper_yaw_rad=base + 0.5 * scale)
+        _, phase = controller.update(turned, (0.0, 0.0, 0.5), 0.05)
         self.assertEqual(phase, Phase.ALIGN_DESCEND)
+        command, _ = controller.update(turned, (0.0, 0.0, -1.0), 0.05)
+        self.assertAlmostEqual(command.grasp_yaw_rad, base + 0.5 * scale)   # 하강 중에는 바뀌지 않는다
 
-    def test_zero_yaw_action_matches_two_action_controller(self):
-        two = PhaseController(config())
-        three = PhaseController(config(policy_yaw_scale_rad=0.6))
-        for obs in (state(cube_yaw_rad=0.3), state(cube_yaw_rad=0.3, eef_position_m=(0.30, 0.0, 0.12),
-                                                     gripper_yaw_rad=0.3)):
-            a, pa = two.update(obs, (0.4, -0.2), 0.05)
-            b, pb = three.update(obs, (0.4, -0.2, 0.0), 0.05)
-            self.assertEqual(pa, pb)
-            self.assertEqual(a.target_position_m, b.target_position_m)
-            self.assertAlmostEqual(a.grasp_yaw_rad, b.grasp_yaw_rad)
-
-    def test_yaw_features_measure_rule_axis_from_arm_normal(self):
+    def test_place_yaw_assumes_cube_squared_to_jaws_after_closing(self):
+        """손목 정책은 큐브가 닫히며 집게 면에 맞춰진다고 보고, 닫기 전 큐브 각으로 다시 돌리지 않는다."""
         controller = PhaseController(config(policy_yaw_scale_rad=0.5, grasp_axis_yaw_rad=math.pi / 2))
-        # 큐브가 base +X 위(팔 방향 0)이면 손목을 돌리지 않은 닫힘축은 pi/2.
-        offset, turn = controller.yaw_features(state(cube_yaw_rad=math.pi / 2))
-        self.assertAlmostEqual(turn, 0.0)
-        offset, turn = controller.yaw_features(state(cube_yaw_rad=math.pi / 2 + 0.3, gripper_yaw_rad=math.pi / 2))
-        self.assertAlmostEqual(turn, 0.3 / (math.pi / 2))
+        jaw = math.pi / 2 + 0.2
+        for obs in (state(gripper_yaw_rad=jaw, cube_yaw_rad=0.6),
+                    state(eef_position_m=(0.30, 0.0, 0.12), gripper_yaw_rad=jaw, cube_yaw_rad=0.6),
+                    state(eef_position_m=(0.30, 0.0, 0.02), gripper_yaw_rad=jaw, cube_yaw_rad=0.6)):
+            controller.update(obs, (0.0, 0.0, 0.2 / 0.5), 0.05)
+        self.assertEqual(controller.phase, Phase.CLOSE)
+        self.assertAlmostEqual(controller._place_yaw, math.pi / 2)
+
+    def test_yaw_features_measure_cube_turn_from_unturned_jaws(self):
+        controller = PhaseController(config(policy_yaw_scale_rad=0.5, grasp_axis_yaw_rad=math.pi / 2))
+        self.assertAlmostEqual(controller.yaw_features(state(cube_yaw_rad=math.pi / 2))[1], 0.0)
+        self.assertAlmostEqual(controller.yaw_features(state(cube_yaw_rad=0.3))[1], 0.3 / (math.pi / 4))
+        self.assertAlmostEqual(controller.yaw_features(state(cube_yaw_rad=-0.3))[1], -0.3 / (math.pi / 4))
 
 
 if __name__ == '__main__':

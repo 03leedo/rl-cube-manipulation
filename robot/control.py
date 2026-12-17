@@ -105,9 +105,11 @@ class ControllerConfig:
     # 0보다 크면 하강 중 정책 행동을 잔차(residual)로 쓴다: XY = 규칙 목표점(goal_xy) + 행동 × 이 값(m).
     # 0이면 접근·운반과 같이 현재 위치 + 행동 × action_scale_xy_m. ALIGN_DESCEND가 정책 단계일 때만 쓴다.
     descend_residual_scale_m: float = 0.0
-    # 0보다 크면 정책 행동이 3개가 된다: 세 번째 값 × 이 값(rad)을 접근·하강 중 손목 닫힘축 목표
-    # (규칙 방향: 큐브 변에 평행)에 더한다. 0 = 규칙대로. 손목 정렬 판정도 이 목표 기준이다 (#71).
-    # 0이면 기존과 같이 행동 2개.
+    # 0보다 크면 정책 행동이 3개가 된다 (#71). 손목 닫힘축 목표 = 팔 방향에 수직인 수평 방향
+    # (손목을 돌리지 않은 방향) + 세 번째 값 × 이 값(rad). 기울여 내려가는 집게는 손목을 돌릴수록
+    # 닫힘축이 수평에서 기울어 큐브 면과 평행하지 않으므로, 돌리지 않는 것을 기준(행동 0)으로 둔다.
+    # 손목 방향은 접근 단계에서만 정하고 하강부터는 고정한다. 정렬 판정도 이 목표 기준이다.
+    # 0이면 기존과 같이 행동 2개, 손목은 큐브 변에 평행한 규칙 방향.
     policy_yaw_scale_rad: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
@@ -283,21 +285,30 @@ class PhaseController:
         """정책 관측용 손목 특징 2개 (#71), 둘 다 [-1, 1].
 
         [0] 현재 손목 오프셋 / policy_yaw_scale_rad
-        [1] 규칙 닫힘축 방향이 '팔 방향에 수직인 수평 방향'(손목을 돌리지 않은 방향)에서
-            벗어난 각 / (pi/2). 기울인 집게는 이 값이 클수록 돌렸을 때 닫힘축이 수평에서 벗어난다.
+        [1] 손목을 돌리지 않은 닫힘축(팔 방향에 수직) 기준 큐브 회전, 90도 주기 / (pi/4)
         잡기 전(접근·하강)에만 의미가 있고 그 뒤 단계는 0.
         """
         if self.phase > Phase.ALIGN_DESCEND or self.config.policy_yaw_scale_rad <= 0.0:
             return (0.0, 0.0)
-        x, y = state.cube_position_m[:2]
-        neutral = math.atan2(y, x) + math.pi / 2
-        rule = self._approach_target_yaw(state)
-        turn = math.remainder(rule - neutral, math.pi)
+        turn = math.remainder(state.cube_yaw_rad - self._arm_normal_yaw(state), math.pi / 2)
         return (max(-1.0, min(1.0, self.yaw_offset_rad / self.config.policy_yaw_scale_rad)),
-                max(-1.0, min(1.0, turn / (math.pi / 2))))
+                max(-1.0, min(1.0, turn / (math.pi / 4))))
+
+    def _arm_normal_yaw(self, state):
+        """손목을 돌리지 않은 닫힘축: 베이스에서 큐브로 향하는 방향에 수직인 수평 방향."""
+        x, y = state.cube_position_m[:2]
+        normal = math.atan2(y, x) + math.pi / 2
+        reference = self.config.grasp_axis_yaw_rad
+        if reference is None:
+            reference = state.gripper_yaw_rad
+        if abs(math.remainder(normal - reference, 2 * math.pi)) > math.pi / 2:
+            normal += math.pi                      # 닫힘축 부호를 선호 축(또는 현재 손목) 쪽으로
+        return normal
 
     def _wrist_target_yaw(self, state):
-        return self._approach_target_yaw(state) + self.yaw_offset_rad
+        if self.config.policy_yaw_scale_rad > 0.0:
+            return self._arm_normal_yaw(state) + self.yaw_offset_rad
+        return self._approach_target_yaw(state)
 
     @property
     def policy_active(self):
@@ -353,9 +364,12 @@ class PhaseController:
         return target
 
     def _aligned(self, state):
-        if self.config.grasp_axis_yaw_rad is None:
+        if self.config.policy_yaw_scale_rad > 0.0:
+            period = 2 * math.pi if self.config.grasp_axis_fixed_side else math.pi
+            error = math.remainder(self._wrist_target_yaw(state) - state.gripper_yaw_rad, period)
+        elif self.config.grasp_axis_yaw_rad is None:
             # A square cube has equivalent grasp directions every pi/2.
-            error = math.remainder(state.cube_yaw_rad + self.yaw_offset_rad - state.gripper_yaw_rad, math.pi / 2)
+            error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
         else:
             # 닫힘축은 180도 돌려도 같은 선이다(고정·움직이는 jaw 위치만 바뀜). 명령 주기와 같게 pi로 본다.
             error = math.remainder(self._wrist_target_yaw(state) - state.gripper_yaw_rad,
@@ -429,7 +443,12 @@ class PhaseController:
                 self._grasp_yaw = state.gripper_yaw_rad
                 # 잡은 뒤 큐브는 그리퍼와 같이 돈다. 운반 중 손목을 돌려 큐브 변을 목표
                 # 사각형 축(yaw 0)에 맞추면 밑면 위치 여유가 ±7.3 mm(45도)에서 ±12.5 mm로 커진다.
-                self._place_yaw = self._grasp_yaw - math.remainder(state.cube_yaw_rad, math.pi / 2)
+                if cfg.policy_yaw_scale_rad > 0.0:
+                    # 손목 정책(#71)은 돌아간 큐브를 닫으면서 집게 면에 맞춰 잡는다. 닫은 뒤 큐브 변은
+                    # 닫힘축과 평행하다고 보고 손목 방향으로 맞춘다(닫기 전 큐브 각을 쓰면 반듯해진 큐브를 다시 돌린다).
+                    self._place_yaw = self._grasp_yaw - math.remainder(self._grasp_yaw, math.pi / 2)
+                else:
+                    self._place_yaw = self._grasp_yaw - math.remainder(state.cube_yaw_rad, math.pi / 2)
                 self._enter(Phase.CLOSE)
         elif phase == Phase.CLOSE:
             if state.grasped and not state.gripper_open:
@@ -459,8 +478,9 @@ class PhaseController:
 
         use_policy = self.policy_active and self.phase == phase
         applied = action if use_policy else (0.0, 0.0)
-        if use_policy and self.phase <= Phase.ALIGN_DESCEND and self.config.policy_yaw_scale_rad > 0.0:
+        if use_policy and self.phase == Phase.APPROACH and self.config.policy_yaw_scale_rad > 0.0:
             # 정렬 판정은 위에서 직전 틱의 목표로 했다. 새 목표는 이번 명령부터 쓴다.
+            # 하강부터는 접근 마지막에 고른 방향을 유지한다.
             self.yaw_offset_rad = yaw_action * self.config.policy_yaw_scale_rad
         smoothing = cfg.transport_action_smoothing
         if use_policy and self.phase == Phase.TRANSPORT and smoothing > 0.0:
