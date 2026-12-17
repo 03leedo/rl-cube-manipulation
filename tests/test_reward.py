@@ -127,3 +127,16 @@ def test_grasp_quality_penalises_close_disturbance_and_slip_and_is_off_by_defaul
     assert compute_reward(step, on)[1]["grasp_quality"] == pytest.approx(-(1.0 + 0.6 + 0.6))
     total, terms = compute_reward(step, on)
     assert total == pytest.approx(sum(terms.values()))
+
+
+def test_grasp_pitch_rewards_low_wrist_only_when_on():
+    from learning.env import RewardConfig, RewardStep, compute_reward
+    import dataclasses
+    base = RewardStep(0.1, 0.1, True, np.zeros(2), np.zeros(2), True, False, False)
+    off = RewardConfig()
+    on = dataclasses.replace(off, grasp_pitch_weight=2.0)
+    assert compute_reward(dataclasses.replace(base, grasp_pitch_rad=0.5), off)[1]["grasp_pitch"] == 0.0
+    assert compute_reward(dataclasses.replace(base, grasp_pitch_rad=0.5), on)[1]["grasp_pitch"] == pytest.approx(2.0)
+    assert compute_reward(dataclasses.replace(base, grasp_pitch_rad=0.81), on)[1]["grasp_pitch"] == pytest.approx(1.0)
+    assert compute_reward(dataclasses.replace(base, grasp_pitch_rad=1.2), on)[1]["grasp_pitch"] == 0.0
+    assert compute_reward(base, on)[1]["grasp_pitch"] == 0.0

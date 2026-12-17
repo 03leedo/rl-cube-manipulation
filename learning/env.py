@@ -154,6 +154,12 @@ class RewardConfig:
     close_push_weight: float = 0.0
     close_turn_weight: float = 0.0
     grasp_slip_weight: float = 0.0
+    # 잡기 자세 유도 (#73, full 모드): 잡아 든 순간(첫 LIFT) 손목 기울기가 낮을수록(옆에서 감싸듯) 보너스.
+    # w * max(0, 1 - max(0, pitch - target) / scale). target 이하면 w 전부, target + scale 이상이면 0. 기본 0(끔).
+    # 규칙이 아니라 보상이라 정책은 높은 기울기로도 잡을 수 있다. 잡기에 성공했을 때만 준다.
+    grasp_pitch_weight: float = 0.0
+    grasp_pitch_target_rad: float = 0.56
+    grasp_pitch_scale_rad: float = 0.5
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -175,6 +181,9 @@ class RewardConfig:
             close_push_weight=float(reward.get("close_push_weight") or 0.0),
             close_turn_weight=float(reward.get("close_turn_weight") or 0.0),
             grasp_slip_weight=float(reward.get("grasp_slip_weight") or 0.0),
+            grasp_pitch_weight=float(reward.get("grasp_pitch_weight") or 0.0),
+            grasp_pitch_target_rad=float(reward.get("grasp_pitch_target_rad", 0.56)),
+            grasp_pitch_scale_rad=float(reward.get("grasp_pitch_scale_rad", 0.5)),
         )
 
 
@@ -195,6 +204,7 @@ class RewardStep:
     close_push_m: float = 0.0            # CLOSE 틱 동안 큐브 수평 이동 (#71)
     close_turn_rad: float = 0.0          # CLOSE 틱 동안 큐브 yaw 변화 (90도 주기) (#71)
     grasp_slip_m: float = 0.0            # LIFT·TRANSPORT 틱 동안 잡는 중심 대비 큐브 위치 변화 (#71)
+    grasp_pitch_rad: float | None = None # 처음 잡아 든 틱의 손목 기울기 (관절 합, #73). 아니면 None
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -212,6 +222,10 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     place = 0.0
     if step.place_offset_m is not None and config.place_center_weight > 0.0:
         place = config.place_center_weight * max(0.0, 1.0 - step.place_offset_m / config.place_center_scale_m)
+    pitch = 0.0
+    if step.grasp_pitch_rad is not None and config.grasp_pitch_weight > 0.0:
+        excess = max(0.0, step.grasp_pitch_rad - config.grasp_pitch_target_rad)
+        pitch = config.grasp_pitch_weight * max(0.0, 1.0 - excess / config.grasp_pitch_scale_rad)
     terms = {
         "progress": config.progress_weight * float(progress),
         "phase": config.phase_bonus * float(step.phase_done),
@@ -224,6 +238,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "grasp_quality": -(config.close_push_weight * float(step.close_push_m)
                            + config.close_turn_weight * float(step.close_turn_rad)
                            + config.grasp_slip_weight * float(step.grasp_slip_m)),
+        "grasp_pitch": float(pitch),
     }
     return float(sum(terms.values())), terms
 
@@ -1150,7 +1165,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1293,6 +1308,8 @@ class PickPlaceEnv(gym.Env):
                 self._bonus_phases.add(phase)
             if first and phase == Phase.CLOSE:
                 step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
+            if first and phase == Phase.LIFT:
+                step.grasp_pitch_rad = float(self.robot.qpos()[1:4].sum())
             if first and phase == Phase.HOLD:
                 goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
                 step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))
