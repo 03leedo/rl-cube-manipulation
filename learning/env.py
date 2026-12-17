@@ -150,6 +150,9 @@ class RewardConfig:
     # full 모드(#73) 12/17 영상: 놓을 때 큐브를 1~2 cm 높이에서 열어 한 틱 만에 떨어뜨렸다(순간이동처럼 보임).
     # 들고 있다가 열기 시작한 틱의 큐브 밑면 높이 1 cm당 -w. 기본 0(끔).
     release_drop_weight: float = 0.0
+    # 12/18 사용자 제안: 큐브 밑면이 틱 앞뒤 모두 목표 사각형 안이면 바닥에 닿은 채 움직여도 끌기 벌점 없음.
+    # 쥔 채 내려놓은 뒤 목표 안에서 미세 조정하는 것까지 벌하던 것(놓는 높이 벌점과 충돌)을 푼다.
+    drag_free_inside_goal: bool = False
     # full 모드(#73) 12/17 영상 확인:
     # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
     #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
@@ -200,6 +203,7 @@ class RewardConfig:
             grasp_pitch_weight=float(reward.get("grasp_pitch_weight") or 0.0),
             release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
             release_drop_weight=float(reward.get("release_drop_weight") or 0.0),
+            drag_free_inside_goal=bool(reward.get("drag_free_inside_goal", False)),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
             drag_weight=float(reward.get("drag_weight") or 0.0),
             jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
@@ -1367,7 +1371,10 @@ class PickPlaceEnv(gym.Env):
                 step.phase_done = False          # 가짜 잡힘: 보너스 없고, 첫 진입 기회도 남겨 둔다
                 first = False
             if (phase_before == Phase.TRANSPORT and phase == Phase.TRANSPORT and after["contacts"].surface
-                    and float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2])) > 5e-4):
+                    and float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2])) > 5e-4
+                    and not (self.reward_config.drag_free_inside_goal
+                             and self._controller_state(m).bottom_inside
+                             and self._controller_state(after).bottom_inside)):
                 step.dragging = True
             if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
                 step.jaw_hit = True
