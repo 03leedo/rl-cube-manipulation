@@ -306,7 +306,8 @@ def policy_config(config, config_path, model_path):
             control = {k: v for k, v in values.items() if k not in ('observation', 'real')}
             if set(control) - {'policy_phases', 'descend_residual_scale_m', 'action_size', 'policy_yaw_scale_rad',
                                'policy_mode', 'action_scale_z_m', 'grip_threshold', 'min_height_m', 'max_height_m',
-                               'workspace_x_m', 'workspace_y_m', 'pitch_range_rad'}:
+                               'workspace_x_m', 'workspace_y_m', 'pitch_range_rad',
+                               'full_goal_above_cube', 'place_offset_xy_m'}:
                 raise ValueError('unsupported policy control override')
             # full 정책(#73)은 실물 보정 규칙(처짐 적분 xy_lag_gain, 놓는 위치 보정)도 끈다.
             if set(values.get('real', {})) - {'self_align_grasp', 'xy_lag_gain', 'place_correction_xy_m'}:

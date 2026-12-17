@@ -147,6 +147,20 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
     policies/sim_real_rss_s7/policy.zip:
       policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
       descend_residual_scale_m: 0.002
+    # 규칙 최소화 full 정책 (#73): 정책이 xyz·기울기·손목·그리퍼를 모두 정한다. 실물 보정 규칙은 끈다.
+    policies/full_ft4_a12/policy.zip:
+      policy_mode: full
+      action_size: 6
+      policy_yaw_scale_rad: 0.785398
+      action_scale_z_m: 0.006
+      grip_threshold: 0.8
+      pitch_range_rad: [0.5, 1.1]
+      full_goal_above_cube: true
+      place_offset_xy_m: [0.0, 0.0]
+      policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
+      descend_residual_scale_m: 0.006
+      observation: {version: g15_full_v2, size: 24}
+      real: {self_align_grasp: false, xy_lag_gain: 0.0, place_correction_xy_m: null}
   feedback_timeout_s: 0.20  # PC에서 관절 또는 짝이 맞는 FK 수신이 끊긴 시간
   cube_stream_timeout_s: 0.30  # PC 수신 간격. 가림이나 파지 중에도 적용
   observation_timeout_s: 0.30  # Jetson 촬영 시각과 FK 시차, 준비 완료 후 새 관측 대기
