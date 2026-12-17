@@ -149,3 +149,12 @@ def test_release_outside_penalty_only_when_on():
     assert compute_reward(step, RewardConfig())[1]["release"] == 0.0
     on = dataclasses.replace(RewardConfig(), release_outside_penalty=5.0)
     assert compute_reward(step, on)[1]["release"] == -5.0
+
+
+
+def test_release_drop_penalty_scales_with_height():
+    import dataclasses
+    st = dataclasses.replace(step(), release_drop_m=0.015)
+    assert compute_reward(st, RewardConfig())[1]["release"] == 0.0
+    on = dataclasses.replace(RewardConfig(), release_drop_weight=2.0)
+    assert abs(compute_reward(st, on)[1]["release"] + 3.0) < 1e-9

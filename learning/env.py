@@ -147,6 +147,9 @@ class RewardConfig:
     # full 모드(#73): 목표 밖에서 놓은 순간 바로 -w. 실패 벌점은 10초 뒤 HOLD 시간 초과에야 와서(할인 후 거의 0)
     # 들자마자 놓는 쪽으로 배웠다(운반 5~8틱 만에 열기). 기본 0(끔).
     release_outside_penalty: float = 0.0
+    # full 모드(#73) 12/17 영상: 놓을 때 큐브를 1~2 cm 높이에서 열어 한 틱 만에 떨어뜨렸다(순간이동처럼 보임).
+    # 들고 있다가 열기 시작한 틱의 큐브 밑면 높이 1 cm당 -w. 기본 0(끔).
+    release_drop_weight: float = 0.0
     # full 모드(#73) 12/17 영상 확인:
     # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
     #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
@@ -196,6 +199,7 @@ class RewardConfig:
             grasp_slip_weight=float(reward.get("grasp_slip_weight") or 0.0),
             grasp_pitch_weight=float(reward.get("grasp_pitch_weight") or 0.0),
             release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
+            release_drop_weight=float(reward.get("release_drop_weight") or 0.0),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
             drag_weight=float(reward.get("drag_weight") or 0.0),
             jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
@@ -218,6 +222,7 @@ class RewardStep:
     grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
     released_outside: bool = False       # full 모드: 이 틱에 목표 밖에서 놓았다 (#73)
+    release_drop_m: float = 0.0          # full 모드: 들고 있다 열기 시작한 틱의 큐브 밑면 높이 (#73)
     dragging: bool = False               # full 모드: 운반 중 큐브를 바닥에 끌고 있다 (#73)
     jaw_hit: bool = False                # full 모드: 닫기 전 열린 집게가 큐브에 닿았다 (#73)
     cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
@@ -255,7 +260,8 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "grasp_center": float(center),
         "place_center": float(place),
         "cube_push": -config.cube_push_weight * float(step.cube_push_m),
-        "release": -config.release_outside_penalty * float(step.released_outside),
+        "release": -(config.release_outside_penalty * float(step.released_outside)
+                     + config.release_drop_weight * float(step.release_drop_m) / 0.01),
         "drag": -config.drag_weight * float(step.dragging),
         "jaw_hit": -config.jaw_hit_weight * float(step.jaw_hit),
         "grasp_quality": -(config.close_push_weight * float(step.close_push_m)
@@ -1347,6 +1353,8 @@ class PickPlaceEnv(gym.Env):
                 step.dragging = True
             if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
                 step.jaw_hit = True
+            if phase == Phase.LOWER_RELEASE and phase_before in (Phase.LIFT, Phase.TRANSPORT):
+                step.release_drop_m = max(0.0, float(self._tracker.bottom_height(m["pose"])))
             if phase == Phase.HOLD and phase_before != Phase.HOLD:
                 step.released_outside = not bool(self._controller_state(after).bottom_inside)
             if first and phase == Phase.HOLD:
