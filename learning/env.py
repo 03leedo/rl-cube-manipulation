@@ -526,7 +526,7 @@ class SimRobot:
 
     # --- IK ------------------------------------------------------------------------------
     def solve_ik(self, target_base_xyz: np.ndarray, roll: float,
-                 seed: np.ndarray | None = None) -> IKResult:
+                 seed: np.ndarray | None = None, joint_pitch: float | None = None) -> IKResult:
         """pan/lift/elbow/wrist_flex 4관절로 gripperframe 위치 XYZ를 푼다.
 
         관절 4개에 위치 식 3개라 자유도가 하나 남는다. 남는 자유도로 접근축을 가능하면
@@ -540,7 +540,8 @@ class SimRobot:
         target = self.base_to_world(target_base_xyz)
         down = self._base_rotation() @ DOWN
         start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
-        joint_pitch = cfg.joint_pitch_for(target_base_xyz)
+        if joint_pitch is None:                  # full 모드는 정책이 고른 기울기를 준다 (#73)
+            joint_pitch = cfg.joint_pitch_for(target_base_xyz)
         if joint_pitch is not None:
             return self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
         joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
@@ -685,7 +686,7 @@ ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
 
 
 OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14,
-                         "g15_full_v1": 22}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
+                         "g15_full_v2": 24}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
 
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict, yaw_features=None) -> np.ndarray:
@@ -850,10 +851,10 @@ class PickPlaceEnv(gym.Env):
         self.full_policy = cfg["control"].get("policy_mode", "phases") == "full"
         self.action_size = 3 if float(cfg["control"].get("policy_yaw_scale_rad", 0.0) or 0.0) > 0.0 else 2
         if self.full_policy:
-            self.action_size = 5
+            self.action_size = 6
             obs_cfg = cfg["observation"]
-            if obs_cfg.get("version") != "g15_full_v1" or int(obs_cfg.get("size", 0)) != 22:
-                raise ConfigError("control.policy_mode full은 observation g15_full_v1 (size 22)과 함께 쓴다")
+            if obs_cfg.get("version") != "g15_full_v2" or int(obs_cfg.get("size", 0)) != 24:
+                raise ConfigError("control.policy_mode full은 observation g15_full_v2 (size 24)와 함께 쓴다")
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(self.action_size,), dtype=np.float32)
         size = int(cfg["observation"]["size"])
         low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
@@ -1047,6 +1048,7 @@ class PickPlaceEnv(gym.Env):
             bottom_inside=bool(status.bottom_inside),
             valid=True,
             gripper_angle_rad=float(m["gripper_angle"]),
+            tool_pitch_rad=float(self.robot.qpos()[1:4].sum()),
             ik_valid=self._ik_reject_streak < self.max_ik_rejects,
         )
 
@@ -1392,7 +1394,8 @@ class PickPlaceEnv(gym.Env):
 
         joints = None
         for scale in (1.0, 0.5, 0.25, 0.125):                    # 11주차 IK 재시도 방식
-            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous)
+            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous,
+                                         joint_pitch=getattr(command, "pitch_rad", None))
             if result.ok:
                 joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
                 break

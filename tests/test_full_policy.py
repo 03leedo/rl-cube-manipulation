@@ -11,8 +11,8 @@ from robot.control import ControllerState, Phase, PhaseController
 
 def _config():
     cfg = copy.deepcopy(load_config("config.yaml"))
-    cfg["control"].update({"policy_mode": "full", "action_size": 5, "policy_yaw_scale_rad": math.pi / 4})
-    cfg["observation"].update({"version": "g15_full_v1", "size": 22})
+    cfg["control"].update({"policy_mode": "full", "action_size": 6, "policy_yaw_scale_rad": math.pi / 4})
+    cfg["observation"].update({"version": "g15_full_v2", "size": 24})
     return cfg
 
 
@@ -25,10 +25,10 @@ def _state(**kw):
 
 def test_full_mode_needs_five_actions_and_moves_by_action():
     c = PhaseController(_config())
-    assert c.action_size == 5 and c.policy_active
+    assert c.action_size == 6 and c.policy_active
     with pytest.raises(ValueError):
         c.update(_state(), (0.0, 0.0, 0.0), 0.05)
-    cmd, phase = c.update(_state(), (1.0, -1.0, -1.0, 0.0, 0.0), 0.05)
+    cmd, phase = c.update(_state(), (1.0, -1.0, -1.0, 0.0, 0.0, 0.0), 0.05)
     cfg = c.config
     assert phase == Phase.APPROACH and cmd.gripper_open and cmd.policy_used
     assert cmd.target_position_m[0] == pytest.approx(0.30 + cfg.action_scale_xy_m)
@@ -39,43 +39,43 @@ def test_full_mode_needs_five_actions_and_moves_by_action():
 def test_full_mode_height_is_clamped_to_safety_limits():
     c = PhaseController(_config())
     low = _state(eef_position_m=(0.30, 0.0, c.config.min_z))
-    cmd, _ = c.update(low, (0.0, 0.0, -1.0, 0.0, 0.0), 0.05)
+    cmd, _ = c.update(low, (0.0, 0.0, -1.0, 0.0, 0.0, 0.0), 0.05)
     assert cmd.target_position_m[2] == pytest.approx(c.config.min_z)
 
 
 def test_full_mode_phases_follow_gripper_command_and_measurement():
     c = PhaseController(_config())
-    _, phase = c.update(_state(), (0, 0, 0, 0, -1.0), 0.05)       # 닫기 명령
+    _, phase = c.update(_state(), (0, 0, 0, 0.0, 0, -1.0), 0.05)       # 닫기 명령
     assert phase == Phase.CLOSE
-    _, phase = c.update(_state(), (0, 0, 0, 0, 1.0), 0.05)        # 다시 열기 → 접근으로
+    _, phase = c.update(_state(), (0, 0, 0, 0.0, 0, 1.0), 0.05)        # 다시 열기 → 접근으로
     assert phase == Phase.APPROACH
-    c.update(_state(), (0, 0, 0, 0, -1.0), 0.05)
-    _, phase = c.update(_state(), (0, 0, 0, 0, 0.0), 0.05)        # 사이 값은 명령 유지
+    c.update(_state(), (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    _, phase = c.update(_state(), (0, 0, 0, 0.0, 0, 0.0), 0.05)        # 사이 값은 명령 유지
     assert phase == Phase.CLOSE
     held = _state(gripper_open=False, grasped=True)
-    _, phase = c.update(held, (0, 0, 0, 0, -1.0), 0.05)
+    _, phase = c.update(held, (0, 0, 0, 0.0, 0, -1.0), 0.05)
     assert phase == Phase.LIFT
-    _, phase = c.update(_state(gripper_open=False, grasped=True, lifted=True), (0, 0, 1, 0, -1), 0.05)
+    _, phase = c.update(_state(gripper_open=False, grasped=True, lifted=True), (0, 0, 1, 0.0, 0, -1), 0.05)
     assert phase == Phase.TRANSPORT
-    _, phase = c.update(_state(gripper_open=False, grasped=True, lifted=True), (0, 0, 0, 0, 1.0), 0.05)
+    _, phase = c.update(_state(gripper_open=False, grasped=True, lifted=True), (0, 0, 0, 0.0, 0, 1.0), 0.05)
     assert phase == Phase.LOWER_RELEASE
     released = _state(gripper_open=True, released=True, supported=True)
-    _, phase = c.update(released, (0, 0, 0, 0, 1.0), 0.05)
+    _, phase = c.update(released, (0, 0, 0, 0.0, 0, 1.0), 0.05)
     assert phase == Phase.HOLD
 
 
 def test_full_mode_drop_while_carrying_fails():
     c = PhaseController(_config())
-    c.update(_state(), (0, 0, 0, 0, -1.0), 0.05)
-    c.update(_state(gripper_open=False, grasped=True), (0, 0, 0, 0, -1.0), 0.05)
-    cmd, _ = c.update(_state(gripper_open=False, grasped=False), (0, 0, 0, 0, -1.0), 0.05)
+    c.update(_state(), (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    c.update(_state(gripper_open=False, grasped=True), (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    cmd, _ = c.update(_state(gripper_open=False, grasped=False), (0, 0, 0, 0.0, 0, -1.0), 0.05)
     assert cmd.done and cmd.reason == "grasp_lost"
 
 
 def test_full_observation_size_and_range():
     c = PhaseController(_config())
     obs = c.full_observation(_state(), 0.15)
-    assert len(obs) == PhaseController.FULL_OBSERVATION_SIZE == 22
+    assert len(obs) == PhaseController.FULL_OBSERVATION_SIZE == 24
     assert all(-1.0 <= v <= 1.0 for v in obs)
 
 
@@ -83,9 +83,9 @@ def test_full_env_runs_and_rejects_wrong_contract():
     env = PickPlaceEnv(config=_config())
     try:
         obs, _ = env.reset(seed=1)
-        assert obs.shape == (22,) and env.action_space.shape == (5,)
+        assert obs.shape == (24,) and env.action_space.shape == (6,)
         for _ in range(5):
-            obs, r, term, trunc, info = env.step(np.array([0.2, 0.0, -0.5, 0.0, 1.0], np.float32))
+            obs, r, term, trunc, info = env.step(np.array([0.2, 0.0, -0.5, 0.0, 0.0, 1.0], np.float32))
         assert np.isfinite(r) and info["stage"] == "APPROACH"
     finally:
         env.close()
@@ -101,8 +101,29 @@ def test_full_env_no_bonus_for_close_command_alone():
         env.reset(seed=1)
         bonus = []
         for g in (-1.0, 1.0, -1.0, 1.0):
-            env.step(np.array([0, 0, 0, 0, g], np.float32))
+            env.step(np.array([0, 0, 0, 0, 0, g], np.float32))
             bonus.append(env._last_terms["phase"])
         assert bonus == [0.0, 0.0, 0.0, 0.0]          # 닫기 명령만으로는 보너스 없음
+    finally:
+        env.close()
+
+
+def test_full_mode_policy_chooses_pitch_within_range():
+    c = PhaseController(_config())
+    lo, hi = c.config.pitch_range_rad
+    for a, want in ((-1.0, lo), (1.0, hi), (0.0, 0.5 * (lo + hi))):
+        c.reset()
+        cmd, _ = c.update(_state(), (0.0, 0.0, 0.0, a, 0.0, 0.0), 0.05)
+        assert cmd.pitch_rad == pytest.approx(want)
+
+
+def test_full_env_ik_uses_policy_pitch():
+    env = PickPlaceEnv(config=_config())
+    try:
+        env.reset(seed=2)
+        lo, hi = env.controller.config.pitch_range_rad
+        for _ in range(30):
+            env.step(np.array([0, 0, 0, 1.0, 0, 1.0], np.float32))
+        assert float(env.robot.qpos()[1:4].sum()) == pytest.approx(hi, abs=0.05)
     finally:
         env.close()

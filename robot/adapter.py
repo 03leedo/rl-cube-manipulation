@@ -274,7 +274,7 @@ class Arm:
         return ControllerState(tuple(centre), (*xy, z), yaw, heading(rotation, self.axis),
                                bool(opened), bool(grasped), bool(lifted), bool(opened and supported),
                                bool(supported), bottom_inside(xy, yaw, self.cfg['task']),
-                               gripper_angle_rad=float(q[5]))
+                               gripper_angle_rad=float(q[5]), tool_pitch_rad=float(sum(q[1:4])))
 
     def target(self, command, joints):
         position = np.asarray(command.target_position_m, float)
@@ -284,12 +284,14 @@ class Arm:
             # command is in that shifted frame: undo it for the real grasp centre.
             # Without this the arm drifts backwards by the correction every step.
             position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
-        solution = solve(joints[:5], position, self.pitch,
+        # full 정책(#73)은 기울기도 고른다. 아니면 보정한 고정 기울기.
+        pitch = self.pitch if command.pitch_rad is None else float(command.pitch_rad)
+        solution = solve(joints[:5], position, pitch,
                          offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
                          yaw_period=command.grasp_yaw_period_rad)
         xyz = tuple(forward_matrix(solution)[:3, 3])
-        check_workspace(xyz, self.pitch, self.hardware['pose_range_limit'])
-        return Target(xyz, self.pitch, float(solution[4]), command.gripper_open,
+        check_workspace(xyz, pitch, self.hardware['pose_range_limit'])
+        return Target(xyz, pitch, float(solution[4]), command.gripper_open,
                       self.grip_angle(command.gripper_open))
 
 
@@ -303,7 +305,7 @@ def policy_config(config, config_path, model_path):
             control = {k: v for k, v in values.items() if k not in ('observation', 'real')}
             if set(control) - {'policy_phases', 'descend_residual_scale_m', 'action_size', 'policy_yaw_scale_rad',
                                'policy_mode', 'action_scale_z_m', 'grip_threshold', 'min_height_m', 'max_height_m',
-                               'workspace_x_m', 'workspace_y_m'}:
+                               'workspace_x_m', 'workspace_y_m', 'pitch_range_rad'}:
                 raise ValueError('unsupported policy control override')
             # full 정책(#73)은 실물 보정 규칙(처짐 적분 xy_lag_gain, 놓는 위치 보정)도 끈다.
             if set(values.get('real', {})) - {'self_align_grasp', 'xy_lag_gain', 'place_correction_xy_m'}:
@@ -334,8 +336,8 @@ def load_policy(model_path, config_path, config):
     full = config['control'].get('policy_mode', 'phases') == 'full'
     if full:
         # 규칙 단계 없는 정책 (#73): 관측은 PhaseController.full_observation (시뮬 env와 같은 함수)
-        if config['observation'].get('version') != 'g15_full_v1' or int(config['observation']['size']) != 22:
-            raise ValueError('policy_mode full needs observation g15_full_v1 (size 22)')
+        if config['observation'].get('version') != 'g15_full_v2' or int(config['observation']['size']) != 24:
+            raise ValueError('policy_mode full needs observation g15_full_v2 (size 24)')
     else:
         build_observation(0, (0, 0), (0, 0), config)
     size = int(config['observation']['size'])
