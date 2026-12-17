@@ -94,7 +94,7 @@ def test_full_env_runs_and_rejects_wrong_contract():
         PickPlaceEnv(config=bad)
 
 
-def test_full_env_phase_bonus_only_on_first_entry():
+def test_full_env_no_bonus_for_close_command_alone():
     cfg = _config(); cfg["reward"]["phase_bonus"] = 2.0
     env = PickPlaceEnv(config=cfg)
     try:
@@ -103,6 +103,6 @@ def test_full_env_phase_bonus_only_on_first_entry():
         for g in (-1.0, 1.0, -1.0, 1.0):
             env.step(np.array([0, 0, 0, 0, g], np.float32))
             bonus.append(env._last_terms["phase"])
-        assert bonus[0] == pytest.approx(2.0) and bonus[2] == 0.0
+        assert bonus == [0.0, 0.0, 0.0, 0.0]          # 닫기 명령만으로는 보너스 없음
     finally:
         env.close()

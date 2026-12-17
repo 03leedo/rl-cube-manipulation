@@ -1277,7 +1277,9 @@ class PickPlaceEnv(gym.Env):
         first = phase != phase_before and phase not in self._bonus_phases
         if self.full_policy:
             # 정책이 모든 단계를 정하므로 단계마다 처음 들어갈 때만 보너스. 다시 잡기는 허용하되 보상은 한 번.
-            step.phase_done = first
+            # 닫기·놓기 "명령"만으로 들어가는 단계(CLOSE, LOWER_RELEASE)에는 주지 않는다. 주면 시작하자마자
+            # 닫고 버티는 쪽으로 배웠다(10만 Step 3개 run 모두 CLOSE 시간 초과). 잡힘·들림·놓임에만 준다.
+            step.phase_done = first and phase in (Phase.LIFT, Phase.TRANSPORT, Phase.HOLD)
             if first:
                 self._bonus_phases.add(phase)
             if first and phase == Phase.CLOSE:
