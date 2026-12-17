@@ -114,18 +114,16 @@ def test_cube_push_penalty_scales_with_distance():
     assert terms["cube_push"] == pytest.approx(-1.0) and total == pytest.approx(-1.0)
 
 
-def test_grasp_hold_reward_scales_with_tilt_and_turn_and_is_off_by_default():
-    """#71: 들기를 마친 틱에만, 반듯하게 잡혔을수록 큰 보상. 기본 설정에서는 0."""
+def test_grasp_quality_penalises_close_disturbance_and_slip_and_is_off_by_default():
+    """#71: 닫는 동안 큐브가 밀리고 돈 양, 들고 있는 동안 집게 안에서 움직인 양만큼 벌점. 기본 0."""
     from learning.env import load_config
     base = load_config()
-    on = RewardConfig.from_config({"reward": {**base["reward"], "grasp_hold_weight": 2.0,
-                                              "grasp_hold_scale_rad": 0.4}}, "baseline")
+    on = RewardConfig.from_config({"reward": {**base["reward"], "close_push_weight": 100.0,
+                                              "close_turn_weight": 3.0, "grasp_slip_weight": 300.0}}, "baseline")
     off = RewardConfig.from_config(base, "baseline")
-    step = RewardStep(0.0, 0.0, True, np.zeros(2), np.zeros(2), False, False, False, grasp_hold_error_rad=0.1)
-    assert compute_reward(step, off)[1]["grasp_hold"] == 0.0
-    assert compute_reward(step, on)[1]["grasp_hold"] == pytest.approx(2.0 * 0.75)
-    step.grasp_hold_error_rad = 0.5
-    assert compute_reward(step, on)[1]["grasp_hold"] == 0.0
-    step.grasp_hold_error_rad = None
-    assert compute_reward(step, on)[1]["grasp_hold"] == 0.0
-
+    step = RewardStep(0.0, 0.0, True, np.zeros(2), np.zeros(2), False, False, False,
+                      close_push_m=0.01, close_turn_rad=0.2, grasp_slip_m=0.002)
+    assert compute_reward(step, off)[1]["grasp_quality"] == 0.0
+    assert compute_reward(step, on)[1]["grasp_quality"] == pytest.approx(-(1.0 + 0.6 + 0.6))
+    total, terms = compute_reward(step, on)
+    assert total == pytest.approx(sum(terms.values()))
