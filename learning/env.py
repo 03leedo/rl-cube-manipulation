@@ -1303,7 +1303,11 @@ class PickPlaceEnv(gym.Env):
             # 정책이 모든 단계를 정하므로 단계마다 처음 들어갈 때만 보너스. 다시 잡기는 허용하되 보상은 한 번.
             # 닫기·놓기 "명령"만으로 들어가는 단계(CLOSE, LOWER_RELEASE)에는 주지 않는다. 주면 시작하자마자
             # 닫고 버티는 쪽으로 배웠다(10만 Step 3개 run 모두 CLOSE 시간 초과). 잡힘·들림·놓임에만 준다.
-            step.phase_done = first and phase in (Phase.LIFT, Phase.TRANSPORT, Phase.HOLD)
+            step.phase_done = first and phase in (Phase.LIFT, Phase.TRANSPORT)
+            if first and phase == Phase.HOLD:
+                # 놓기 보너스는 큐브 바닥이 목표 안에 놓였을 때만. 어디서든 놓으면 주니 목표 3~5 cm 앞에서
+                # 일찍 놓는 쪽으로 배웠다(15만 Step, 실패 대부분 HOLD 시간 초과, #73).
+                step.phase_done = bool(self._controller_state(after).bottom_inside)
             if first:
                 self._bonus_phases.add(phase)
             if first and phase == Phase.CLOSE:
