@@ -143,6 +143,11 @@ class RewardConfig:
     # 잡기 전(APPROACH·ALIGN_DESCEND)에 큐브가 수평으로 밀린 거리(m)마다 -w (#68). 서보가 늦게 따라와
     # 하강 중 jaw가 큐브를 쳐서 밀면 시간 초과에만 걸리고 벌점이 없어 정책이 피할 이유가 없었다. 기본 0(끔).
     cube_push_weight: float = 0.0
+    # 들기를 마친 틱(LIFT→TRANSPORT)에 w * max(0, 1 - 집게 면 대비 큐브 회전 / scale) (#71).
+    # 손목 방향·잡는 깊이를 규칙으로 정하지 않고, 큐브 변이 집게 면에 맞게 잡혔는지라는 결과로 알려 준다.
+    # 규칙 스크립트(seed 300~399)에서 성공 회차 중앙값 4.7도, 놓친 회차 20.1도. 기본 0(끔).
+    grasp_hold_weight: float = 0.0
+    grasp_hold_scale_rad: float = 0.35
 
     @classmethod
     def from_config(cls, config: dict, variant: str) -> "RewardConfig":
@@ -161,6 +166,8 @@ class RewardConfig:
             place_center_weight=float(reward.get("place_center_weight") or 0.0),
             place_center_scale_m=float(reward.get("place_center_scale_m") or 0.01),
             cube_push_weight=float(reward.get("cube_push_weight") or 0.0),
+            grasp_hold_weight=float(reward.get("grasp_hold_weight") or 0.0),
+            grasp_hold_scale_rad=float(reward.get("grasp_hold_scale_rad") or 0.35),
         )
 
 
@@ -178,6 +185,7 @@ class RewardStep:
     grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
     cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
+    grasp_hold_error_rad: float | None = None  # 들기→운반 전환 틱의 집게 면 대비 큐브 회전 (#71)
 
 
 def action_change(action: np.ndarray, previous_action: np.ndarray) -> float:
@@ -192,6 +200,9 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
     center = 0.0
     if step.grasp_offset_m is not None and config.grasp_center_weight > 0.0:
         center = config.grasp_center_weight * max(0.0, 1.0 - step.grasp_offset_m / config.grasp_center_scale_m)
+    hold = 0.0
+    if step.grasp_hold_error_rad is not None and config.grasp_hold_weight > 0.0:
+        hold = config.grasp_hold_weight * max(0.0, 1.0 - step.grasp_hold_error_rad / config.grasp_hold_scale_rad)
     place = 0.0
     if step.place_offset_m is not None and config.place_center_weight > 0.0:
         place = config.place_center_weight * max(0.0, 1.0 - step.place_offset_m / config.place_center_scale_m)
@@ -204,6 +215,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "grasp_center": float(center),
         "place_center": float(place),
         "cube_push": -config.cube_push_weight * float(step.cube_push_m),
+        "grasp_hold": float(hold),
     }
     return float(sum(terms.values())), terms
 
@@ -996,7 +1008,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_hold")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1116,6 +1128,10 @@ class PickPlaceEnv(gym.Env):
             step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
         if phase_before in (Phase.APPROACH, Phase.ALIGN_DESCEND):
             step.cube_push_m = float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2]))
+        if phase_before == Phase.LIFT and phase == Phase.TRANSPORT:
+            # 들어 올린 직후 큐브 변이 집게 닫힘축과 평행할수록 집게 면에 맞게 잡힌 것 (90도 주기)
+            step.grasp_hold_error_rad = abs(float(
+                np.remainder(after["pose"].yaw - after["jaw_yaw"] + np.pi / 4, np.pi / 2) - np.pi / 4))
         if phase_before == Phase.LOWER_RELEASE and phase == Phase.RETREAT:
             goal = np.asarray(self.config["task"]["goal_center_xy_m"], dtype=np.float64)
             step.place_offset_m = float(np.linalg.norm(after["pose"].center[:2] - goal))

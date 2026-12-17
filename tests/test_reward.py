@@ -112,3 +112,20 @@ def test_cube_push_penalty_scales_with_distance():
     assert compute_reward(pushed, off)[1]["cube_push"] == 0.0
     total, terms = compute_reward(pushed, on)
     assert terms["cube_push"] == pytest.approx(-1.0) and total == pytest.approx(-1.0)
+
+
+def test_grasp_hold_reward_scales_with_tilt_and_turn_and_is_off_by_default():
+    """#71: 들기를 마친 틱에만, 반듯하게 잡혔을수록 큰 보상. 기본 설정에서는 0."""
+    from learning.env import load_config
+    base = load_config()
+    on = RewardConfig.from_config({"reward": {**base["reward"], "grasp_hold_weight": 2.0,
+                                              "grasp_hold_scale_rad": 0.4}}, "baseline")
+    off = RewardConfig.from_config(base, "baseline")
+    step = RewardStep(0.0, 0.0, True, np.zeros(2), np.zeros(2), False, False, False, grasp_hold_error_rad=0.1)
+    assert compute_reward(step, off)[1]["grasp_hold"] == 0.0
+    assert compute_reward(step, on)[1]["grasp_hold"] == pytest.approx(2.0 * 0.75)
+    step.grasp_hold_error_rad = 0.5
+    assert compute_reward(step, on)[1]["grasp_hold"] == 0.0
+    step.grasp_hold_error_rad = None
+    assert compute_reward(step, on)[1]["grasp_hold"] == 0.0
+
