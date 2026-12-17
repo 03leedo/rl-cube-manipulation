@@ -1012,6 +1012,13 @@ class PickPlaceEnv(gym.Env):
         bottom = self._tracker.bottom_height(pose)
         status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
         eef = self._grasp_center()
+        if not grasped and getattr(self, "_holding", False) and not gripper_open:
+            # 잡은 뒤에는 실물(그리퍼 각이 잡힘 범위)처럼 본다: 큐브가 막아 그리퍼가 다 닫히지 않았고
+            # 큐브가 잡는 중심 근처에 있으면 계속 잡힘. 접촉이 한 틱 끊길 때마다 놓침으로 끝나던 것을
+            # 고친다(12/17: 놓침 판정 순간 큐브는 2~4 cm 공중, 잡는 중심에서 6~14 mm. 실물은 운반 중 놓친 적 없음).
+            grasped = (angle > self.gripper_closed_rad + 0.05
+                       and float(np.linalg.norm(pose.center - eef)) < 0.02)
+        self._holding = bool(grasped)
         seen_xyz, seen_yaw = self._seen_cube(pose, eef)
         return {
             "seen_cube": (seen_xyz, seen_yaw),
@@ -1098,6 +1105,7 @@ class PickPlaceEnv(gym.Env):
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)          # seed가 있으면 self.np_random을 다시 만든다
         options = options or {}
+        self._holding = False
         task = self.config["task"]
         # 시작 배치는 이 3번의 추출로만 정한다 → 같은 seed면 기본형·개선형 배치가 같다.
         x = float(self.np_random.uniform(*task["spawn_x_m"]))
