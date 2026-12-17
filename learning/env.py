@@ -724,7 +724,7 @@ ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
 
 
 OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14,
-                         "g15_full_v2": 24}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
+                         "g15_full_v2": 24, "g15_full_v3": 29}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
 
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict, yaw_features=None) -> np.ndarray:
@@ -891,8 +891,9 @@ class PickPlaceEnv(gym.Env):
         if self.full_policy:
             self.action_size = 6
             obs_cfg = cfg["observation"]
-            if obs_cfg.get("version") != "g15_full_v2" or int(obs_cfg.get("size", 0)) != 24:
-                raise ConfigError("control.policy_mode full은 observation g15_full_v2 (size 24)와 함께 쓴다")
+            sizes = {"g15_full_v2": 24, "g15_full_v3": 29}
+            if sizes.get(obs_cfg.get("version")) != int(obs_cfg.get("size", 0)):
+                raise ConfigError("control.policy_mode full은 observation g15_full_v2(24) 또는 g15_full_v3(29)와 함께 쓴다")
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(self.action_size,), dtype=np.float32)
         size = int(cfg["observation"]["size"])
         low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
@@ -1089,6 +1090,7 @@ class PickPlaceEnv(gym.Env):
             valid=True,
             gripper_angle_rad=float(m["gripper_angle"]),
             tool_pitch_rad=float(self.robot.qpos()[1:4].sum()),
+            tip_position_m=tuple(float(v) for v in self.robot.grip_position()),
             ik_valid=self._ik_reject_streak < self.max_ik_rejects,
         )
 
@@ -1479,7 +1481,8 @@ class PickPlaceEnv(gym.Env):
     def _observation(self) -> np.ndarray:
         state = self._controller_state(self._measured)
         if self.full_policy:
-            return np.asarray(self.controller.full_observation(state, self.config["observation"]["error_scale_m"]),
+            return np.asarray(self.controller.full_observation(state, self.config["observation"]["error_scale_m"],
+                                                               self.config["observation"]["version"]),
                               dtype=np.float32)
         goal = self.controller.goal_xy(state)
         if goal is None:

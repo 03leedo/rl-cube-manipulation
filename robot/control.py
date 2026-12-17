@@ -263,8 +263,13 @@ class ControllerState:
     ik_valid: bool = True
     gripper_angle_rad: Optional[float] = None   # full 모드 관측용 측정 그리퍼 각 (#73)
     tool_pitch_rad: Optional[float] = None      # full 모드 관측용 측정 기울기 (관절 합, #73)
+    # full 모드 g15_full_v3: 고정 jaw 끝(gripperframe) 위치. 시뮬·실물 모두 관절각(FK)에서 (#73).
+    # 탑뷰 카메라는 높이를 못 재므로 비전이 아니라 FK 값이다. 나중에 YOLO tip(xy)으로 바꿀 수 있다.
+    tip_position_m: Optional[tuple] = None
 
     def __post_init__(self):
+        if self.tip_position_m is not None:
+            object.__setattr__(self, 'tip_position_m', _vector(self.tip_position_m, 3, 'tip_position_m'))
         for name in ('gripper_angle_rad', 'tool_pitch_rad'):
             if getattr(self, name) is not None:
                 object.__setattr__(self, name, _number(getattr(self, name), name))
@@ -349,6 +354,7 @@ class PhaseController:
 
     # ------------------------------------------------------------------ full 모드 (#73)
     FULL_OBSERVATION_SIZE = 24
+    FULL_OBSERVATION_SIZES = {'g15_full_v2': 24, 'g15_full_v3': 29}
 
     def goal_xyz(self, state):
         """full 모드 진행 보상·관측의 단계 목표점 (잡는 중심이 갈 곳)."""
@@ -369,8 +375,37 @@ class PhaseController:
             return self._grasp_cube_yaw + (state.gripper_yaw_rad - self._grasp_yaw)
         return state.cube_yaw_rad
 
-    def full_observation(self, state, error_scale_m):
-        """full 모드 관측 24개 (g15_full_v2), 모두 [-1, 1]."""
+    def full_observation(self, state, error_scale_m, version='g15_full_v2'):
+        """full 모드 관측, 모두 [-1, 1]. g15_full_v2 24개, g15_full_v3은 뒤에 집게 기준 5개를 더한 29개."""
+        obs = self._full_observation_v2(state, error_scale_m)
+        if version == 'g15_full_v3':
+            obs += self._jaw_frame_features(state, error_scale_m)
+        elif version != 'g15_full_v2':
+            raise ValueError(f'unknown full observation version {version!r}')
+        return tuple(obs)
+
+    def _jaw_frame_features(self, state, error_scale_m):
+        """집게 방향 기준 큐브 위치 5개 (#73, 12/17 영상: 내려오다 고정 jaw가 큐브 윗면에 부딪힘).
+
+        u는 jaw가 닫히는 축 방향, v는 그에 수직(수평). 큐브 xy(탑뷰 비전)와 FK만 쓴다.
+          [0, 1] 잡는 중심 → 큐브 (u, v)
+          [2, 3] 고정 jaw 끝 → 큐브 (u, v)
+          [4]    고정 jaw 끝 높이 - 큐브 중심 높이
+        """
+        scale = float(error_scale_m)
+        clip = lambda v: max(-1.0, min(1.0, float(v)))
+        c, s = math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)
+        cube = state.cube_position_m
+        def jaw(point):
+            dx, dy = cube[0] - point[0], cube[1] - point[1]
+            return [clip((c * dx + s * dy) / scale), clip((-s * dx + c * dy) / scale)]
+        out = jaw(state.eef_position_m)
+        if state.tip_position_m is None:
+            return out + [0.0, 0.0, 0.0]
+        tip = state.tip_position_m
+        return out + jaw(tip) + [clip((tip[2] - cube[2]) / scale)]
+
+    def _full_observation_v2(self, state, error_scale_m):
         cfg = self.config
         scale = float(error_scale_m)
         eef = state.eef_position_m
@@ -394,7 +429,7 @@ class PhaseController:
                 clip(math.remainder(cube_yaw - state.gripper_yaw_rad, math.pi / 2) / (math.pi / 4)),
                 clip(math.remainder(cube_yaw, math.pi / 2) / (math.pi / 4))]
         obs += [clip(v) for v in self.previous_action_xy]
-        return tuple(obs)
+        return obs
 
     def _enter_full(self, phase):
         self._entered.add(phase)

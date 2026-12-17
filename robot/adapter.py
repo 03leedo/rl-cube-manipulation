@@ -274,7 +274,8 @@ class Arm:
         return ControllerState(tuple(centre), (*xy, z), yaw, heading(rotation, self.axis),
                                bool(opened), bool(grasped), bool(lifted), bool(opened and supported),
                                bool(supported), bottom_inside(xy, yaw, self.cfg['task']),
-                               gripper_angle_rad=float(q[5]), tool_pitch_rad=float(sum(q[1:4])))
+                               gripper_angle_rad=float(q[5]), tool_pitch_rad=float(sum(q[1:4])),
+                               tip_position_m=tuple(float(v) for v in frame_xyz))
 
     def target(self, command, joints):
         position = np.asarray(command.target_position_m, float)
@@ -336,8 +337,9 @@ def load_policy(model_path, config_path, config):
     full = config['control'].get('policy_mode', 'phases') == 'full'
     if full:
         # 규칙 단계 없는 정책 (#73): 관측은 PhaseController.full_observation (시뮬 env와 같은 함수)
-        if config['observation'].get('version') != 'g15_full_v2' or int(config['observation']['size']) != 24:
-            raise ValueError('policy_mode full needs observation g15_full_v2 (size 24)')
+        sizes = {'g15_full_v2': 24, 'g15_full_v3': 29}
+        if sizes.get(config['observation'].get('version')) != int(config['observation']['size']):
+            raise ValueError('policy_mode full needs observation g15_full_v2 (24) or g15_full_v3 (29)')
     else:
         build_observation(0, (0, 0), (0, 0), config)
     size = int(config['observation']['size'])
@@ -350,7 +352,8 @@ def load_policy(model_path, config_path, config):
 
     def predict(controller, state):
         if full:
-            obs = np.asarray(controller.full_observation(state, config['observation']['error_scale_m']), dtype=np.float32)
+            obs = np.asarray(controller.full_observation(state, config['observation']['error_scale_m'],
+                                                         config['observation']['version']), dtype=np.float32)
             action, _ = model.predict(obs, deterministic=True)
             return vector(action, actions, 'policy action')
         goal = controller.goal_xy(state)

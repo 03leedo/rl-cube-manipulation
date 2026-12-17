@@ -167,3 +167,30 @@ def test_full_env_no_grasp_bonus_for_off_centre_grasp():
         assert env.reward_config.grasp_valid_radius_m == 0.012 and before == set()
     finally:
         env.close()
+
+
+
+def test_full_v3_adds_jaw_frame_features():
+    c = PhaseController(_config())
+    st = _state(eef_position_m=(0.30, 0.0, 0.03), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0,
+                tip_position_m=(0.30, -0.02, 0.05))
+    v2 = c.full_observation(st, 0.05)
+    v3 = c.full_observation(st, 0.05, "g15_full_v3")
+    assert len(v2) == 24 and len(v3) == 29 and v3[:24] == v2
+    assert v3[24] == pytest.approx(0.2) and v3[25] == pytest.approx(0.0)        # jaw 축(u) 방향 10 mm
+    assert v3[26] == pytest.approx(0.2) and v3[27] == pytest.approx(0.4)        # tip 기준 (10, 20) mm
+    assert v3[28] == pytest.approx((0.05 - 0.0125) / 0.05)
+    rotated = c.full_observation(_state(eef_position_m=(0.30, 0.0, 0.03), cube_position_m=(0.31, 0.0, 0.0125),
+                                        gripper_yaw_rad=math.pi / 2), 0.05, "g15_full_v3")
+    assert rotated[24] == pytest.approx(0.0, abs=1e-9) and rotated[25] == pytest.approx(-0.2)
+
+
+def test_full_env_v3_observation_size():
+    cfg = _config()
+    cfg["observation"].update({"version": "g15_full_v3", "size": 29})
+    env = PickPlaceEnv(config=cfg)
+    try:
+        obs, _ = env.reset(seed=1)
+        assert obs.shape == (29,) and np.all(np.abs(obs) <= 1.0)
+    finally:
+        env.close()
