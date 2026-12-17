@@ -329,6 +329,7 @@ def main(argv=None, env_factory=None) -> Path:
         "action_change_weight": float(config["reward"][f"{args.variant}_action_change_weight"]),
         "policy_selection": selection.as_dict() if selection else None,
         "init_policy": args.init_policy,
+        "demo_episodes": int(training.get("demo_episodes") or 0),
         **git_commit(),
         "packages": package_versions(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -368,6 +369,16 @@ def main(argv=None, env_factory=None) -> Path:
         else:
             model.policy.load_state_dict(source.policy.state_dict())
         print(f"[train] init policy ← {args.init_policy}", flush=True)
+    demo_episodes = int(training.get("demo_episodes") or 0)
+    if demo_episodes > 0:
+        # full 모드(#73): 스크립트 시연 전이를 리플레이 버퍼에 미리 넣는다. 정책 코드에는 들어가지 않는다.
+        from learning.demo import fill_replay_buffer
+        demo_env = (env_factory or make_env)(config, args.variant, None)
+        summary = fill_replay_buffer(model, demo_env, demo_episodes, seed0=10_000_000 + args.seed,
+                                     pitch_action=float(training.get("demo_pitch_action", -0.8)))
+        demo_env.close()
+        print(f"[train] demo → replay buffer {summary}", flush=True)
+        (run_dir / "demo_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     # 학습 중 reset은 seed 없이 호출된다 → 환경 RNG가 이어져 매 회차 다른 배치가 나온다.
     # (평가 seed 0~9를 매 reset마다 강제로 넣지 않는다. practice.md 12.4)
 
