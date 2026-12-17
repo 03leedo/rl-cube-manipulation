@@ -144,6 +144,9 @@ class RewardConfig:
     # 잡기 전(APPROACH·ALIGN_DESCEND)에 큐브가 수평으로 밀린 거리(m)마다 -w (#68). 서보가 늦게 따라와
     # 하강 중 jaw가 큐브를 쳐서 밀면 시간 초과에만 걸리고 벌점이 없어 정책이 피할 이유가 없었다. 기본 0(끔).
     cube_push_weight: float = 0.0
+    # full 모드(#73): 목표 밖에서 놓은 순간 바로 -w. 실패 벌점은 10초 뒤 HOLD 시간 초과에야 와서(할인 후 거의 0)
+    # 들자마자 놓는 쪽으로 배웠다(운반 5~8틱 만에 열기). 기본 0(끔).
+    release_outside_penalty: float = 0.0
     # 잡기 품질 (#71). 손목 방향·잡는 위치를 규칙으로 정하지 않고, 잡은 결과가 얼마나 흔들렸는지로 알려 준다.
     # 들어 올리면 대부분 집게 면에 평행해지므로 들기 직후 각도는 품질을 못 가른다. 규칙 스크립트 200회
     # (기울기 0.56)에서 결과를 가른 것은 아래 두 가지였다 (중앙값).
@@ -182,6 +185,7 @@ class RewardConfig:
             close_turn_weight=float(reward.get("close_turn_weight") or 0.0),
             grasp_slip_weight=float(reward.get("grasp_slip_weight") or 0.0),
             grasp_pitch_weight=float(reward.get("grasp_pitch_weight") or 0.0),
+            release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
             grasp_pitch_target_rad=float(reward.get("grasp_pitch_target_rad", 0.56)),
             grasp_pitch_scale_rad=float(reward.get("grasp_pitch_scale_rad", 0.5)),
         )
@@ -200,6 +204,7 @@ class RewardStep:
     phase_done: bool = False     # 이 틱에서 정책 단계를 끝내고 다음 단계로 넘어갔는지
     grasp_offset_m: float | None = None  # 하강→닫기 전환 틱의 잡는 중심과 실제 큐브 중심 XY 거리 (아니면 None)
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
+    released_outside: bool = False       # full 모드: 이 틱에 목표 밖에서 놓았다 (#73)
     cube_push_m: float = 0.0             # 잡기 전 단계에서 이번 틱 동안 큐브가 수평으로 움직인 거리 (#68)
     close_push_m: float = 0.0            # CLOSE 틱 동안 큐브 수평 이동 (#71)
     close_turn_rad: float = 0.0          # CLOSE 틱 동안 큐브 yaw 변화 (90도 주기) (#71)
@@ -235,6 +240,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "grasp_center": float(center),
         "place_center": float(place),
         "cube_push": -config.cube_push_weight * float(step.cube_push_m),
+        "release": -config.release_outside_penalty * float(step.released_outside),
         "grasp_quality": -(config.close_push_weight * float(step.close_push_m)
                            + config.close_turn_weight * float(step.close_turn_rad)
                            + config.grasp_slip_weight * float(step.grasp_slip_m)),
@@ -1165,7 +1171,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1304,6 +1310,8 @@ class PickPlaceEnv(gym.Env):
             # 닫기·놓기 "명령"만으로 들어가는 단계(CLOSE, LOWER_RELEASE)에는 주지 않는다. 주면 시작하자마자
             # 닫고 버티는 쪽으로 배웠다(10만 Step 3개 run 모두 CLOSE 시간 초과). 잡힘·들림·놓임에만 준다.
             step.phase_done = first and phase in (Phase.LIFT, Phase.TRANSPORT)
+            if phase == Phase.HOLD and phase_before != Phase.HOLD:
+                step.released_outside = not bool(self._controller_state(after).bottom_inside)
             if first and phase == Phase.HOLD:
                 # 놓기 보너스는 큐브 바닥이 목표 안에 놓였을 때만. 어디서든 놓으면 주니 목표 3~5 cm 앞에서
                 # 일찍 놓는 쪽으로 배웠다(15만 Step, 실패 대부분 HOLD 시간 초과, #73).
@@ -1311,7 +1319,10 @@ class PickPlaceEnv(gym.Env):
             if first:
                 self._bonus_phases.add(phase)
             if first and phase == Phase.CLOSE:
-                step.grasp_offset_m = float(np.linalg.norm(m["pose"].center[:2] - m["eef"][:2]))
+                # full 모드는 높이도 정책이 정하므로 3D 거리: 잡는 중심과 (큐브 xy, 잡는 높이).
+                # xy만 보니 큐브 위 1~2 cm 높이에서 닫아 집게 끝으로 잡고 놓쳤다(7만 5천 Step, #73).
+                aim = np.array([*m["pose"].center[:2], self.controller.config.grasp_height_m])
+                step.grasp_offset_m = float(np.linalg.norm(aim - m["eef"]))
             if first and phase == Phase.LIFT:
                 step.grasp_pitch_rad = float(self.robot.qpos()[1:4].sum())
             if first and phase == Phase.HOLD:
