@@ -453,6 +453,15 @@ def wrap_angle(angle: float, period: float = 2.0 * np.pi) -> float:
     return float((angle + 0.5 * period) % period - 0.5 * period)
 
 
+def pitch_fallbacks(pitch: float, limit: float, step: float = 0.05) -> list[float]:
+    """요청 기울기에서 가까운 순서(+, - 번갈아)의 대체 기울기. 시뮬·실물 IK가 같은 순서를 쓴다 (#73)."""
+    out, k = [], 1
+    while k * step <= limit + 1e-9:
+        out += [pitch + k * step, pitch - k * step]
+        k += 1
+    return out
+
+
 @dataclass(frozen=True)
 class IKConfig:
     iterations: int = 40              # 1단계(위치 + 수직) 반복
@@ -471,6 +480,10 @@ class IKConfig:
     # `solve(q, xyz, pitch, roll)`에 목표마다 다른 pitch를 줄 수 있어 같은 규칙을 쓸 수 있다.
     joint_pitch_schedule: dict | None = None
     joint_pitch_tolerance_rad: float = 0.01
+    # full 모드(#73): 정책이 고른 기울기로 못 풀면 가장 가까운 풀리는 기울기로 푼다(±0.05 rad씩, 이 값까지).
+    # 몸통 가까이에서 낮은 기울기는 기구학적으로 닿지 않아 첫 틱부터 IK 실패로 끝났다(12/18 영상 7~8번).
+    # 실물 real.ik_pitch_fallback_rad와 같은 순서로 찾는다. 0이면 끔.
+    pitch_fallback_rad: float = 0.0
 
     def joint_pitch_for(self, target_base_xyz) -> float | None:
         """이 목표에서 쓸 관절 합 pitch. 둘 다 없으면 None (가변 방식)."""
@@ -587,7 +600,12 @@ class SimRobot:
         if joint_pitch is None:                  # full 모드는 정책이 고른 기울기를 준다 (#73)
             joint_pitch = cfg.joint_pitch_for(target_base_xyz)
         if joint_pitch is not None:
-            return self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
+            result = self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
+            for candidate in pitch_fallbacks(joint_pitch, cfg.pitch_fallback_rad):
+                if result.ok:
+                    break
+                result = self._solve_fixed_pitch(target, down, roll, start, candidate)
+            return result
         joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
         joints = self._solve_pose(target, down, roll, joints, 0.0, cfg.position_iterations)
         pos_err, pitch = self._pose_error(target, down)

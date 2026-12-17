@@ -211,3 +211,11 @@ def test_full_v4_estimates_cube_in_hand_from_grasp_offset():
     assert x == pytest.approx(0.20) and y == pytest.approx(0.11)             # 손목 90도 → 어긋남도 90도
     obs = c.full_observation(moved, 0.05, "g15_full_v4")
     assert len(obs) == 31
+
+
+def test_pitch_fallbacks_nearest_first_and_off_by_default():
+    from learning.env import pitch_fallbacks, IKConfig
+    assert pitch_fallbacks(0.6, 0.0) == []
+    got = pitch_fallbacks(0.6, 0.1)
+    assert [round(v, 3) for v in got] == [0.65, 0.55, 0.7, 0.5]
+    assert IKConfig().pitch_fallback_rad == 0.0

@@ -287,9 +287,21 @@ class Arm:
             position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
         # full 정책(#73)은 기울기도 고른다. 아니면 보정한 고정 기울기.
         pitch = self.pitch if command.pitch_rad is None else float(command.pitch_rad)
-        solution = solve(joints[:5], position, pitch,
-                         offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
-                         yaw_period=command.grasp_yaw_period_rad)
+        from learning.env import pitch_fallbacks
+        # full 정책(#73): 그 기울기로 안 닿으면 가장 가까운 닿는 기울기로 (시뮬 ik.pitch_fallback_rad와 같은 순서).
+        limit = float(self.real.get('ik_pitch_fallback_rad') or 0.0) if command.pitch_rad is not None else 0.0
+        for candidate in [pitch] + pitch_fallbacks(pitch, limit):
+            try:
+                solution = solve(joints[:5], position, candidate,
+                                 offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
+                                 yaw_period=command.grasp_yaw_period_rad)
+                pitch = candidate
+                break
+            except ValueError:
+                if candidate == pitch and limit == 0.0:
+                    raise
+        else:
+            raise ValueError('IK target unreachable at requested pitch and fallbacks')
         xyz = tuple(forward_matrix(solution)[:3, 3])
         check_workspace(xyz, pitch, self.hardware['pose_range_limit'])
         return Target(xyz, pitch, float(solution[4]), command.gripper_open,
@@ -310,7 +322,8 @@ def policy_config(config, config_path, model_path):
                                'full_goal_above_cube', 'place_offset_xy_m'}:
                 raise ValueError('unsupported policy control override')
             # full 정책(#73)은 실물 보정 규칙(처짐 적분 xy_lag_gain, 놓는 위치 보정)도 끈다.
-            if set(values.get('real', {})) - {'self_align_grasp', 'xy_lag_gain', 'place_correction_xy_m'}:
+            if set(values.get('real', {})) - {'self_align_grasp', 'xy_lag_gain', 'place_correction_xy_m',
+                                              'ik_pitch_fallback_rad'}:
                 raise ValueError('unsupported policy real override')
             if set(values.get('observation', {})) - {'version', 'size'}:
                 raise ValueError('unsupported policy observation override')

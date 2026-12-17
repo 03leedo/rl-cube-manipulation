@@ -29,3 +29,9 @@ python3 -m robot.control --mode policy --config config.yaml --model policies/ful
 
 `--from-current`는 full 정책이면 손목을 0.56으로 돌리지 않고 지금 자세에서 바로 시작합니다.
 지금 손목 기울기가 0.2~1.4 rad 밖이면 시작을 거부합니다. 실물에서는 아직 확인하지 않았습니다.
+
+## IK 대체 기울기 (12/18 추가)
+
+정책이 고른 손목 기울기로 목표에 닿지 않으면(몸통 가까이에서 낮은 기울기 등) 가장 가까운 닿는 기울기로
+푼다(±0.05 rad씩 최대 0.6). 실물 `real.ik_pitch_fallback_rad: 0.6`, 시뮬 `ik.pitch_fallback_rad`가 같은 순서.
+실물형 시뮬 200회: 141/200 → 147/200 (IK 실패 10 → 0). 정책은 다시 학습하지 않았다.
