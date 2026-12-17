@@ -322,7 +322,7 @@ class SuccessTracker:
         return float(pose.center[2] - self.config.cube_half_size - self.config.surface_z)
 
     def update(self, cube_pose: CubePose, contacts: Contacts, gripper_open: bool,
-               sim_time: float) -> SuccessStatus:
+               sim_time: float, *, grasped: bool = True) -> SuccessStatus:
         """sim_time(물리 시간, 초)까지 진행한 상태로 판정을 갱신한다.
 
         gripper_open은 명령과 실측이 모두 개방일 때만 True로 넘긴다.
@@ -331,7 +331,7 @@ class SuccessTracker:
         dt = max(0.0, float(sim_time) - self._last_time)
         self._last_time = float(sim_time)
 
-        if self.bottom_height(cube_pose) >= cfg.lift_min_height:
+        if grasped and self.bottom_height(cube_pose) >= cfg.lift_min_height:
             self.lifted = True
         corners = cube_bottom_corners(cube_pose.center[:2], cube_pose.yaw, cfg.cube_half_size)
         bottom_inside = corners_inside_square(corners, cfg.goal_x, cfg.goal_y)
@@ -496,7 +496,7 @@ class SimRobot:
 
     # --- IK ------------------------------------------------------------------------------
     def solve_ik(self, target_base_xyz: np.ndarray, roll: float,
-                 seed: np.ndarray | None = None) -> IKResult:
+                 seed: np.ndarray | None = None, *, pitch_rad: float | None = None) -> IKResult:
         """pan/lift/elbow/wrist_flex 4관절로 gripperframe 위치 XYZ를 푼다.
 
         관절 4개에 위치 식 3개라 자유도가 하나 남는다. 남는 자유도로 접근축을 가능하면
@@ -510,7 +510,7 @@ class SimRobot:
         target = self.base_to_world(target_base_xyz)
         down = self._base_rotation() @ DOWN
         start = self.data.qpos[self.qpos_adr[:4]].copy() if seed is None else np.asarray(seed)
-        joint_pitch = cfg.joint_pitch_for(target_base_xyz)
+        joint_pitch = cfg.joint_pitch_for(target_base_xyz) if pitch_rad is None else pitch_rad
         if joint_pitch is not None:
             return self._solve_fixed_pitch(target, down, roll, start, joint_pitch)
         joints = self._solve_pose(target, down, roll, start, cfg.orientation_weight, cfg.iterations)
@@ -723,14 +723,11 @@ class PickPlaceEnv(gym.Env):
         if render_mode not in (None, "rgb_array"):
             raise ValueError(f"지원하지 않는 render_mode: {render_mode!r}")
         self.render_mode = render_mode
-        self.variant = variant
-        self.reward_config = RewardConfig.from_config(cfg, variant)
+        self._configure_policy(variant)
         self.success_config = SuccessConfig.from_config(cfg)
         self.observation_noise = ObservationNoise.from_config(cfg)
         self._noise_rng = None
         self._noise_bias = np.zeros(2)
-        self.environment_version = ENVIRONMENT_VERSION
-        self.observation_version = cfg["observation"]["version"]
 
         self.model = mujoco.MjModel.from_xml_path(str(resolve_path(cfg["model"]["scene"])))
         self.data = mujoco.MjData(self.model)
@@ -758,11 +755,6 @@ class PickPlaceEnv(gym.Env):
         self.surface_geoms = {i for i in (name2id(mujoco.mjtObj.mjOBJ_GEOM, n) for n in ("floor", "checker_surface"))
                               if i >= 0}
 
-        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
-        size = int(cfg["observation"]["size"])
-        low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
-        self.observation_space = gym.spaces.Box(low, np.ones(size, dtype=np.float32), dtype=np.float32)
-
         ctrl = cfg["control"]
         self.initial_qpos = np.asarray(cfg["model"]["initial_qpos"], dtype=np.float64)
         self.max_joint_delta = float(cfg["model"]["max_joint_delta_rad"])
@@ -775,6 +767,16 @@ class PickPlaceEnv(gym.Env):
 
         self._renderer = None
         self._tick_callbacks: list = []
+
+    def _configure_policy(self, variant):
+        self.variant = variant
+        self.reward_config = RewardConfig.from_config(self.config, variant)
+        self.environment_version = ENVIRONMENT_VERSION
+        self.observation_version = self.config["observation"]["version"]
+        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
+        size = int(self.config["observation"]["size"])
+        low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
+        self.observation_space = gym.spaces.Box(low, np.ones(size, dtype=np.float32), dtype=np.float32)
 
     # ----------------------------------------------------------------------------- 측정
     def _grasp_center(self) -> np.ndarray:
@@ -807,7 +809,7 @@ class PickPlaceEnv(gym.Env):
         # 잡힘: 양쪽 jaw가 모두 큐브에 닿고 그리퍼가 열린 상태가 아님 (명령만으로 판정하지 않음)
         grasped = contacts.fixed_jaw and contacts.moving_jaw and not gripper_open
         bottom = self._tracker.bottom_height(pose)
-        status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
+        status = self._update_success(pose, contacts, gripper_open, grasped)
         seen_xyz, seen_yaw = pose.center.copy(), float(pose.yaw)
         noise = self.observation_noise
         if noise.enabled:
@@ -820,6 +822,10 @@ class PickPlaceEnv(gym.Env):
             "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
             "eef": self._grasp_center(), "jaw_yaw": self.robot.jaw_yaw(), "status": status,
         }
+
+    def _update_success(self, pose, contacts, gripper_open, grasped):
+        # 기존 실험은 PhaseController가 양쪽 접촉과 들림 이력을 별도로 확인한다.
+        return self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
 
     def _controller_state(self, m: dict) -> ControllerState:
         status = m["status"]
@@ -839,7 +845,7 @@ class PickPlaceEnv(gym.Env):
         )
 
     # ----------------------------------------------------------------------------- reset
-    def reset(self, *, seed: int | None = None, options: dict | None = None):
+    def _reset_physics(self, seed: int | None, options: dict | None):
         super().reset(seed=seed)          # seed가 있으면 self.np_random을 다시 만든다
         options = options or {}
         task = self.config["task"]
@@ -877,21 +883,24 @@ class PickPlaceEnv(gym.Env):
 
         self.initial_placement = (x, y, yaw)
         self._tracker = SuccessTracker(self.success_config)
-        self.controller = PhaseController(self.config)
         self._ik_reject_streak = 0
         self._ik_reject_count = 0
         self._last_update_time = 0.0
         self._action_changes: list[float] = []
-        self._stage_entry = {"APPROACH": 0.0}
         self._ticks = 0
         self._done = False
         self._termination_reason = ""
         self._success = False
-        self._last_action = np.zeros(2)
-        self._last_previous_action = np.zeros(2)
+        self._last_action = np.zeros(self.action_space.shape)
+        self._last_previous_action = np.zeros(self.action_space.shape)
+        self._last_ik_rejected = False
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        self._reset_physics(seed, options)
+        self.controller = PhaseController(self.config)
+        self._stage_entry = {"APPROACH": 0.0}
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
                                              "grasp_center", "place_center")}
-        self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
         return self._observation(), self._info()
@@ -947,18 +956,7 @@ class PickPlaceEnv(gym.Env):
         d_before = float(np.linalg.norm(destination - m["eef"][:2]))
         before = self.data.ctrl[self.robot.actuators].copy()
         self._apply_command(command, m)
-        target = self.data.ctrl[self.robot.actuators].copy()
-        # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮긴다. 한 번에 바꾸면 서보 토크(±3.35 Nm)가
-        # 포화돼 팔이 출렁인다. 실물 서보도 목표를 받은 뒤 속도 제한으로 따라간다.
-        for i in range(1, self.frame_skip + 1):
-            self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
-            self._mj.mj_step(self.model, self.data)
-        # mj_step 뒤의 site 위치·접촉은 마지막 스텝 시작 때 값이다(2 ms 늦음, 최대 0.8 mm).
-        # 실물은 현재 관절값의 FK를 쓰므로 측정 전에 현재 상태로 다시 계산한다 (#18).
-        self._mj.mj_forward(self.model, self.data)
-        self._ticks += 1
-        after = self._measure()
-        self._measured = after
+        after = self._advance_physics(before)
 
         reason = self._physical_failure(after)
         if reason:
@@ -1012,27 +1010,45 @@ class PickPlaceEnv(gym.Env):
             return "cube_fell"
         return ""
 
+    def _advance_physics(self, before: np.ndarray) -> dict:
+        # 관절 목표를 한 주기(0.05 s) 동안 직선으로 옮겨 토크 포화를 막는다.
+        target = self.data.ctrl[self.robot.actuators].copy()
+        for i in range(1, self.frame_skip + 1):
+            self.data.ctrl[self.robot.actuators] = before + (target - before) * (i / self.frame_skip)
+            self._mj.mj_step(self.model, self.data)
+        # mj_step 직후 site·접촉은 2 ms 전 값이다. 현재 상태로 다시 계산한다 (#18).
+        self._mj.mj_forward(self.model, self.data)
+        self._ticks += 1
+        self._measured = self._measure()
+        return self._measured
+
     def _apply_command(self, command, m: dict) -> None:
         """ControlCommand(잡는 중심 목표·잡는 방향·개방 여부) → 6관절 위치 목표."""
+        self._servo(m, command.target_position_m, command.grasp_yaw_rad,
+                    command.grasp_yaw_period_rad, command.gripper_open)
+
+    def _servo(self, m, position, jaw_yaw, yaw_period, gripper_open, *, pitch_rad=None):
+        """관절 속도 제한 및 IK. 큐브나 작업 단계에 관한 판단은 하지 않는다."""
         q = self.robot.qpos()
         # 관절 목표는 직전 목표에서 이어서 만든다. 측정 관절은 중력·관성으로 목표보다 늦게
         # 따라오므로, 측정값에서 IK를 풀면 목표가 틱마다 흔들린다 (#5 운반 중 진동).
         previous = self.data.ctrl[self.robot.actuators[:4]].copy()
         offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
         grip = self.robot.grip_position()
-        target = np.asarray(command.target_position_m, dtype=np.float64) - offset
+        target = np.asarray(position, dtype=np.float64) - offset
         # 한 주기에 잡는 중심이 움직이는 거리를 제한한다. 제한이 없으면 LIFT·내려놓기에서
         # 50 mm를 0.05 s에 내려가 큐브를 작업면에 박는다 (#5).
         step = target - grip
         length = float(np.linalg.norm(step))
         if length > self.max_eef_step:
             target = grip + step * (self.max_eef_step / length)
-        roll = self.robot.roll_to_align(float(command.grasp_yaw_rad), float(command.grasp_yaw_period_rad))
+        roll = self.robot.roll_to_align(float(jaw_yaw), float(yaw_period))
         roll = q[ROLL] + np.clip(roll - q[ROLL], -self.max_joint_delta, self.max_joint_delta)
 
         joints = None
         for scale in (1.0, 0.5, 0.25, 0.125):                    # 11주차 IK 재시도 방식
-            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous)
+            result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous,
+                                         pitch_rad=pitch_rad)
             if result.ok:
                 joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
                 break
@@ -1043,7 +1059,7 @@ class PickPlaceEnv(gym.Env):
             joints = previous                                          # 직전 목표 유지
         else:
             self._ik_reject_streak = 0
-        gripper = self.gripper_open_rad if command.gripper_open else self.gripper_closed_rad
+        gripper = self.gripper_open_rad if gripper_open else self.gripper_closed_rad
         self.robot.command(np.concatenate([joints, [roll, gripper]]))
 
     # ----------------------------------------------------------------------------- 출력
@@ -1056,11 +1072,20 @@ class PickPlaceEnv(gym.Env):
         return build_observation(self.controller.phase, error, self.controller.previous_action_xy, self.config)
 
     def _info(self) -> dict:
+        return {
+            **self._sim_info(),
+            "stage": self.controller.phase.name,
+            "hold_elapsed_s": float(self.controller.hold_elapsed_s),
+            "action_xy": self._last_action.tolist(),
+            "previous_action_xy": self._last_previous_action.tolist(),
+            "stage_entry_times_s": dict(self._stage_entry),
+        }
+
+    def _sim_info(self) -> dict:
         m = self._measured
         status = m["status"]
         x, y, yaw = self.initial_placement
         return {
-            "stage": self.controller.phase.name,
             "elapsed_s": float(self.data.time),
             "success": self._success,
             "is_success": self._success,
@@ -1073,14 +1098,10 @@ class PickPlaceEnv(gym.Env):
             "released": bool(status.released),
             "bottom_inside": bool(status.bottom_inside),
             "supported": bool(status.supported),
-            "hold_elapsed_s": float(self.controller.hold_elapsed_s),
-            "action_xy": self._last_action.tolist(),
-            "previous_action_xy": self._last_previous_action.tolist(),
             "reward_terms": dict(self._last_terms),
             "ik_rejected": bool(self._last_ik_rejected),
             "ik_reject_count": int(self._ik_reject_count),
             "mean_action_change": float(np.mean(self._action_changes)) if self._action_changes else 0.0,
-            "stage_entry_times_s": dict(self._stage_entry),
             "grasped": m["grasped"],
             "gripper_angle_rad": float(m["gripper_angle"]),
             "environment_version": self.environment_version,

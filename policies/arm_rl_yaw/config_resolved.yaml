@@ -1,0 +1,79 @@
+task:
+  frame_id: base_link
+  cube_size_m: 0.025
+  spawn_x_m:
+  - 0.27
+  - 0.33
+  spawn_y_m:
+  - -0.06
+  - 0.06
+  spawn_yaw_rad:
+  - -3.141592653589793
+  - 3.141592653589793
+  goal_center_xy_m:
+  - 0.39
+  - 0.0
+  goal_side_m: 0.05
+  time_limit_s: 30.0
+  hold_time_s: 2.0
+  lift_min_height_m: 0.01
+  resting_tolerance_m: 0.003
+  max_resting_tilt_rad: 0.1745
+model:
+  scene: models/pickplace_scene.xml
+  surface_z_m: -0.0048495945
+  initial_qpos:
+  - -5.21229e-05
+  - -0.767110505
+  - 1.51528516
+  - 0.0
+  - 0.0
+  - 0.2
+  max_joint_delta_rad: 0.22
+  max_eef_step_m: 0.008
+  grasp_center_offset_m:
+  - -0.01
+  - 0.0
+  - 0.0165
+  ik:
+    iterations: 7
+    position_iterations: 0
+    damping: 0.01
+    orientation_weight: 0.05
+    max_pitch_rad: 0.7
+    max_position_error_m: 0.002
+observation:
+  version: g15_arm_relative_v1
+  size: 7
+control:
+  action_size: 6
+  policy_period_s: 0.05
+  gripper_open_rad: 0.35
+  gripper_closed_rad: 0.0
+training:
+  algorithm: angle_search
+  observation_noise:
+    cube_xy_bias_std_m: 0.0
+    cube_xy_std_m: 0.0
+    cube_yaw_std_rad: 0.0
+effective:
+  variant: arm
+  algorithm: angle_search
+  environment_version: g15_arm_6d_v1
+  observation_version: g15_arm_relative_v1
+  observation_size: 7
+  action_size: 6
+  config: config.yaml
+  run_name: arm_yaw_search
+  workers: 8
+  batch: 6
+  population: 24
+  iterations: 9
+  bins: 10
+  ticks: 8
+  seed: 143
+  refine_from: policies/arm_rl
+  init_kind: best
+  augment: false
+  angle_episodes: 512
+  updates: 120

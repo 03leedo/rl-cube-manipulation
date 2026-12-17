@@ -54,7 +54,6 @@ TRIAL_COLUMNS = (
     "success", "termination_reason", "elapsed_s", "last_stage",
     "mean_action_change", "ik_reject_count",
 )
-EXTRA_COLUMNS = ("success_time_s", "return", "ticks", *[f"t_enter_{stage}" for stage in STAGES])
 
 # 시작 영역 경계 배치 8개: x 양 끝 × y 양 끝 × yaw {0, 45도}
 EDGE_CASE_PLACEMENTS = [
@@ -97,6 +96,10 @@ def make_env(config: dict, variant: str, render_mode: str | None = None):
     """실제 MuJoCo 환경. 테스트에서는 env_factory로 가짜 환경을 넣는다."""
     from learning.env import PickPlaceEnv
 
+    if variant == "arm":
+        from learning.arm import ArmEnv
+
+        return ArmEnv(config=config, render_mode=render_mode)
     return PickPlaceEnv(config["_source"], render_mode, variant=variant, config=config)
 
 
@@ -106,19 +109,44 @@ def load_sac(path: Path):
     return SAC.load(str(path), device="cpu")
 
 
+def load_model(path: Path):
+    if path.suffix == ".npz":
+        from learning.arm import ArmPolicy
+
+        return ArmPolicy.load(path)
+    return load_sac(path)
+
+
 POLICY_FILES = {"final": "policy_final.zip",   # 학습 마지막 Step
                 "best": "policy_best.zip"}     # 학습 중 결정적 선택 평가로 고른 정책 (#23)
 
 
 def load_run(run: str, policy: str = "final") -> tuple[Path, dict]:
-    """runs/<run>/의 정책 경로와 학습 때 확정한 설정."""
-    run_dir = RUNS_DIR / run
+    """학습 실행 이름 또는 policies/ 아래에 보관한 실행 디렉터리를 읽는다."""
+    run_dir = resolve_path(run) if Path(run).parts[:1] == ("policies",) else RUNS_DIR / run
     policy_path = run_dir / POLICY_FILES[policy]
     config_path = run_dir / "config_resolved.yaml"
+    direct = policy_path.with_suffix(".npz").exists()
+    if direct:
+        policy_path = policy_path.with_suffix(".npz")
+    elif (run_dir / "policy_best.npz").exists() or (run_dir / "policy_final.npz").exists():
+        raise SystemExit(f"{policy_path.with_suffix('.npz')} 파일이 없다. --policy best 또는 final을 확인한다.")
     for path in (policy_path, config_path):
         if not path.exists():
             raise SystemExit(f"[evaluate] {path} 이(가) 없다. 먼저 learning.train으로 {run}을 학습한다.")
-    config = load_config(config_path)
+    if direct:
+        from learning.arm import ARM_KEYS, OBS_VERSION, VERSION
+
+        config = load_config(config_path, required=ARM_KEYS)
+        meta = config.get("effective", {})
+        if (meta.get("variant") != "arm" or meta.get("environment_version") != VERSION
+                or meta.get("observation_version") != OBS_VERSION
+                or config.get("observation") != {"version": OBS_VERSION, "size": 7}
+                or config["control"].get("action_size") != 6
+                or meta.get("observation_size") != 7 or meta.get("action_size") != 6):
+            raise ValueError("incompatible arm run config")
+    else:
+        config = load_config(config_path)
     if "effective" not in config:
         raise SystemExit(f"[evaluate] {config_path}에 effective 항목이 없다 (train.py가 만든 파일이 아님).")
     return policy_path, config
@@ -356,8 +384,12 @@ def trial_row(trial: int, seed: int, info: dict, total_reward: float) -> dict:
         "return": round(total_reward, 6),
         "ticks": int(info["ticks"]),
     }
-    for stage in STAGES:
-        row[f"t_enter_{stage}"] = entries.get(stage, "")
+    if info["stage"] == "ARM_RL":
+        for name in ("lifted", "released", "supported", "bottom_inside", "hold_elapsed_s"):
+            row[name] = info[name]
+    else:
+        for stage in STAGES:
+            row[f"t_enter_{stage}"] = entries.get(stage, "")
     return row
 
 
@@ -372,7 +404,7 @@ def summarize(rows: list[dict]) -> dict:
         "mean_action_change": mean_or_none(row["mean_action_change"] for row in rows),
         "stage_reach_rate": {
             stage: sum(row[f"t_enter_{stage}"] != "" for row in rows) / n if n else None
-            for stage in STAGES
+            for stage in STAGES if n and f"t_enter_{stage}" in rows[0]
         },
         "termination_reasons": dict(Counter(row["termination_reason"] for row in rows)),
     }
@@ -393,7 +425,7 @@ def evaluate_policy(policy, env, seeds: list[int], output_dir: Path, placements=
         write_csv(output_dir / "steps" / f"seed_{seed}.csv", step_log.records)
         print(f"[evaluate] trial {trial} seed {seed}: {'SUCCESS' if row['success'] else 'FAIL'} "
               f"({row['termination_reason']}, {row['elapsed_s']:.2f} s, last {row['last_stage']})", flush=True)
-    write_csv(output_dir / "trials.csv", rows, TRIAL_COLUMNS + EXTRA_COLUMNS)
+    write_csv(output_dir / "trials.csv", rows, TRIAL_COLUMNS)
     return summarize(rows)
 
 
@@ -413,7 +445,7 @@ def run_evaluate(args, env_factory, load_policy) -> int:
         summary = evaluate_policy(policy, env, seeds, output_dir, placements)
     finally:
         env.close()
-    shutil.copyfile(RUNS_DIR / args.run / "config_resolved.yaml", output_dir / "config_resolved.yaml")
+    shutil.copyfile(policy_path.with_name("config_resolved.yaml"), output_dir / "config_resolved.yaml")
     summary = {
         "run": args.run,
         "variant": effective["variant"],
@@ -846,7 +878,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=["check", "view", "evaluate", "compare", "video"], required=True)
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--check-success", action="store_true")
-    parser.add_argument("--run")
+    parser.add_argument("--run", help="runs/의 학습 이름 또는 policies/ 아래에 보관한 정책 폴더")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--seeds", nargs="+", type=int)
     parser.add_argument("--baseline")
@@ -880,7 +912,7 @@ def main(argv=None, env_factory=None, load_policy=None) -> int:
     args = parse_args(argv)
     select_gl_backend(args.mode, args.gl)
     env_factory = env_factory or make_env
-    load_policy = load_policy or load_sac
+    load_policy = load_policy or load_model
 
     import torch
 

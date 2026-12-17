@@ -2,6 +2,18 @@
 
 002분반 15조 · 이도헌, 박한별, 곽동헌
 
+## 로봇팔 전체 동작을 강화학습으로 제어하는 실험
+
+`codex/arm-rl-retrain`의 [시뮬레이션 정책](policies/arm_rl_yaw/policy_best.npz)은 0.05초마다 XYZ 이동량, 손목 기울기와 집게 방향, 집게 개폐를 결정한다. 8단계 제어기를 거치지 않는다. [학습 방법과 비교 기록](records/arm_rl/README.md)에 재학습 명령, 실패 사례, 실물 적용 한계를 정리했다.
+
+```bash
+python -m learning.evaluate --mode evaluate --run policies/arm_rl_yaw --policy best --seeds 0 1 2 3 4 5 6 7 8 9 --output runs/arm_replay
+```
+
+공식 10개 배치는 모두 성공했다. 별도 100개 배치에서는 기존 정책이 95회, 새 정책이 92회 성공했다. 새 모델은 MuJoCo 전용이다. 아래 실물 절차는 기존 12차원 관측·2차원 행동 SAC와 8단계 제어기를 사용한다.
+
+## 기존 프로젝트와 실물 실행 방식
+
 무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·운반 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
 
 **MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.

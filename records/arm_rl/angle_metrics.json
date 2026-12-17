@@ -1,0 +1,7 @@
+{
+  "training_ticks": 79914,
+  "training_horizon": 121,
+  "episodes": 512,
+  "yaw_center_rad": -0.1595340019401067,
+  "wall_seconds": 53.22
+}
