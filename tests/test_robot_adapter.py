@@ -561,3 +561,24 @@ class RobotAdapterTests(unittest.TestCase):
             trial.receive_cube(json.dumps(dict(json.loads(self.occluded()), **change)))
             self.assertIsNone(trial.started)
             self.assertEqual(trial.cube_session, 's')
+
+
+def test_wrist_policy_override_sets_sizes_and_turns_off_self_align(tmp_path):
+    """#71: 정책별 설정이 행동·관측 크기를 바꾸고 실물 손목 고정을 끈다. 다른 real 키는 거부."""
+    import pytest
+    from robot.adapter import policy_config
+    cfg = {"control": {"action_size": 2}, "observation": {"version": "v1", "size": 12},
+           "real": {"self_align_grasp": True, "tool_pitch_rad": 0.56}}
+    model = tmp_path / "p.zip"
+    entry = {"policy_phases": ["APPROACH", "ALIGN_DESCEND", "TRANSPORT"], "action_size": 3,
+             "policy_yaw_scale_rad": 0.785, "observation": {"version": "yaw", "size": 14},
+             "real": {"self_align_grasp": False}}
+    cfg["real"]["policy_control_overrides"] = {"p.zip": entry}
+    out = policy_config(cfg, tmp_path / "config.yaml", model)
+    assert out["control"]["action_size"] == 3 and out["control"]["policy_yaw_scale_rad"] == 0.785
+    assert out["observation"] == {"version": "yaw", "size": 14}
+    assert out["real"]["self_align_grasp"] is False and out["real"]["tool_pitch_rad"] == 0.56
+    assert "observation" not in out["control"] and "real" not in out["control"]
+    entry["real"] = {"tool_pitch_rad": 0.9}
+    with pytest.raises(ValueError):
+        policy_config(cfg, tmp_path / "config.yaml", model)

@@ -385,3 +385,60 @@ def test_initial_grasp_center_range_moves_start_and_keeps_placement():
     assert moved.initial_placement == base.initial_placement
     assert np.allclose(moved._measured["eef"], [0.24, -0.05, 0.08], atol=0.002)
     assert not np.allclose(base._measured["eef"], [0.24, -0.05, 0.08], atol=0.01)
+
+
+def test_wrist_policy_observation_and_action_sizes():
+    """#71: 손목 정책 설정이면 관측 14·행동 3, 행동 0은 규칙 손목과 같다."""
+    import math
+    cfg = load_config()
+    cfg["control"]["policy_yaw_scale_rad"] = math.pi / 4
+    cfg["control"]["action_size"] = 3
+    cfg["observation"]["version"] = "g15_xy_phase8_prev2_yaw_v1"
+    cfg["observation"]["size"] = 14
+    obs = build_observation(0, (0.03, 0.0), (0.0, 0.0), cfg, (0.5, -0.25))
+    assert obs.shape == (14,) and obs[12] == 0.5 and obs[13] == -0.25
+    env = PickPlaceEnv(config=cfg)
+    assert env.action_space.shape == (3,) and env.observation_space.shape == (14,)
+    obs, _ = env.reset(seed=3)
+    obs, *_ = env.step(np.array([0.0, 0.0, 1.0], np.float32))
+    assert obs.shape == (14,) and obs[12] == pytest.approx(1.0)
+    with pytest.raises(ValueError):
+        cfg["observation"]["size"] = 12
+        build_observation(0, (0.0, 0.0), (0.0, 0.0), cfg)
+
+
+def test_widened_policy_keeps_old_actions_and_values():
+    """#71: 늘린 정책은 새 관측을 무시하고 새 행동 0을 내며, critic 값도 그대로다."""
+    import torch
+    from gymnasium import spaces
+    from stable_baselines3 import SAC
+    from learning.widen import widen_state_dict
+
+    class Dummy:
+        def __init__(self, obs, act):
+            low = np.concatenate([np.zeros(8), -np.ones(obs - 8)]).astype(np.float32)
+            self.observation_space = spaces.Box(low, np.ones(obs, np.float32))
+            self.action_space = spaces.Box(-1, 1, (act,), np.float32)
+
+    def model(obs, act):
+        import gymnasium as gym
+
+        class E(gym.Env):
+            observation_space = Dummy(obs, act).observation_space
+            action_space = Dummy(obs, act).action_space
+        return SAC("MlpPolicy", E(), policy_kwargs=dict(net_arch=[16, 16]), device="cpu", seed=1)
+
+    old, new = model(12, 2), model(14, 3)
+    new.policy.load_state_dict(widen_state_dict(old.policy.state_dict(), new.policy.state_dict(), 12, 2))
+    obs = np.random.default_rng(0).uniform(-1, 1, 14).astype(np.float32)
+    obs[:8] = 0; obs[1] = 1
+    a_old, _ = old.predict(obs[:12], deterministic=True)
+    a_new, _ = new.predict(obs, deterministic=True)
+    np.testing.assert_allclose(a_new[:2], a_old, atol=1e-6)
+    assert a_new[2] == pytest.approx(0.0, abs=1e-6)
+    with torch.no_grad():
+        act = torch.as_tensor(a_new[None])
+        q_old = old.critic(torch.as_tensor(obs[None, :12]), act[:, :2])
+        q_new = new.critic(torch.as_tensor(obs[None]), act)
+    for a, b in zip(q_old, q_new):
+        assert a.item() == pytest.approx(b.item(), abs=1e-5)

@@ -356,8 +356,17 @@ def main(argv=None, env_factory=None) -> Path:
         source = SAC.load(args.init_policy, device=args.device)
         if (source.observation_space.shape != env.observation_space.shape
                 or source.action_space.shape != env.action_space.shape):
-            raise SystemExit("[train] --init-policy의 관측·행동 크기가 현재 환경과 다르다")
-        model.policy.load_state_dict(source.policy.state_dict())
+            # 손목 정책(#71): 관측·행동 칸이 뒤에 늘어난 경우만 기존 가중치를 옮기고 새 칸은 0에서 시작한다.
+            # 그 외 크기 차이는 widen_state_dict가 거부한다.
+            from learning.widen import widen_state_dict
+            state = widen_state_dict(source.policy.state_dict(), model.policy.state_dict(),
+                                     source.observation_space.shape[0], source.action_space.shape[0])
+            model.policy.load_state_dict(state)
+            print("[train] init policy widened: obs "
+                  f"{source.observation_space.shape[0]}→{model.observation_space.shape[0]}, action "
+                  f"{source.action_space.shape[0]}→{model.action_space.shape[0]}", flush=True)
+        else:
+            model.policy.load_state_dict(source.policy.state_dict())
         print(f"[train] init policy ← {args.init_policy}", flush=True)
     # 학습 중 reset은 seed 없이 호출된다 → 환경 RNG가 이어져 매 회차 다른 배치가 나온다.
     # (평가 seed 0~9를 매 reset마다 강제로 넣지 않는다. practice.md 12.4)

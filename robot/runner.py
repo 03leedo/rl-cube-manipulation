@@ -491,7 +491,7 @@ class Trial:
                        and abs(float(q[5]) - previous[1]) <= self.arm.encoder_tick)
             self.grasp_sample = (sample_time, float(q[5])) if state.grasped else None
             state = replace(state, grasped=bool(settled))
-        action = self.predict(controller, state) if controller.policy_active else (0, 0)
+        action = self.predict(controller, state) if controller.policy_active else (0,) * controller.action_size
         now = time.monotonic()
         self.check(now)
         cmd, _ = controller.update(state, action, now - self.last_update)

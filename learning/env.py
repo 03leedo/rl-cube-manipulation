@@ -658,15 +658,23 @@ class SimRobot:
 #   [0:8]  단계 one-hot (robot.control.Phase 순서)
 #   [8:10] (현재 단계 목적지 XY − 잡는 중심 XY) / error_scale_m, [-1, 1]로 자름
 #   [10:12] 직전에 실제로 채택된 XY 행동 (새 단계 진입 시 0)
+#   손목 정책(g15_xy_phase8_prev2_yaw_v1, size 14, #71)은 PhaseController.yaw_features 2개를 더한다:
+#   [12] 현재 손목 오프셋 / policy_yaw_scale_rad, [13] 규칙 닫힘축이 팔 수직 방향에서 벗어난 각 / (pi/2)
 
 ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
 
 
-def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) -> np.ndarray:
+OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14}
+
+
+def build_observation(stage, goal_error_xy, previous_action_xy, config: dict, yaw_features=None) -> np.ndarray:
     obs_cfg = config["observation"]
-    if (obs_cfg["version"] != "g15_xy_phase8_prev2_v1" or obs_cfg["size"] != 12
+    if (OBSERVATION_CONTRACTS.get(obs_cfg["version"]) != obs_cfg["size"]
             or tuple(obs_cfg["stage_order"]) != PHASE_NAMES):
         raise ValueError("unsupported observation contract")
+    size = int(obs_cfg["size"])
+    if (size == 14) != (float(config["control"].get("policy_yaw_scale_rad", 0.0) or 0.0) > 0.0):
+        raise ValueError("observation size 14 needs control.policy_yaw_scale_rad > 0 (and 12 needs 0)")
     scale = np.asarray(obs_cfg["error_scale_m"], dtype=np.float64)
     if scale.shape not in ((), (2,)) or not np.isfinite(scale).all() or np.any(scale <= 0):
         raise ValueError("error_scale_m must be a positive scalar or XY pair")
@@ -674,10 +682,15 @@ def build_observation(stage, goal_error_xy, previous_action_xy, config: dict) ->
     previous = np.asarray(previous_action_xy, dtype=np.float64)
     if error.shape != (2,) or previous.shape != (2,) or not np.isfinite([error, previous]).all():
         raise ValueError("expected finite XY error and previous action")
-    observation = np.zeros(12, dtype=np.float32)
+    observation = np.zeros(size, dtype=np.float32)
     observation[Phase(stage)] = 1.0
     observation[8:10] = np.clip(error / scale, -1.0, 1.0)
     observation[10:12] = np.clip(previous, -1.0, 1.0)
+    if size == 14:
+        extra = np.asarray((0.0, 0.0) if yaw_features is None else yaw_features, dtype=np.float64)
+        if extra.shape != (2,) or not np.isfinite(extra).all():
+            raise ValueError("expected two finite yaw features")
+        observation[12:14] = np.clip(extra, -1.0, 1.0)
     return observation
 
 
@@ -768,7 +781,8 @@ class PickPlaceEnv(gym.Env):
         self.surface_geoms = {i for i in (name2id(mujoco.mjtObj.mjOBJ_GEOM, n) for n in ("floor", "checker_surface"))
                               if i >= 0}
 
-        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
+        self.action_size = 3 if float(cfg["control"].get("policy_yaw_scale_rad", 0.0) or 0.0) > 0.0 else 2
+        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(self.action_size,), dtype=np.float32)
         size = int(cfg["observation"]["size"])
         low = np.concatenate([np.zeros(8), -np.ones(size - 8)]).astype(np.float32)
         self.observation_space = gym.spaces.Box(low, np.ones(size, dtype=np.float32), dtype=np.float32)
@@ -1022,7 +1036,7 @@ class PickPlaceEnv(gym.Env):
     def step(self, action):
         if self._done:
             raise RuntimeError("회차가 끝났다. reset()을 먼저 호출한다.")
-        action = np.clip(np.asarray(action, dtype=np.float64).reshape(2), -1.0, 1.0)
+        action = np.clip(np.asarray(action, dtype=np.float64).reshape(self.action_size), -1.0, 1.0)
         total = 0.0
         terms_sum = {k: 0.0 for k in self._last_terms}
         while True:
@@ -1032,7 +1046,7 @@ class PickPlaceEnv(gym.Env):
                 terms_sum[key] += value
             if self._done or self.controller.policy_active:
                 break
-            action = np.zeros(2)            # 규칙 단계: 정책 행동을 쓰지 않는다
+            action = np.zeros(self.action_size)  # 규칙 단계: 정책 행동을 쓰지 않는다
         self._last_terms = terms_sum
         terminated = self._done and self._termination_reason != "time_limit"
         truncated = self._done and self._termination_reason == "time_limit"
@@ -1215,7 +1229,8 @@ class PickPlaceEnv(gym.Env):
         if goal is None:
             goal = state.eef_position_m[:2]
         error = np.asarray(goal, dtype=np.float64) - self._measured["eef"][:2]
-        return build_observation(self.controller.phase, error, self.controller.previous_action_xy, self.config)
+        return build_observation(self.controller.phase, error, self.controller.previous_action_xy, self.config,
+                                 self.controller.yaw_features(state))
 
     def _info(self) -> dict:
         m = self._measured

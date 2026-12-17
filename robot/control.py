@@ -105,6 +105,10 @@ class ControllerConfig:
     # 0보다 크면 하강 중 정책 행동을 잔차(residual)로 쓴다: XY = 규칙 목표점(goal_xy) + 행동 × 이 값(m).
     # 0이면 접근·운반과 같이 현재 위치 + 행동 × action_scale_xy_m. ALIGN_DESCEND가 정책 단계일 때만 쓴다.
     descend_residual_scale_m: float = 0.0
+    # 0보다 크면 정책 행동이 3개가 된다: 세 번째 값 × 이 값(rad)을 접근·하강 중 손목 닫힘축 목표
+    # (규칙 방향: 큐브 변에 평행)에 더한다. 0 = 규칙대로. 손목 정렬 판정도 이 목표 기준이다 (#71).
+    # 0이면 기존과 같이 행동 2개.
+    policy_yaw_scale_rad: float = 0.0
     phase_timeout_s: float = 10.0
     time_limit_s: float = 30.0
     hold_time_s: float = 2.0
@@ -134,6 +138,8 @@ class ControllerConfig:
             raise ValueError('descend_residual_scale_m must be in [0, 0.01)')
         if self.descend_residual_scale_m > 0.0 and Phase.ALIGN_DESCEND not in self.policy_phases:
             raise ValueError('descend_residual_scale_m needs ALIGN_DESCEND in policy_phases')
+        if not 0.0 <= self.policy_yaw_scale_rad <= math.pi / 2:
+            raise ValueError('policy_yaw_scale_rad must be in [0, pi/2]')
         if not 0.0 <= self.hold_clear_back_m < 0.15:
             raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
@@ -160,7 +166,8 @@ class ControllerConfig:
         values = {key: control[key] for key in required}
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
                     'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
-                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m'):
+                    'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m',
+                    'policy_yaw_scale_rad'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -169,8 +176,9 @@ class ControllerConfig:
         configured_order = config.get('observation', {}).get('stage_order', PHASE_NAMES)
         if tuple(configured_order) != PHASE_NAMES:
             raise ValueError('observation.stage_order does not match Phase order')
-        if control.get('action_size', 2) != 2:
-            raise ValueError('PhaseController requires two XY actions')
+        expected = 3 if float(control.get('policy_yaw_scale_rad', 0.0) or 0.0) > 0.0 else 2
+        if control.get('action_size', 2) != expected:
+            raise ValueError(f'PhaseController requires action_size {expected}')
         return cls(**values)
 
 
@@ -245,6 +253,7 @@ class PhaseController:
         self.phase_elapsed_s = 0.0
         self.hold_elapsed_s = 0.0
         self.previous_action_xy = (0.0, 0.0)
+        self.yaw_offset_rad = 0.0          # 정책이 고른 손목 목표 오프셋 (#71)
         self.done = False
         self.success = False
         self.reason = ''
@@ -265,6 +274,30 @@ class PhaseController:
         """Reset continuous-hold evidence even between policy ticks."""
         self._stable_before = False
         self.hold_elapsed_s = 0.0
+
+    @property
+    def action_size(self):
+        return 3 if self.config.policy_yaw_scale_rad > 0.0 else 2
+
+    def yaw_features(self, state):
+        """정책 관측용 손목 특징 2개 (#71), 둘 다 [-1, 1].
+
+        [0] 현재 손목 오프셋 / policy_yaw_scale_rad
+        [1] 규칙 닫힘축 방향이 '팔 방향에 수직인 수평 방향'(손목을 돌리지 않은 방향)에서
+            벗어난 각 / (pi/2). 기울인 집게는 이 값이 클수록 돌렸을 때 닫힘축이 수평에서 벗어난다.
+        잡기 전(접근·하강)에만 의미가 있고 그 뒤 단계는 0.
+        """
+        if self.phase > Phase.ALIGN_DESCEND or self.config.policy_yaw_scale_rad <= 0.0:
+            return (0.0, 0.0)
+        x, y = state.cube_position_m[:2]
+        neutral = math.atan2(y, x) + math.pi / 2
+        rule = self._approach_target_yaw(state)
+        turn = math.remainder(rule - neutral, math.pi)
+        return (max(-1.0, min(1.0, self.yaw_offset_rad / self.config.policy_yaw_scale_rad)),
+                max(-1.0, min(1.0, turn / (math.pi / 2))))
+
+    def _wrist_target_yaw(self, state):
+        return self._approach_target_yaw(state) + self.yaw_offset_rad
 
     @property
     def policy_active(self):
@@ -322,10 +355,10 @@ class PhaseController:
     def _aligned(self, state):
         if self.config.grasp_axis_yaw_rad is None:
             # A square cube has equivalent grasp directions every pi/2.
-            error = math.remainder(state.cube_yaw_rad - state.gripper_yaw_rad, math.pi / 2)
+            error = math.remainder(state.cube_yaw_rad + self.yaw_offset_rad - state.gripper_yaw_rad, math.pi / 2)
         else:
             # 닫힘축은 180도 돌려도 같은 선이다(고정·움직이는 jaw 위치만 바뀜). 명령 주기와 같게 pi로 본다.
-            error = math.remainder(self._approach_target_yaw(state) - state.gripper_yaw_rad,
+            error = math.remainder(self._wrist_target_yaw(state) - state.gripper_yaw_rad,
                                    2 * math.pi if self.config.grasp_axis_fixed_side else math.pi)
         return abs(error) <= self.config.yaw_tolerance_rad
 
@@ -350,8 +383,10 @@ class PhaseController:
         dt = _number(dt, 'dt')
         if dt < 0:
             raise ValueError('dt must be nonnegative')
-        action = _vector(action_xy, 2, 'action_xy')
+        action = _vector(action_xy, self.action_size, 'action')
         action = tuple(max(-1.0, min(1.0, value)) for value in action)
+        yaw_action = action[2] if len(action) == 3 else 0.0
+        action = action[:2]
         self.elapsed_s += dt
         self.phase_elapsed_s += dt
         if not state.valid:
@@ -424,6 +459,9 @@ class PhaseController:
 
         use_policy = self.policy_active and self.phase == phase
         applied = action if use_policy else (0.0, 0.0)
+        if use_policy and self.phase <= Phase.ALIGN_DESCEND and self.config.policy_yaw_scale_rad > 0.0:
+            # 정렬 판정은 위에서 직전 틱의 목표로 했다. 새 목표는 이번 명령부터 쓴다.
+            self.yaw_offset_rad = yaw_action * self.config.policy_yaw_scale_rad
         smoothing = cfg.transport_action_smoothing
         if use_policy and self.phase == Phase.TRANSPORT and smoothing > 0.0:
             # 운반 시작 틱의 직전 행동은 0이므로 출발도 완만해진다.
@@ -453,7 +491,7 @@ class PhaseController:
         }[self.phase]
         yaw = self._place_yaw if self.phase >= Phase.LIFT else self._grasp_yaw
         if yaw is None:
-            yaw = self._approach_target_yaw(state)
+            yaw = self._wrist_target_yaw(state)
         period = math.pi / 2
         if cfg.grasp_axis_yaw_rad is not None and self.phase <= Phase.CLOSE:
             period = 2 * math.pi if cfg.grasp_axis_fixed_side else math.pi

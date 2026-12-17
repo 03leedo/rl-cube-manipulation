@@ -297,9 +297,18 @@ def policy_config(config, config_path, model_path):
     overrides = config['real'].get('policy_control_overrides', {})
     for path, values in overrides.items():
         if (Path(config_path).parent / path).resolve() == Path(model_path).resolve():
-            if set(values) - {'policy_phases', 'descend_residual_scale_m'}:
+            # 손목 정책(#71)은 행동·관측 크기가 달라 observation과 control을 함께 바꾸고,
+            # 실물 손목 고정(real.self_align_grasp)도 정책별로 끌 수 있다.
+            control = {k: v for k, v in values.items() if k not in ('observation', 'real')}
+            if set(control) - {'policy_phases', 'descend_residual_scale_m', 'action_size', 'policy_yaw_scale_rad'}:
                 raise ValueError('unsupported policy control override')
-            return {**config, 'control': {**config['control'], **values}}
+            if set(values.get('real', {})) - {'self_align_grasp'}:
+                raise ValueError('unsupported policy real override')
+            if set(values.get('observation', {})) - {'version', 'size'}:
+                raise ValueError('unsupported policy observation override')
+            return {**config, 'control': {**config['control'], **control},
+                    'observation': {**config['observation'], **values.get('observation', {})},
+                    'real': {**config['real'], **values.get('real', {})}}
     return config
 
 
@@ -319,17 +328,20 @@ def load_policy(model_path, config_path, config):
         if snapshot[section] != config[section]:
             raise ValueError(f'policy config mismatch: {section}')
     build_observation(0, (0, 0), (0, 0), config)
+    size = int(config['observation']['size'])
+    actions = int(config['control'].get('action_size', 2))
     model = SAC.load(model_path, device='cpu')
-    if model.observation_space.shape != (12,) or model.action_space.shape != (2,):
-        raise ValueError('policy requires observation[12] and action[2]')
+    if model.observation_space.shape != (size,) or model.action_space.shape != (actions,):
+        raise ValueError(f'policy requires observation[{size}] and action[{actions}]')
     if not (np.all(model.action_space.low == -1) and np.all(model.action_space.high == 1)):
         raise ValueError('unexpected SAC action bounds')
 
     def predict(controller, state):
         goal = controller.goal_xy(state)
         error = np.subtract(goal, state.eef_position_m[:2])
-        obs = build_observation(controller.phase, error, controller.previous_action_xy, config)
+        obs = build_observation(controller.phase, error, controller.previous_action_xy, config,
+                                controller.yaw_features(state))
         action, _ = model.predict(obs, deterministic=True)
-        return vector(action, 2, 'policy action')
+        return vector(action, actions, 'policy action')
 
     return predict
