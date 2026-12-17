@@ -337,7 +337,7 @@ def load_policy(model_path, config_path, config):
     full = config['control'].get('policy_mode', 'phases') == 'full'
     if full:
         # 규칙 단계 없는 정책 (#73): 관측은 PhaseController.full_observation (시뮬 env와 같은 함수)
-        sizes = {'g15_full_v2': 24, 'g15_full_v3': 29}
+        sizes = {'g15_full_v2': 24, 'g15_full_v3': 29, 'g15_full_v4': 31}
         if sizes.get(config['observation'].get('version')) != int(config['observation']['size']):
             raise ValueError('policy_mode full needs observation g15_full_v2 (24) or g15_full_v3 (29)')
     else:

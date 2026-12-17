@@ -194,3 +194,20 @@ def test_full_env_v3_observation_size():
         assert obs.shape == (29,) and np.all(np.abs(obs) <= 1.0)
     finally:
         env.close()
+
+
+
+def test_full_v4_estimates_cube_in_hand_from_grasp_offset():
+    c = PhaseController(_config())
+    st = _state(eef_position_m=(0.30, 0.0, 0.02), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0)
+    c.update(st, (0, 0, 0, 0.0, 0, -1.0), 0.05)                              # 닫기
+    held = _state(eef_position_m=(0.30, 0.0, 0.02), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0,
+                  gripper_open=False, grasped=True)
+    c.update(held, (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    assert c.phase >= Phase.LIFT
+    moved = _state(eef_position_m=(0.20, 0.10, 0.06), cube_position_m=(0.31, 0.0, 0.0125),   # 가려진 옛 관측
+                   gripper_yaw_rad=math.pi / 2, gripper_open=False, grasped=True)
+    x, y = c.cube_xy_estimate(moved)
+    assert x == pytest.approx(0.20) and y == pytest.approx(0.11)             # 손목 90도 → 어긋남도 90도
+    obs = c.full_observation(moved, 0.05, "g15_full_v4")
+    assert len(obs) == 31

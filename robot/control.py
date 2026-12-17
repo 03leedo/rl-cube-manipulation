@@ -331,6 +331,7 @@ class PhaseController:
         self._grasp_xy = None
         self._grasp_yaw = None
         self._grasp_cube_yaw = None
+        self._grasp_offset_jaw = None
         self._place_yaw = None
         self._approach_yaw = None
         self._last_command = None
@@ -354,7 +355,7 @@ class PhaseController:
 
     # ------------------------------------------------------------------ full 모드 (#73)
     FULL_OBSERVATION_SIZE = 24
-    FULL_OBSERVATION_SIZES = {'g15_full_v2': 24, 'g15_full_v3': 29}
+    FULL_OBSERVATION_SIZES = {'g15_full_v2': 24, 'g15_full_v3': 29, 'g15_full_v4': 31}
 
     def goal_xyz(self, state):
         """full 모드 진행 보상·관측의 단계 목표점 (잡는 중심이 갈 곳)."""
@@ -378,11 +379,24 @@ class PhaseController:
     def full_observation(self, state, error_scale_m, version='g15_full_v2'):
         """full 모드 관측, 모두 [-1, 1]. g15_full_v2 24개, g15_full_v3은 뒤에 집게 기준 5개를 더한 29개."""
         obs = self._full_observation_v2(state, error_scale_m)
-        if version == 'g15_full_v3':
+        if version in ('g15_full_v3', 'g15_full_v4'):
             obs += self._jaw_frame_features(state, error_scale_m)
-        elif version != 'g15_full_v2':
+        if version == 'g15_full_v4':
+            # 놓을 곳 - 추정 큐브 위치(잡는 중심이 아니라 큐브 기준). 잡기 전에는 측정 큐브와 같다.
+            clip = lambda v: max(-1.0, min(1.0, float(v)))
+            cube = self.cube_xy_estimate(state)
+            obs += [clip((p - q) / float(error_scale_m)) for p, q in zip(self.place_xy, cube)]
+        elif version not in ('g15_full_v2', 'g15_full_v3'):
             raise ValueError(f'unknown full observation version {version!r}')
         return tuple(obs)
+
+    def cube_xy_estimate(self, state):
+        """잡은 뒤에는 잡힌 순간의 어긋남을 손목과 함께 돌려 잡는 중심에 더한다. 아니면 측정 큐브 xy."""
+        if self.phase >= Phase.LIFT and self._grasp_offset_jaw is not None:
+            u, v = self._grasp_offset_jaw
+            c, s = math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)
+            return (state.eef_position_m[0] + c * u - s * v, state.eef_position_m[1] + s * u + c * v)
+        return tuple(state.cube_position_m[:2])
 
     def _jaw_frame_features(self, state, error_scale_m):
         """집게 방향 기준 큐브 위치 5개 (#73, 12/17 영상: 내려오다 고정 jaw가 큐브 윗면에 부딪힘).
@@ -456,6 +470,12 @@ class PhaseController:
                 # "닫히며 집게 면에 맞춰진다"고 가정하면 운반 중 큐브 각 추정이 40도씩 틀렸다.
                 self._grasp_cube_yaw = state.cube_yaw_rad
                 self._grasp_xy = state.eef_position_m[:2]
+                # 잡힌 순간 큐브가 잡는 중심에서 어긋난 양(jaw 기준). 운반 중에는 탑뷰가 큐브를 가려서
+                # 이 값과 손목 회전으로 큐브 위치를 추정한다 (#73, 놓은 큐브가 목표에서 12~25 mm 어긋남).
+                c, s = math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)
+                dx = state.cube_position_m[0] - state.eef_position_m[0]
+                dy = state.cube_position_m[1] - state.eef_position_m[1]
+                self._grasp_offset_jaw = (c * dx + s * dy, -s * dx + c * dy)
                 self._enter_full(Phase.TRANSPORT if state.lifted else Phase.LIFT)
         elif phase in (Phase.LIFT, Phase.TRANSPORT):
             if self._open_command:
