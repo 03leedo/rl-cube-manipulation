@@ -124,6 +124,9 @@ class ControllerConfig:
     min_height_m: Optional[float] = None     # None이면 grasp_height_m - 0.012
     max_height_m: Optional[float] = None     # None이면 transport_height_m + 0.03
     pitch_range_rad: tuple = (0.5, 1.1)       # 안전 한계: 실물에서 0.5 아래는 자세가 어렵다 (12/17)
+    # 보상 목표점만 바꾼다(제어 아님): 큐브에서 멀면 접근 높이, 가까우면 잡는 높이를 목표로 진행 보상.
+    # 끄면 처음부터 잡는 높이로 끌려 내려가 옆으로 다가가며 큐브를 밀었다(10만 Step, 최소 거리 3~6 cm).
+    full_goal_above_cube: bool = False
     workspace_x_m: tuple = (0.12, 0.46)
     workspace_y_m: tuple = (-0.22, 0.22)
     gripper_open_rad: Optional[float] = None
@@ -140,6 +143,10 @@ class ControllerConfig:
             if name == 'policy_mode':
                 if self.policy_mode not in ('phases', 'full'):
                     raise ValueError("policy_mode must be 'phases' or 'full'")
+                continue
+            if name == 'full_goal_above_cube':
+                if not isinstance(self.full_goal_above_cube, bool):
+                    raise ValueError('full_goal_above_cube must be true or false')
                 continue
             if name == 'grasp_axis_fixed_side':
                 if not isinstance(self.grasp_axis_fixed_side, bool):
@@ -214,6 +221,7 @@ class ControllerConfig:
                     'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m',
                     'policy_yaw_scale_rad', 'policy_mode', 'action_scale_z_m', 'grip_threshold',
                     'min_height_m', 'max_height_m', 'workspace_x_m', 'workspace_y_m', 'pitch_range_rad',
+                    'full_goal_above_cube',
                     'gripper_open_rad', 'gripper_closed_rad'):
             if key in control:
                 values[key] = control[key]
@@ -346,7 +354,9 @@ class PhaseController:
         """full 모드 진행 보상·관측의 단계 목표점 (잡는 중심이 갈 곳)."""
         cfg = self.config
         if self.phase <= Phase.CLOSE:
-            return (*state.cube_position_m[:2], cfg.grasp_height_m)
+            cube = state.cube_position_m[:2]
+            far = cfg.full_goal_above_cube and math.dist(state.eef_position_m[:2], cube) > 3 * cfg.xy_tolerance_m
+            return (*cube, cfg.approach_height_m if far else cfg.grasp_height_m)
         if self.phase <= Phase.TRANSPORT:
             px, py = self.place_xy
             far = math.dist(state.eef_position_m[:2], (px, py)) > 3 * cfg.xy_tolerance_m

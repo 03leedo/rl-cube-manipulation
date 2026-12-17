@@ -142,3 +142,14 @@ def test_full_env_start_pitch_is_randomized():
         assert max(pitches) - min(pitches) > 0.2
     finally:
         env.close()
+
+
+def test_full_goal_above_cube_when_far():
+    cfg = _config()
+    cfg["control"]["full_goal_above_cube"] = True
+    c = PhaseController(cfg)
+    far = _state(eef_position_m=(0.22, 0.05, 0.06))
+    near = _state(eef_position_m=(0.30, 0.0, 0.06))
+    assert c.goal_xyz(far)[2] == pytest.approx(c.config.approach_height_m)
+    assert c.goal_xyz(near)[2] == pytest.approx(c.config.grasp_height_m)
+    assert PhaseController(_config()).goal_xyz(far)[2] == pytest.approx(c.config.grasp_height_m)
