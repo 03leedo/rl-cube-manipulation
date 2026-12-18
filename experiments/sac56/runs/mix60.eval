@@ -1,0 +1,5 @@
+policies/free_sac_56_mix/policy_final.zip steps 60000 updates 30000
+n 48 succ 40 good 35 place 39 stay 35 rec 7 TV 28.0 26.4 backtrack 12.6 steady 46 0.6 12.4 time 11.4 sag 13.3 Counter({'success': 40, 'limit': 8})
+n 6 succ 6 good 6 place 6 stay 6 rec 0 TV 25.9 17.9 backtrack 7.5 steady 6 0.8 11.3 time 11.3 sag 13.8 Counter({'success': 6})
+n 32 succ 28 good 0 place 19 stay 0 rec 9 TV 97.7 16.2 backtrack 0.0 steady 9 2.1 38.1 time 11.7 sag 16.2 Counter({'success': 28, 'cube_out_of_workspace': 3, 'limit': 1})
+n 24 succ 23 good 23 place 23 stay 23 rec 0 TV 33.0 29.1 backtrack 13.1 steady 23 2.7 10.8 time 6.8 sag 0.0 Counter({'success': 23, 'time_limit': 1})

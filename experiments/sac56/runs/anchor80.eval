@@ -1,0 +1,5 @@
+runs/anchor/policy_80000.zip steps 80000 updates 32500
+n 48 succ 38 good 34 place 37 stay 35 rec 9 TV 27.9 26.7 backtrack 12.6 steady 46 0.6 11.6 time 11.4 sag 13.7 Counter({'success': 38, 'limit': 10})
+n 6 succ 6 good 6 place 6 stay 6 rec 0 TV 25.8 18.0 backtrack 7.5 steady 6 0.8 11.3 time 11.4 sag 13.4 Counter({'success': 6})
+n 32 succ 29 good 0 place 19 stay 0 rec 10 TV 97.7 18.1 backtrack 0.0 steady 10 2.2 39.0 time 11.2 sag 15.1 Counter({'success': 29, 'limit': 2, 'cube_out_of_workspace': 1})
+n 24 succ 22 good 22 place 22 stay 22 rec 0 TV 33.1 27.9 backtrack 13.0 steady 22 2.9 10.8 time 6.9 sag 0.0 Counter({'success': 22, 'time_limit': 1, 'ik_failure': 1})

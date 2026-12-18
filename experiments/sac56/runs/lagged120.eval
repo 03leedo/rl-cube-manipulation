@@ -1,0 +1,5 @@
+runs/lagged/policy_120000.zip steps 120000 updates 45000
+n 48 succ 21 good 20 place 20 stay 21 rec 25 TV 23.9 23.6 backtrack 11.3 steady 46 1.7 13.1 time 11.3 sag 13.6 Counter({'limit': 27, 'success': 21})
+n 6 succ 4 good 4 place 4 stay 4 rec 2 TV 22.9 14.7 backtrack 8.5 steady 6 1.6 13.3 time 11.1 sag 12.8 Counter({'success': 4, 'limit': 2})
+n 32 succ 28 good 0 place 11 stay 0 rec 18 TV 100.9 16.8 backtrack 0.0 steady 18 5.8 42.9 time 11.8 sag 14.4 Counter({'success': 28, 'limit': 3, 'cube_out_of_workspace': 1})
+n 24 succ 18 good 17 place 18 stay 17 rec 2 TV 33.5 25.4 backtrack 8.9 steady 18 2.6 9.7 time 6.7 sag 0.0 Counter({'success': 18, 'time_limit': 6})

@@ -1,0 +1,52 @@
+[WARN] [1797599181.261848287] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797599181.276395965] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2116, 2119), 'shoulder_lift': (0, 0, 1275, 1274), 'elbow_flex': (0, 0, 3056, 3070), 'wrist_flex': (0, 0, 2288, 2288), 'wrist_roll': (0, 0, 3132, 3127), 'gripper': (0, 0, 2459, 2457)}
+[WARN] [1797599184.442119005] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797599248.975571097] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797599248.988766560] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2090 goal=2090 actual=2094 error_ticks=-4
+[INFO] [1797599248.989929076] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2173 goal=2173 actual=2209 error_ticks=-36
+[INFO] [1797599248.990880773] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2257 goal=2257 actual=2259 error_ticks=-2
+[INFO] [1797599248.991785557] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2079 goal=2079 actual=2095 error_ticks=-16
+[INFO] [1797599248.994349793] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3362 goal=3362 actual=3344 error_ticks=18
+[INFO] [1797599248.995727289] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2456 error_ticks=3
+[WARN] [1797599611.134582028] [arm_driver]: Servo torque disabled
+[WARN] [1797599701.289521343] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓

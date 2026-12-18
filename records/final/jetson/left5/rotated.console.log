@@ -1,0 +1,25 @@
+[INFO] [1797603487.935103392] [g15_control]: {"event": "monitor", "monotonic_s": 34879.415573818, "samples": {"joints": {"value": [0.14726215563702155, -1.428136113521532, 1.5999419617647237, 0.5123495831538042, 1.55545651891604, 0.619728238305799], "age_s": 0.01753919499606127}, "fk": {"value": [0.21567166045969327, -0.0343936808198792, 0.04152356708788414], "age_s": 0.0173067430005176}, "cube": {"value": {"seq": 267223, "capture_stamp_sec": 1797603487.8390536, "frame_id": "base_link", "valid": true, "x_m": 0.2922180764396099, "y_m": 0.052965729907955145, "yaw_rad": 0.07460164268170245, "confidence": 0.8431971669197083, "top_face_area_px2": 302.0, "reason": "ok", "session_id": "f8b2566bc3cb43cbaf8e5dcf82eb24d7", "processed_stamp_sec": 1797603487.9011233}, "age_s": 0.0845127076972858}}, "running": false, "cube_rx_age_s": 0.030247447000874672, "cube_occluded": false, "target": null}
+[INFO] [1797603488.934043778] [g15_control]: {"event": "monitor", "monotonic_s": 34880.415847575, "samples": {"joints": {"value": [0.14726215563702155, -1.428136113521532, 1.5999419617647237, 0.5123495831538042, 1.55545651891604, 0.619728238305799], "age_s": 0.01659892099996796}, "fk": {"value": [0.21567166045969327, -0.0343936808198792, 0.04152356708788414], "age_s": 0.016401060995121952}, "cube": {"value": {"seq": 267242, "capture_stamp_sec": 1797603488.7893865, "frame_id": "base_link", "valid": true, "x_m": 0.2922411668139452, "y_m": 0.054042155068574835, "yaw_rad": 0.11318021758349833, "confidence": 0.8412566781044006, "top_face_area_px2": 318.0, "reason": "ok", "session_id": "f8b2566bc3cb43cbaf8e5dcf82eb24d7", "processed_stamp_sec": 1797603488.8936365}, "age_s": 0.11997169208916603}}, "running": false, "cube_rx_age_s": 0.03595536899956642, "cube_occluded": false, "target": null}
+[INFO] [1797603489.941993494] [g15_control]: {"event": "monitor", "monotonic_s": 34881.415663914, "samples": {"joints": {"value": [0.14726215563702155, -1.428136113521532, 1.5999419617647237, 0.5123495831538042, 1.55545651891604, 0.619728238305799], "age_s": 0.012008398000034504}, "fk": {"value": [0.21567166045969327, -0.0343936808198792, 0.04152356708788414], "age_s": 0.011816681995696854}, "cube": {"value": {"seq": 267257, "capture_stamp_sec": 1797603489.7890131, "frame_id": "base_link", "valid": true, "x_m": 0.2916464124172442, "y_m": 0.05405628957635954, "yaw_rad": -0.08266251509379594, "confidence": 0.8576967716217041, "top_face_area_px2": 311.5, "reason": "ok", "session_id": "f8b2566bc3cb43cbaf8e5dcf82eb24d7", "processed_stamp_sec": 1797603489.892329}, "age_s": 0.12290300706808921}}, "running": false, "cube_rx_age_s": 0.03741373399680015, "cube_occluded": false, "target": null}
+Traceback (most recent call last):
+  File "/usr/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/usr/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/wen/free-sac56/robot/control.py", line 559, in <module>
+    main()
+  File "/home/wen/free-sac56/robot/control.py", line 553, in main
+    run(args)
+  File "/home/wen/free-sac56/robot/runner.py", line 823, in run
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

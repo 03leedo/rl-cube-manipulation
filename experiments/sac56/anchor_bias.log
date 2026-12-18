@@ -1,0 +1,12 @@
+slip [-4, 3] controller success, true placement at end w/success, placed1, reclosed 2 2 1 11
+vision [-4, 3] controller success, true placement at end w/success, placed1, reclosed 1 1 12 11
+zero [-4, 3] controller success, true placement at end w/success, placed1, reclosed 12 12 12 0
+slip [-10, -3] controller success, true placement at end w/success, placed1, reclosed 5 5 7 5
+vision [-10, -3] controller success, true placement at end w/success, placed1, reclosed 5 5 12 5
+zero [-10, -3] controller success, true placement at end w/success, placed1, reclosed 12 12 12 0
+slip [-14, -7] controller success, true placement at end w/success, placed1, reclosed 7 7 7 5
+vision [-14, -7] controller success, true placement at end w/success, placed1, reclosed 7 7 12 5
+zero [-14, -7] controller success, true placement at end w/success, placed1, reclosed 12 12 11 1
+slip [-17, -10] controller success, true placement at end w/success, placed1, reclosed 11 11 11 1
+vision [-17, -10] controller success, true placement at end w/success, placed1, reclosed 11 9 10 1
+zero [-17, -10] controller success, true placement at end w/success, placed1, reclosed 11 11 10 2

@@ -2,6 +2,12 @@
 
 002분반 15조 · 이도헌, 박한별, 곽동헌
 
+## final · 12월 18일 실물 시험과 YOLO 추가 학습
+
+[실험 보고서](docs/final.md) · [실물 성공 설정과 후속 후보](policies/final/) · [실물 로그](records/final/) · [새 YOLO 모델](vision/experiments/g15_joint253_v1/candidate/) · [253장 데이터셋](vision/datasets/g15_253/)
+
+마지막 실물 성공 설정은 **fine9**입니다. **fine10**은 사전 점검에서 멈췄습니다. 실물 성공 회차에 사용한 기존 YOLO와 추가 학습한 후보를 별도 경로로 구분했습니다. 아래 설명에는 이전 실험의 내용도 포함됩니다.
+
 ## 12월 16일 G15 이동 절차를 유지한 하강 XY 보정
 
 [새 모델](policies/descend_xy_sac/policy_final.zip)은 12월 16일 실물 기록에 쓰인 [기존 SAC](policies/descend_ftpc_n_s12/policy.zip)의 접근·운반 출력을 그대로 쓴다. 하강 정렬(`ALIGN_DESCEND`)에서만 기존 SAC의 XY 출력 75%와 새로 학습한 SAC의 출력 25%를 합친다. 보정 한도는 기존과 같은 축별 ±2 mm다. 높이, 손목, 집게, 단계 전환과 안전 검사는 원래 제어기가 담당한다.
