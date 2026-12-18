@@ -102,6 +102,11 @@ def _iterate(q, target, pitch, offset, axis, desired):
             columns.append((error - residual(shifted)) / 1e-5)
         jac = np.column_stack(columns)
         step = np.linalg.solve(jac.T @ jac + 0.0001 * np.eye(len(variables)), jac.T @ error)
+        previous = q.copy()
         for index, joint in enumerate(variables):
             q[joint] = np.clip(q[joint] + np.clip(step[index], -0.20, 0.20), LOWER[joint], UPPER[joint])
+        if np.max(np.abs(q - previous)) < 1e-9:
+            # 관절이 더 움직이지 않으면(대개 한계에 걸림) 남은 반복도 같은 q라 실패가 확정된다.
+            # 실물 full 정책은 닿지 않는 기울기를 여러 개 시도하므로 여기서 끊어야 제어 주기를 지킨다.
+            return None
     return None

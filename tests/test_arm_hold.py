@@ -299,3 +299,51 @@ def test_elbow_diagnostics_no_bus_access_while_releasing_or_unobserved(arm):
         driver._elbow_pub.get_subscription_count.return_value = 1
         driver._publish_elbow_feedback()
         read.assert_not_called()
+
+
+@pytest.mark.parametrize('auto', [True, False])
+def test_small_servo_limit_overshoot_holds_at_limit(arm, auto):
+    # 12/18 손으로 놓은 시작 자세: elbow 3092, 서보 한계 [872, 3089] → 한계로 당겨 유지한다.
+    sim, driver = arm
+    sim.auto_enable = auto
+    actual = sim.reg[3][56]
+    sim.reg[3][11] = actual - 3
+    if not auto:
+        # 실물 펌웨어: 목표가 현재 위치와 다른 축만 목표 패킷에 토크가 켜진다.
+        def pulled_only(address):
+            if address == 41:
+                sim.reg[3][40] = 1
+            return 0
+        sim.on_packet = pulled_only
+    request(driver)
+    assert driver._torque_enabled
+    assert all(r[40] == 1 for r in sim.reg.values())
+    assert sim.reg[3][42] == actual - 3
+    assert driver._target[2] == sim.bus.tick_to_rad('elbow_flex', actual - 3)
+    assert all(sim.reg[m][42] == sim.reg[m][56] for m in (1, 2, 4, 5, 6))
+
+
+def test_large_servo_limit_overshoot_still_refused(arm):
+    sim, driver = arm
+    sim.reg[3][11] = sim.reg[3][56] - hw.SERVO_LIMIT_CLAMP_TICKS - 1
+    request(driver)
+    assert not driver._torque_enabled and not sim.packets
+
+
+def test_axis_read_before_auto_enable_is_read_again(arm):
+    # 12/18 실물: 첫 축을 읽은 직후 토크가 켜져 그 축만 꺼짐으로 보였다.
+    sim, driver = arm
+    sim.auto_enable = True
+    read, stale = sim.bus.inspect_hold, []
+
+    def inspect():
+        rows = read()
+        if sim.packets and not stale:
+            stale.append(True)
+            mode, _, goal, actual = rows['shoulder_pan']
+            rows['shoulder_pan'] = (mode, 0, goal, actual)
+        return rows
+    sim.bus.inspect_hold = inspect
+    request(driver)
+    assert stale and driver._torque_enabled
+    assert all(r[40] == 1 for r in sim.reg.values())
