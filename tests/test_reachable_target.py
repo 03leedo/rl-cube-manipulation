@@ -114,3 +114,21 @@ def test_start_here_accepts_policy_posture_and_refuses_folded_pose(arm):
     low[3] -= .25                                          # 손목만 굽혀 집게 기울기가 벗어난 자세
     with pytest.raises(ValueError, match='start-here'):
         ready.check_start_here(arm, low)
+
+
+@pytest.mark.parametrize('limit,turn_deg,rotated_deg', [(0.0, 16.0, 0.0), (0.35, 16.0, 16.0),
+                                                         (0.35, 30.0, math.degrees(0.35)), (0.35, -4.0, -4.0)])
+def test_self_align_turns_wrist_toward_rotated_cube(arm, limit, turn_deg, rotated_deg):
+    # 12/18 034947·035357: 보정 방향에서 12~16도 돌아간 큐브를 한쪽 jaw만 물어 실패.
+    arm.real['self_align_max_rotate_rad'] = limit
+    heading = arm.real['self_align_heading_rad']
+    q = reachable_q(arm)
+    frame = forward_matrix(q[:5])[:3, 3]
+    cube = dict(x_m=0.30, y_m=0.0, yaw_rad=heading + math.radians(turn_deg), valid=True,
+                capture_stamp_sec=1.0, z_m=None)
+    state = arm.state(frame, q, cube)
+    jaw = heading + math.radians(rotated_deg)
+    assert math.remainder(state.cube_yaw_rad - jaw, math.pi / 2) == pytest.approx(0.0, abs=1e-9)
+    left = math.radians(turn_deg - rotated_deg)                 # 닫으며 맞출 나머지 각도
+    extra = arm.cfg['task']['cube_size_m'] / 2 * (abs(math.cos(left)) + abs(math.sin(left)) - 1)
+    assert state.cube_position_m[:2] == pytest.approx((0.30 + extra * math.cos(jaw), extra * math.sin(jaw)))

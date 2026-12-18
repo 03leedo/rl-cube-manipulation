@@ -266,6 +266,12 @@ class Arm:
             # so the arm reproduces that posture and its offset holds exactly.
             axis = float(self.real.get('self_align_heading_rad', self.control['grasp_axis_yaw_rad']))
             turn = math.remainder(yaw - axis, math.pi / 2)
+            # 12/18: 큐브가 보정 방향에서 12~16도 돌아가 있으면 닫으며 맞춰지지 않고 한쪽 jaw만 모서리에
+            # 닿아 빈 집게로 판정됐다(034947·035357, 성공 회차는 2~5도). 시뮬처럼 손목을 큐브 쪽으로
+            # 돌리되 self_align_max_rotate_rad까지만 돌리고, 남은 각도만 jaw가 닫으며 맞추게 한다. 0이면 이전 동작.
+            limit = float(self.real.get('self_align_max_rotate_rad') or 0.0)
+            rotate = max(-limit, min(limit, turn))
+            axis, turn = axis + rotate, turn - rotate
             half = self.cfg['task']['cube_size_m'] / 2
             extra = half * (abs(math.cos(turn)) + abs(math.sin(turn))) - half
             xy = (xy[0] + extra * math.cos(axis), xy[1] + extra * math.sin(axis))
