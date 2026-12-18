@@ -174,7 +174,9 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   xy_lag_stall_m: 0.0005  # 직전 단계 대비 손목 이동이 이보다 작을 때만 보정을 누적 (12/16 먼 큐브에서 누적 과다로 지나침)
   xy_lag_decay: 0.8  # 손목이 움직이는 단계마다 보정에 곱하는 감쇠
   # 실물 전용 단계 전환 허용값. 12/16 팔이 다 펴진 목표 영역에서 서보 처짐으로 운반 높이 5~7 mm 낮아 운반 단계 시간 초과
-  controller_tolerance_overrides: {z_tolerance_m: 0.008}
+  # 12/18: x 0.40에서 놓은 뒤 손목이 운반 높이까지 못 올라가(명령 6 cm, 실측 2.8~3.6 cm) 물러나기 10 s 초과.
+  # 놓은 XY 위에서 물러나기 시작 높이보다 5 mm 올라오면 물러나기를 끝낸다(robot/control.py retreat_min_rise_m).
+  controller_tolerance_overrides: {z_tolerance_m: 0.008, retreat_min_rise_m: 0.005}
   # 12/16: 고정 pitch에서는 45도 큐브에 jaw를 평행하게 맞출 수 없고 손목을 돌리면 잡는 점 보정이 틀어짐.
   # 손목은 항상 보정한 가로 방향으로 두고, 넓게 벌린 jaw가 닫히며 큐브를 돌려 맞춘다.
   self_align_grasp: true

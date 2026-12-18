@@ -171,7 +171,7 @@ class Arm:
             raise ValueError('missing real policy calibration: ' + ', '.join(missing))
         # Real-arm-only tolerances for phase transitions (never the policy's observation).
         overrides = self.real.get('controller_tolerance_overrides') or {}
-        if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m'}:
+        if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m', 'retreat_min_rise_m'}:
             raise ValueError('unsupported controller_tolerance_overrides')
         self.controller = PhaseController({**self.cfg, 'control': {**self.cfg['control'], **overrides}})
         self.held = None

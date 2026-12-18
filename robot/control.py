@@ -99,6 +99,10 @@ class ControllerConfig:
     # 잡는 높이에 닿으면 원래 위치로 돌아온 뒤 닫는다. 0이면 기존 동작.
     descend_side_offset_m: float = 0.0
     hold_clear_back_m: float = 0.0
+    # 0보다 크면 물러나기(RETREAT)를 운반 높이 도달 대신, 놓은 XY 위에서 RETREAT 시작 높이보다 이만큼
+    # 올라왔을 때도 끝난 것으로 본다(m). 12/18 실물: x 0.40에서 팔이 처져 명령 6 cm에 손목이 2.8~3.6 cm에
+    # 머물러 놓은 뒤 10 s 시간 초과. 실물 전용(real.controller_tolerance_overrides), 시뮬 기본 0.
+    retreat_min_rise_m: float = 0.0
     # 정책이 XY를 정하는 단계 (#56). 기본은 접근·운반. ALIGN_DESCEND를 넣으면 하강 중 XY도 정책이
     # 정하고(높이·손목 방향·전환 판정은 그대로 규칙), descend_side_offset_m은 정책 목표점에 들어간다.
     policy_phases: tuple = (Phase.APPROACH, Phase.TRANSPORT)
@@ -141,6 +145,8 @@ class ControllerConfig:
             raise ValueError('place_residual_scale_m must be in [0, 0.01)')
         if (self.place_residual_scale_m > 0.0) != (Phase.LOWER_RELEASE in self.policy_phases):
             raise ValueError('LOWER_RELEASE policy needs place_residual_scale_m > 0 and vice versa')
+        if not 0.0 <= self.retreat_min_rise_m < 0.05:
+            raise ValueError('retreat_min_rise_m must be in [0, 0.05)')
         if not 0.0 <= self.hold_clear_back_m < 0.15:
             raise ValueError('hold_clear_back_m must be in [0, 0.15)')
         if not 0.0 <= self.transport_action_smoothing < 1.0:
@@ -168,7 +174,7 @@ class ControllerConfig:
         for key in ('yaw_tolerance_rad', 'phase_timeout_s', 'place_offset_xy_m', 'transport_action_smoothing',
                     'grasp_axis_yaw_rad', 'grasp_axis_fixed_side', 'descend_side_offset_m',
                     'hold_clear_back_m', 'policy_phases', 'descend_residual_scale_m',
-                    'place_residual_scale_m'):
+                    'place_residual_scale_m', 'retreat_min_rise_m'):
             if key in control:
                 values[key] = control[key]
         for key in ('goal_center_xy_m', 'time_limit_s', 'hold_time_s'):
@@ -264,6 +270,7 @@ class PhaseController:
         self._place_yaw = None
         self._approach_yaw = None
         self._place_target = None
+        self._retreat_z = None
         self._last_command = None
 
     @property
@@ -422,9 +429,15 @@ class PhaseController:
             if not self._releasing and self._at(state, place, cfg.place_height_m):
                 self._releasing = True
             elif self._releasing and state.gripper_open and state.released and not state.grasped:
+                self._retreat_z = state.eef_position_m[2]     # 놓은 높이에서부터 올라온 만큼을 잰다
                 self._enter(Phase.RETREAT)
         elif phase == Phase.RETREAT:
-            if self._at(state, self.place_xy, cfg.transport_height_m):
+            z = state.eef_position_m[2]
+            self._retreat_z = z if self._retreat_z is None else min(self._retreat_z, z)
+            risen = (cfg.retreat_min_rise_m > 0.0
+                     and math.dist(state.eef_position_m[:2], self.place_xy) <= cfg.xy_tolerance_m
+                     and z - self._retreat_z >= cfg.retreat_min_rise_m)
+            if self._at(state, self.place_xy, cfg.transport_height_m) or risen:
                 self._enter(Phase.HOLD)
 
         if self.phase == Phase.HOLD and stable and self.hold_elapsed_s + _EPS >= cfg.hold_time_s:

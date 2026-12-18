@@ -56,3 +56,32 @@ def test_rule_place_unchanged_without_policy():
 def replace_xy(s, x, y, z):
     from dataclasses import replace
     return replace(s, eef_position_m=(x, y, z))
+
+
+def to_retreat(controller):
+    to_lower(controller)
+    low = state(eef_position_m=(0.39, 0.0, 0.02), gripper_open=False, grasped=True)
+    controller.update(low, (0, 0), 0.05)
+    controller.update(replace_xy(state(released=True), 0.39, 0.0, 0.02), (0, 0), 0.05)
+    assert controller.phase == Phase.RETREAT
+
+
+def test_real_retreat_ends_after_small_rise_when_arm_sags():
+    # 12/18 실물: 놓은 뒤 운반 높이까지 못 올라가고 수 mm만 올라옴.
+    c = PhaseController(config(retreat_min_rise_m=0.005))
+    to_retreat(c)
+    c.update(replace_xy(state(released=True), 0.39, 0.0, 0.022), (0, 0), 0.05)
+    assert c.phase == Phase.RETREAT
+    c.update(replace_xy(state(released=True), 0.39, 0.0, 0.026), (0, 0), 0.05)
+    assert c.phase == Phase.HOLD
+
+
+def test_retreat_rise_needs_place_xy_and_is_off_by_default():
+    c = PhaseController(config(retreat_min_rise_m=0.005))
+    to_retreat(c)
+    c.update(replace_xy(state(released=True), 0.40, 0.0, 0.03), (0, 0), 0.05)
+    assert c.phase == Phase.RETREAT                 # XY가 놓은 자리에서 1 cm 벗어남
+    c = PhaseController(config())
+    to_retreat(c)
+    c.update(replace_xy(state(released=True), 0.39, 0.0, 0.03), (0, 0), 0.05)
+    assert c.phase == Phase.RETREAT                 # 시뮬 기본: 운반 높이까지 올라가야 함
