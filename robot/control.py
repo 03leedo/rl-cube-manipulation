@@ -332,6 +332,7 @@ class PhaseController:
         self._grasp_yaw = None
         self._grasp_cube_yaw = None
         self._grasp_offset_jaw = None
+        self._release_xy = None             # full 모드: 놓은(HOLD 진입) 순간의 큐브 추정 xy, 월드 고정
         self._place_yaw = None
         self._approach_yaw = None
         self._last_command = None
@@ -397,6 +398,10 @@ class PhaseController:
 
     def cube_xy_estimate(self, state):
         """잡은 뒤에는 잡힌 순간의 어긋남을 손목과 함께 돌려 잡는 중심에 더한다. 아니면 측정 큐브 xy."""
+        if self.phase == Phase.HOLD and self._release_xy is not None:
+            # 12/19: 놓은 뒤에도 손안 추정을 손목과 함께 움직였더니, 정책이 벌린 집게로 큐브를 밀어 목표 밖으로
+            # 내보내는 동안 관측의 큐브도 같이 움직여 알아채지 못했다(n2 HOLD 실패 18건 중 약 5건).
+            return self._release_xy
         if self.phase >= Phase.LIFT and self._grasp_offset_jaw is not None:
             u, v = self._grasp_offset_jaw
             c, s = math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)
@@ -493,6 +498,8 @@ class PhaseController:
                 self._releasing = False
                 self._enter_full(Phase.CLOSE)
             elif state.gripper_open and state.released and not state.grasped:
+                # 놓은 큐브는 더 이상 손목을 따라 움직이지 않는다. 놓은 순간 추정을 월드에 고정한다.
+                self._release_xy = self.cube_xy_estimate(state)
                 self._enter_full(Phase.HOLD)
         elif phase == Phase.HOLD:
             if not self._open_command:

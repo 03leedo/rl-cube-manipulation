@@ -153,6 +153,8 @@ class RewardConfig:
     # 12/18 사용자 제안: 큐브 밑면이 틱 앞뒤 모두 목표 사각형 안이면 바닥에 닿은 채 움직여도 끌기 벌점 없음.
     # 쥔 채 내려놓은 뒤 목표 안에서 미세 조정하는 것까지 벌하던 것(놓는 높이 벌점과 충돌)을 푼다.
     drag_free_inside_goal: bool = False
+    # drag_in_hold: 놓은 뒤(HOLD) 벌린 집게가 큐브를 0.5 mm 넘게 밀어도 drag로 본다 (12/19, 놓고 나서 밀어 목표 밖으로).
+    drag_in_hold: bool = False
     # 12/18 실패 영상 1~2번: 큐브 위 5.7 cm에서 10초간 멈춰 있었다(멈춰도 벌점이 거의 없고 실패 벌점은 10초 뒤).
     # 정책이 움직이는 매 틱 -w. 기본 0(끔).
     time_weight: float = 0.0
@@ -211,6 +213,7 @@ class RewardConfig:
             release_outside_penalty=float(reward.get("release_outside_penalty") or 0.0),
             release_drop_weight=float(reward.get("release_drop_weight") or 0.0),
             drag_free_inside_goal=bool(reward.get("drag_free_inside_goal", False)),
+            drag_in_hold=bool(reward.get("drag_in_hold", False)),
             time_weight=float(reward.get("time_weight") or 0.0),
             grasp_align_weight=float(reward.get("grasp_align_weight") or 0.0),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
@@ -1387,6 +1390,10 @@ class PickPlaceEnv(gym.Env):
                     and not (self.reward_config.drag_free_inside_goal
                              and self._controller_state(m).bottom_inside
                              and self._controller_state(after).bottom_inside)):
+                step.dragging = True
+            if (self.reward_config.drag_in_hold and phase_before == Phase.HOLD and phase == Phase.HOLD
+                    and after["contacts"].any_jaw
+                    and float(np.linalg.norm(after["pose"].center[:2] - m["pose"].center[:2])) > 5e-4):
                 step.dragging = True
             if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
                 step.jaw_hit = True

@@ -229,3 +229,22 @@ def test_full_v5_turn_feature_is_continuous_at_45_degrees():
     assert len(a) == 32 and a[:31] == c.full_observation(_state(cube_position_m=(0.31, 0.0, 0.0125),
                                                                  cube_yaw_rad=normal + math.radians(44)), 0.05, "g15_full_v4")
     assert a[-1] == pytest.approx(b[-1], abs=0.01) and a[-1] < -0.99
+
+
+def test_released_cube_estimate_stays_where_it_was_released():
+    c = PhaseController(_config())
+    st = _state(eef_position_m=(0.30, 0.0, 0.02), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0)
+    c.update(st, (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    held = _state(eef_position_m=(0.30, 0.0, 0.02), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0,
+                  gripper_open=False, grasped=True, lifted=True)
+    c.update(held, (0, 0, 0, 0.0, 0, -1.0), 0.05)
+    c.update(held, (0, 0, 0, 0.0, 0, 1.0), 0.05)                              # 놓기 명령
+    assert c.phase == Phase.LOWER_RELEASE
+    released = _state(eef_position_m=(0.30, 0.0, 0.02), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=0.0,
+                      gripper_open=True, released=True, supported=True)
+    c.update(released, (0, 0, 0, 0.0, 0, 1.0), 0.05)
+    assert c.phase == Phase.HOLD
+    away = _state(eef_position_m=(0.25, 0.05, 0.03), cube_position_m=(0.31, 0.0, 0.0125), gripper_yaw_rad=1.0,
+                  gripper_open=True, released=True, supported=True)
+    x, y = c.cube_xy_estimate(away)                                           # 손이 움직여도 놓은 자리 그대로
+    assert x == pytest.approx(0.31) and y == pytest.approx(0.0)
