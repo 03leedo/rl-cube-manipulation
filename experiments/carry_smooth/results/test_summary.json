@@ -1,0 +1,105 @@
+{
+  "split": "test",
+  "parent": "5ffd287591420eacf114ff5d19a4fa1e0dc1340616a77f46721fd360baac3b44",
+  "results": {
+    "full": {
+      "sha256": "45e9b2213da781b264c4234892767f57da43a7254f355d3ef0f4d480e91f2da3",
+      "delay": {
+        "n": 40,
+        "parent": {
+          "success": 20,
+          "grasp": 40,
+          "single_close_success": 17,
+          "measurable_success": 20
+        },
+        "candidate": {
+          "success": 23,
+          "grasp": 40,
+          "single_close_success": 19,
+          "measurable_success": 23
+        },
+        "lost": 3,
+        "gained": 6,
+        "paired": 17,
+        "z_mm": {
+          "parent": 47.5769,
+          "candidate": 27.5543,
+          "median_change": -9.3018,
+          "lower": 17
+        },
+        "command_z_mm": {
+          "parent": 84.7478,
+          "candidate": 45.3957,
+          "median_change": -28.1151,
+          "lower": 17
+        },
+        "duration_s": {
+          "parent": 2.35,
+          "candidate": 2.3,
+          "median_change": 0.0,
+          "lower": 8
+        },
+        "height_min_mm": {
+          "parent": 47.3304,
+          "candidate": 48.8632,
+          "median_change": 1.1514,
+          "lower": 0
+        },
+        "roll_deg": {
+          "parent": 5.0805,
+          "candidate": 5.2106,
+          "median_change": 0.0402,
+          "lower": 7
+        }
+      },
+      "normal": {
+        "n": 40,
+        "parent": {
+          "success": 30,
+          "grasp": 40,
+          "single_close_success": 14,
+          "measurable_success": 23
+        },
+        "candidate": {
+          "success": 30,
+          "grasp": 40,
+          "single_close_success": 13,
+          "measurable_success": 23
+        },
+        "lost": 3,
+        "gained": 3,
+        "paired": 21,
+        "z_mm": {
+          "parent": 6.1684,
+          "candidate": 1.6171,
+          "median_change": -4.2509,
+          "lower": 21
+        },
+        "command_z_mm": {
+          "parent": 7.736,
+          "candidate": 1.8813,
+          "median_change": -6.5445,
+          "lower": 21
+        },
+        "duration_s": {
+          "parent": 1.2,
+          "candidate": 1.2,
+          "median_change": 0.0,
+          "lower": 3
+        },
+        "height_min_mm": {
+          "parent": 56.1519,
+          "candidate": 56.3141,
+          "median_change": 0.2104,
+          "lower": 3
+        },
+        "roll_deg": {
+          "parent": 0.9941,
+          "candidate": 0.9878,
+          "median_change": -0.0049,
+          "lower": 12
+        }
+      }
+    }
+  }
+}

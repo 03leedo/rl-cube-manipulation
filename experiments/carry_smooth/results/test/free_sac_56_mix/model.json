@@ -1,0 +1,6 @@
+{
+  "model": "policies/free_sac_56_mix/policy_final.zip",
+  "sha256": "5ffd287591420eacf114ff5d19a4fa1e0dc1340616a77f46721fd360baac3b44",
+  "split": "test",
+  "seeds": 40
+}

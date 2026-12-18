@@ -1,0 +1,6 @@
+{
+  "model": "runs/carry/models/mild/policy_final.zip",
+  "sha256": "74d51715a86290a06531f87f8c38e6b14c79b920e5d5899bc7c983d9d98cbaeb",
+  "split": "dev",
+  "seeds": 10
+}

@@ -1,0 +1,6 @@
+{
+  "model": "runs/carry/models/full/policy_final.zip",
+  "sha256": "45e9b2213da781b264c4234892767f57da43a7254f355d3ef0f4d480e91f2da3",
+  "split": "test",
+  "seeds": 40
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "5ffd287591420eacf114ff5d19a4fa1e0dc1340616a77f46721fd360baac3b44",
+  "seed": 1219,
+  "transitions": 42417,
+  "transport_examples": 2618,
+  "original_updates": 30000,
+  "scale": 0.65,
+  "offline_sac_updates": 0,
+  "keep": 0.08,
+  "sha256": "74d51715a86290a06531f87f8c38e6b14c79b920e5d5899bc7c983d9d98cbaeb",
+  "z_rmse": 0.2510606348514557
+}

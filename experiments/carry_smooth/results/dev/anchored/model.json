@@ -1,0 +1,6 @@
+{
+  "model": "runs/carry/models/anchored/policy_final.zip",
+  "sha256": "f45478007c0e14a00148e229a69178cef29bbc972dfea4925af7c9e09ccc27f3",
+  "split": "dev",
+  "seeds": 10
+}

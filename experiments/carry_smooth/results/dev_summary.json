@@ -1,0 +1,304 @@
+{
+  "split": "dev",
+  "parent": "5ffd287591420eacf114ff5d19a4fa1e0dc1340616a77f46721fd360baac3b44",
+  "results": {
+    "anchored": {
+      "sha256": "f45478007c0e14a00148e229a69178cef29bbc972dfea4925af7c9e09ccc27f3",
+      "delay": {
+        "n": 10,
+        "parent": {
+          "success": 5,
+          "grasp": 10,
+          "single_close_success": 5,
+          "measurable_success": 5
+        },
+        "candidate": {
+          "success": 6,
+          "grasp": 10,
+          "single_close_success": 6,
+          "measurable_success": 6
+        },
+        "lost": 0,
+        "gained": 1,
+        "paired": 5,
+        "z_mm": {
+          "parent": 46.0785,
+          "candidate": 25.0113,
+          "median_change": -15.0222,
+          "lower": 5
+        },
+        "command_z_mm": {
+          "parent": 98.2304,
+          "candidate": 52.8635,
+          "median_change": -28.4609,
+          "lower": 5
+        },
+        "duration_s": {
+          "parent": 2.75,
+          "candidate": 2.75,
+          "median_change": 0.0,
+          "lower": 2
+        },
+        "height_min_mm": {
+          "parent": 48.5198,
+          "candidate": 50.2627,
+          "median_change": 1.2545,
+          "lower": 0
+        },
+        "roll_deg": {
+          "parent": 4.5192,
+          "candidate": 4.1636,
+          "median_change": -0.1542,
+          "lower": 4
+        }
+      },
+      "normal": {
+        "n": 10,
+        "parent": {
+          "success": 10,
+          "grasp": 10,
+          "single_close_success": 7,
+          "measurable_success": 7
+        },
+        "candidate": {
+          "success": 9,
+          "grasp": 10,
+          "single_close_success": 7,
+          "measurable_success": 7
+        },
+        "lost": 1,
+        "gained": 0,
+        "paired": 7,
+        "z_mm": {
+          "parent": 6.2801,
+          "candidate": 2.4355,
+          "median_change": -3.6802,
+          "lower": 7
+        },
+        "command_z_mm": {
+          "parent": 7.9295,
+          "candidate": 2.7717,
+          "median_change": -4.9602,
+          "lower": 7
+        },
+        "duration_s": {
+          "parent": 1.2,
+          "candidate": 1.2,
+          "median_change": 0.05,
+          "lower": 0
+        },
+        "height_min_mm": {
+          "parent": 56.2624,
+          "candidate": 56.3296,
+          "median_change": 0.1491,
+          "lower": 1
+        },
+        "roll_deg": {
+          "parent": 1.9558,
+          "candidate": 1.957,
+          "median_change": 0.0498,
+          "lower": 2
+        }
+      }
+    },
+    "full": {
+      "sha256": "45e9b2213da781b264c4234892767f57da43a7254f355d3ef0f4d480e91f2da3",
+      "delay": {
+        "n": 10,
+        "parent": {
+          "success": 5,
+          "grasp": 10,
+          "single_close_success": 5,
+          "measurable_success": 5
+        },
+        "candidate": {
+          "success": 6,
+          "grasp": 10,
+          "single_close_success": 6,
+          "measurable_success": 6
+        },
+        "lost": 0,
+        "gained": 1,
+        "paired": 5,
+        "z_mm": {
+          "parent": 46.0785,
+          "candidate": 25.8741,
+          "median_change": -14.7896,
+          "lower": 5
+        },
+        "command_z_mm": {
+          "parent": 98.2304,
+          "candidate": 52.2004,
+          "median_change": -27.9889,
+          "lower": 5
+        },
+        "duration_s": {
+          "parent": 2.75,
+          "candidate": 2.75,
+          "median_change": 0.0,
+          "lower": 1
+        },
+        "height_min_mm": {
+          "parent": 48.5198,
+          "candidate": 50.2786,
+          "median_change": 1.2707,
+          "lower": 0
+        },
+        "roll_deg": {
+          "parent": 4.5192,
+          "candidate": 4.4648,
+          "median_change": -0.3024,
+          "lower": 3
+        }
+      },
+      "normal": {
+        "n": 10,
+        "parent": {
+          "success": 10,
+          "grasp": 10,
+          "single_close_success": 7,
+          "measurable_success": 7
+        },
+        "candidate": {
+          "success": 10,
+          "grasp": 10,
+          "single_close_success": 6,
+          "measurable_success": 7
+        },
+        "lost": 0,
+        "gained": 0,
+        "paired": 7,
+        "z_mm": {
+          "parent": 6.2801,
+          "candidate": 2.4588,
+          "median_change": -3.8673,
+          "lower": 7
+        },
+        "command_z_mm": {
+          "parent": 7.9295,
+          "candidate": 2.6334,
+          "median_change": -5.2064,
+          "lower": 7
+        },
+        "duration_s": {
+          "parent": 1.2,
+          "candidate": 1.2,
+          "median_change": 0.0,
+          "lower": 0
+        },
+        "height_min_mm": {
+          "parent": 56.2624,
+          "candidate": 56.3113,
+          "median_change": 0.141,
+          "lower": 1
+        },
+        "roll_deg": {
+          "parent": 1.9558,
+          "candidate": 1.9952,
+          "median_change": 0.0288,
+          "lower": 1
+        }
+      }
+    },
+    "mild": {
+      "sha256": "74d51715a86290a06531f87f8c38e6b14c79b920e5d5899bc7c983d9d98cbaeb",
+      "delay": {
+        "n": 10,
+        "parent": {
+          "success": 5,
+          "grasp": 10,
+          "single_close_success": 5,
+          "measurable_success": 5
+        },
+        "candidate": {
+          "success": 6,
+          "grasp": 10,
+          "single_close_success": 6,
+          "measurable_success": 6
+        },
+        "lost": 0,
+        "gained": 1,
+        "paired": 5,
+        "z_mm": {
+          "parent": 46.0785,
+          "candidate": 32.8453,
+          "median_change": -8.1777,
+          "lower": 5
+        },
+        "command_z_mm": {
+          "parent": 98.2304,
+          "candidate": 64.1469,
+          "median_change": -18.4623,
+          "lower": 5
+        },
+        "duration_s": {
+          "parent": 2.75,
+          "candidate": 2.7,
+          "median_change": -0.05,
+          "lower": 5
+        },
+        "height_min_mm": {
+          "parent": 48.5198,
+          "candidate": 49.5482,
+          "median_change": 0.886,
+          "lower": 0
+        },
+        "roll_deg": {
+          "parent": 4.5192,
+          "candidate": 4.4289,
+          "median_change": -0.3448,
+          "lower": 3
+        }
+      },
+      "normal": {
+        "n": 10,
+        "parent": {
+          "success": 10,
+          "grasp": 10,
+          "single_close_success": 7,
+          "measurable_success": 7
+        },
+        "candidate": {
+          "success": 10,
+          "grasp": 10,
+          "single_close_success": 5,
+          "measurable_success": 7
+        },
+        "lost": 0,
+        "gained": 0,
+        "paired": 7,
+        "z_mm": {
+          "parent": 6.2801,
+          "candidate": 2.9943,
+          "median_change": -3.6864,
+          "lower": 7
+        },
+        "command_z_mm": {
+          "parent": 7.9295,
+          "candidate": 4.0566,
+          "median_change": -4.8959,
+          "lower": 7
+        },
+        "duration_s": {
+          "parent": 1.2,
+          "candidate": 1.2,
+          "median_change": 0.0,
+          "lower": 0
+        },
+        "height_min_mm": {
+          "parent": 56.2624,
+          "candidate": 56.3573,
+          "median_change": 0.179,
+          "lower": 1
+        },
+        "roll_deg": {
+          "parent": 1.9558,
+          "candidate": 2.0008,
+          "median_change": 0.0277,
+          "lower": 3
+        }
+      }
+    }
+  },
+  "selected": "full"
+}
