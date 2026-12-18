@@ -355,7 +355,7 @@ class PhaseController:
 
     # ------------------------------------------------------------------ full 모드 (#73)
     FULL_OBSERVATION_SIZE = 24
-    FULL_OBSERVATION_SIZES = {'g15_full_v2': 24, 'g15_full_v3': 29, 'g15_full_v4': 31}
+    FULL_OBSERVATION_SIZES = {'g15_full_v2': 24, 'g15_full_v3': 29, 'g15_full_v4': 31, 'g15_full_v5': 32}
 
     def goal_xyz(self, state):
         """full 모드 진행 보상·관측의 단계 목표점 (잡는 중심이 갈 곳)."""
@@ -379,14 +379,19 @@ class PhaseController:
     def full_observation(self, state, error_scale_m, version='g15_full_v2'):
         """full 모드 관측, 모두 [-1, 1]. g15_full_v2 24개, g15_full_v3은 뒤에 집게 기준 5개를 더한 29개."""
         obs = self._full_observation_v2(state, error_scale_m)
-        if version in ('g15_full_v3', 'g15_full_v4'):
+        if version in ('g15_full_v3', 'g15_full_v4', 'g15_full_v5'):
             obs += self._jaw_frame_features(state, error_scale_m)
-        if version == 'g15_full_v4':
+        if version in ('g15_full_v4', 'g15_full_v5'):
             # 놓을 곳 - 추정 큐브 위치(잡는 중심이 아니라 큐브 기준). 잡기 전에는 측정 큐브와 같다.
             clip = lambda v: max(-1.0, min(1.0, float(v)))
             cube = self.cube_xy_estimate(state)
             obs += [clip((p - q) / float(error_scale_m)) for p, q in zip(self.place_xy, cube)]
-        elif version not in ('g15_full_v2', 'g15_full_v3'):
+        if version == 'g15_full_v5':
+            # 12/19: 손목 특징 [1](큐브 회전 / 45도)은 45도에서 +1 ↔ -1로 끊긴다. 비전 yaw 잡음에 부호가 뒤집혀
+            # 45도 근처 큐브 위에서 손목 방향을 못 정하고 멈췄다(정렬 학습 정책 APPROACH 시간 초과의 대부분).
+            # cos(4 × 회전)은 끊김 없이 '45도 근처(-1)인지'를 알려 준다. 잡기 전에만, 이후 0.
+            obs.append(self._turn_cos4(state))
+        elif version not in ('g15_full_v2', 'g15_full_v3', 'g15_full_v4'):
             raise ValueError(f'unknown full observation version {version!r}')
         return tuple(obs)
 
@@ -532,6 +537,11 @@ class PhaseController:
         turn = math.remainder(state.cube_yaw_rad - self._arm_normal_yaw(state), math.pi / 2)
         return (max(-1.0, min(1.0, self.yaw_offset_rad / self.config.policy_yaw_scale_rad)),
                 max(-1.0, min(1.0, turn / (math.pi / 4))))
+
+    def _turn_cos4(self, state):
+        if self.phase > Phase.ALIGN_DESCEND or self.config.policy_yaw_scale_rad <= 0.0:
+            return 0.0
+        return math.cos(4.0 * (state.cube_yaw_rad - self._arm_normal_yaw(state)))
 
     def _arm_normal_yaw(self, state):
         """손목을 돌리지 않은 닫힘축: 베이스에서 큐브로 향하는 방향에 수직인 수평 방향."""

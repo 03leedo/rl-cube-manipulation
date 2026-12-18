@@ -219,3 +219,13 @@ def test_pitch_fallbacks_nearest_first_and_off_by_default():
     got = pitch_fallbacks(0.6, 0.1)
     assert [round(v, 3) for v in got] == [0.65, 0.55, 0.7, 0.5]
     assert IKConfig().pitch_fallback_rad == 0.0
+
+
+def test_full_v5_turn_feature_is_continuous_at_45_degrees():
+    c = PhaseController(_config())
+    normal = c._arm_normal_yaw(_state(cube_position_m=(0.31, 0.0, 0.0125)))
+    a = c.full_observation(_state(cube_position_m=(0.31, 0.0, 0.0125), cube_yaw_rad=normal + math.radians(44)), 0.05, "g15_full_v5")
+    b = c.full_observation(_state(cube_position_m=(0.31, 0.0, 0.0125), cube_yaw_rad=normal + math.radians(46)), 0.05, "g15_full_v5")
+    assert len(a) == 32 and a[:31] == c.full_observation(_state(cube_position_m=(0.31, 0.0, 0.0125),
+                                                                 cube_yaw_rad=normal + math.radians(44)), 0.05, "g15_full_v4")
+    assert a[-1] == pytest.approx(b[-1], abs=0.01) and a[-1] < -0.99

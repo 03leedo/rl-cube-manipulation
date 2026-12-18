@@ -764,7 +764,7 @@ ENVIRONMENT_VERSION = "g15_pickplace_macro_v1"
 
 
 OBSERVATION_CONTRACTS = {"g15_xy_phase8_prev2_v1": 12, "g15_xy_phase8_prev2_yaw_v1": 14,
-                         "g15_full_v2": 24, "g15_full_v3": 29, "g15_full_v4": 31}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
+                         "g15_full_v2": 24, "g15_full_v3": 29, "g15_full_v4": 31, "g15_full_v5": 32}   # full: 규칙 단계 없이 정책이 전부 (#73), PhaseController.full_observation
 
 
 def build_observation(stage, goal_error_xy, previous_action_xy, config: dict, yaw_features=None) -> np.ndarray:
@@ -931,7 +931,7 @@ class PickPlaceEnv(gym.Env):
         if self.full_policy:
             self.action_size = 6
             obs_cfg = cfg["observation"]
-            sizes = {"g15_full_v2": 24, "g15_full_v3": 29, "g15_full_v4": 31}
+            sizes = {"g15_full_v2": 24, "g15_full_v3": 29, "g15_full_v4": 31, "g15_full_v5": 32}
             if sizes.get(obs_cfg.get("version")) != int(obs_cfg.get("size", 0)):
                 raise ConfigError("control.policy_mode full은 observation g15_full_v2(24) 또는 g15_full_v3(29)와 함께 쓴다")
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(self.action_size,), dtype=np.float32)
