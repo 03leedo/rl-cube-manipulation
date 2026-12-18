@@ -27,6 +27,77 @@ def square_pose(pixel_corners, matrix, side_m, side_tolerance):
     return corners.mean(axis=0), float(np.angle(vote) / 4)
 
 
+def fit_purple_square(frame, bbox, matrix, side_m):
+    """Fit the known cube-top square to purple colour. Returns (centre, yaw, area_px2) or None.
+
+    On a black board square the cube and board have nearly equal brightness, and a cube turned
+    45 degrees shows its side faces, so no closed four-sided contour exists (12/19: 5 of 19 photos).
+    The size and the calibration are known, so only x, y and yaw are searched.
+    """
+    inverse = np.linalg.inv(matrix)
+    b, g, r = cv2.split(cv2.GaussianBlur(frame, (3, 3), 0).astype(np.float32))
+    purple = np.minimum(b, r) - g               # about zero on grey, white, black and red
+    half, count, edge = side_m / 2, 15, 0.0022
+    along = np.linspace(-0.95, 0.95, count) * half
+
+    def ring(radius):
+        fixed = np.full(count, radius)
+        return np.concatenate([np.stack(pair, -1) for pair in
+                               ((fixed, along), (along, fixed), (-fixed, along), (along, -fixed))])
+
+    grid = np.linspace(-0.7, 0.7, 6) * half
+    points = np.concatenate([ring(half - edge), ring(half + edge),
+                             np.stack(np.meshgrid(grid, grid), -1).reshape(-1, 2)])
+
+    def score(poses):
+        c, s = np.cos(poses[:, 2, None]), np.sin(poses[:, 2, None])
+        x = poses[:, 0, None] + c * points[:, 0] - s * points[:, 1]
+        y = poses[:, 1, None] + s * points[:, 0] + c * points[:, 1]
+        u, v, w = (row[0] * x + row[1] * y + row[2] for row in inverse)
+        values = cv2.remap(purple, (u / w).astype(np.float32), (v / w).astype(np.float32),
+                           cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        inside, outside = (values[:, k * 4 * count:(k + 1) * 4 * count].reshape(-1, 4, count) for k in (0, 1))
+        body = values[:, 8 * count:]
+        level, steps = np.median(body, axis=1), (inside - outside).mean(axis=2)
+        total = np.minimum(steps, np.maximum(level, 1)[:, None]).mean(axis=1) + 0.5 * steps.min(axis=1)
+        return total, level, steps.min(axis=1), body
+
+    def around(pose, offsets, angles):
+        return pose + np.stack(np.meshgrid(offsets, offsets, angles, indexing="ij"), -1).reshape(-1, 3)
+
+    x1, y1, x2, y2 = bbox
+    start = pixel_to_base(matrix, [[(x1 + x2) / 2, (y1 + y2) / 2]])[0]
+    coarse = around(np.array([*start, 0.0]), np.arange(-0.014, 0.0141, 0.002), np.deg2rad(np.arange(0, 90, 6)))
+    best = None
+    for pose in coarse[np.argsort(-score(coarse)[0])[:5]]:
+        step, turn = 0.001, math.radians(3)
+        for _ in range(5):
+            near = around(pose, np.array([-step, 0, step]), np.array([-turn, 0, turn]))
+            pose, step, turn = near[int(np.argmax(score(near)[0]))], step / 1.6, turn / 1.6
+        value = float(score(pose[None])[0][0])
+        if best is None or value > best[0]:
+            best = value, pose
+    pose = best[1]
+    for _ in range(2):                          # average the near-best poses: less jitter than the single best
+        near = around(pose, np.arange(-3, 4) * 0.0007, np.deg2rad(np.arange(-24, 25, 4)))
+        value = score(near)[0]
+        weight = np.exp((value - value.max()) / (0.05 * max(value.max(), 1.0)))
+        pose = weight @ near / weight.sum()
+    _, level, weakest, body = score(pose[None])
+    if level[0] < 21 or weakest[0] < 0.2 * level[0] or np.mean(body[0] > 0.6 * level[0]) < 0.95:
+        return None                             # too little purple, a missing side, or partly covered
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    square = half * np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]]) @ np.array([[c, s], [-s, c]]) + pose[:2]
+    pixels = np.c_[square, np.ones(4)] @ inverse.T
+    pixels = pixels[:, :2] / pixels[:, 2:]
+    if np.any(pixels <= 0) or np.any(pixels >= np.array(IMAGE_SIZE) - 1):
+        return None
+    u, v = pixels.mean(axis=0)
+    if not (x1 <= u <= x2 and y1 <= v <= y2):
+        return None
+    return pose[:2].copy(), math.remainder(float(pose[2]), math.pi / 2), float(cv2.contourArea(pixels.astype(np.float32)))
+
+
 def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
     width, height = IMAGE_SIZE
     x1, y1, x2, y2 = bbox
@@ -88,7 +159,7 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
             if poses:
                 break
     if not poses:
-        return None
+        return fit_purple_square(frame, bbox, matrix, side_m) if purple else None
     # Canny finds both sides of a line. Distinct cube-sized faces are ambiguous.
     centre, yaw, area_px2 = poses[0]
     for other, angle, _ in poses[1:]:
