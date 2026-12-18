@@ -108,6 +108,23 @@ class Trial:
             data, self.frame_seq, self.frame_capture, self.cube_session, self.retired_cube_sessions,
             allow_occlusion=preview or self.occlusion_allowed()))
 
+    def check_hold_gap(self, packet, now):
+        """Bridge only a short loss of the same stationary cube after release."""
+        controller = self.arm.controller
+        if controller.phase not in (Phase.RETREAT, Phase.HOLD):
+            return
+        grace = float(self.arm.real.get('hold_occlusion_grace_s') or 0.0)
+        if not math.isfinite(grace) or grace <= 0 or now - self.occluded_since > grace:
+            controller.interrupt_hold()
+        elif not packet['valid']:
+            # A miss and recovery may both arrive between two control ticks.
+            controller.pause_hold()
+        else:
+            previous = self.samples['cube'][0]
+            shift = math.hypot(packet['x_m'] - previous['x_m'], packet['y_m'] - previous['y_m'])
+            if shift > controller.config.xy_tolerance_m:
+                controller.interrupt_hold()
+
     def accept_frame(self, packet, now):
         """A fresh occlusion proves delivery but cannot update XYZ or extend a hold."""
         self.last_cube_rx = now
@@ -122,13 +139,16 @@ class Trial:
             if self.occluded_since is None:
                 self.occluded_since = now
                 self.report('occluded', phase=self.arm.controller.phase.name, reason=packet['reason'])
-            self.arm.controller.interrupt_hold()
+            self.check_hold_gap(packet, now)
             return False
         if self.occluded_since is not None:
+            self.check_hold_gap(packet, now)
             self.report('visible', occluded_s=now - self.occluded_since)
             self.occluded_since = None
         session = packet.get('session_id')
         if self.cube_session is not None and session != self.cube_session:
+            if self.predict is not None and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD):
+                self.arm.controller.interrupt_hold()
             self.retired_cube_sessions.add(self.cube_session)
         self.cube_session = session
         self.seq, self.capture = self.frame_seq, self.frame_capture
@@ -513,11 +533,6 @@ class Trial:
                 self.generated = time.monotonic()
             return
         state = self.arm.state(fk, q, cube)
-        grace = float(self.arm.real.get('hold_occlusion_grace_s') or 0.0)
-        if (self.occluded_since is not None and controller.phase in (Phase.RETREAT, Phase.HOLD)
-                and time.monotonic() - self.occluded_since > grace):
-            # An estimated position cannot prove continuous placement in the goal.
-            state = replace(state, bottom_inside=False)
         if self.args.real and not self.arm.height_known(cube):
             raise ValueError('missing cube height evidence')
         if controller.phase == Phase.CLOSE:
@@ -532,7 +547,8 @@ class Trial:
         action = self.predict(controller, state) if controller.policy_active else (0, 0)
         now = time.monotonic()
         self.check(now)
-        cmd, _ = controller.update(state, action, now - self.last_update)
+        cmd, _ = controller.update(state, action, now - self.last_update,
+                                   hold_observed=self.occluded_since is None)
         self.last_update = now
         self.last_hold_capture = self.capture if cmd.phase == Phase.HOLD else None
         self.report('step', phase=cmd.phase.name, elapsed_s=controller.elapsed_s,

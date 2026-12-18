@@ -441,6 +441,97 @@ class RobotAdapterTests(unittest.TestCase):
                 trial.step()
         self.assertEqual(ctl.hold_elapsed_s, 0.)
 
+    def placement_trial(self, phase=Phase.HOLD, grace=.8):
+        self.now = 100.  # Match policy_trial's initial camera stamp on each subtest.
+        self.cfg['real']['hold_occlusion_grace_s'] = grace
+        trial = self.policy_trial(30.)
+        trial.ros_now_s = lambda: self.now
+        ctl = trial.arm.controller
+        ctl.phase, ctl._lifted = phase, True
+        trial.arm.target = lambda cmd, q: None
+        for _ in range(3):
+            self.placement_frame(trial)
+        self.assertAlmostEqual(ctl.hold_elapsed_s, .2)
+        return trial
+
+    def placement_frame(self, trial, dt=.1, *, miss=None, tick=True, **changes):
+        self.now += dt
+        trial.receive('joints', lambda: self.q)
+        trial.receive('fk', lambda: self.xyz)
+        packet = dict(self.cube, x_m=.390, y_m=0., yaw_rad=0., session_id='s',
+                      seq=trial.frame_seq + 1, capture_stamp_sec=self.now)
+        if miss:
+            packet.update(valid=False, reason=miss)
+        packet.update(changes)
+        trial.receive_cube(json.dumps(packet))
+        if tick:
+            trial.step()
+
+    def test_short_vision_misses_pause_only_the_placement_clock(self):
+        trial = self.placement_trial()
+        ctl = trial.arm.controller
+        for _ in range(3):
+            for _ in range(5):
+                self.placement_frame(trial)
+            self.placement_frame(trial, miss='unreliable_face', tick=False)
+            self.placement_frame(trial, y_m=.001)
+        self.assertAlmostEqual(ctl.hold_elapsed_s, 1.7)
+        self.assertAlmostEqual(ctl.phase_elapsed_s, 2.4)
+        self.assertAlmostEqual(ctl.elapsed_s, 2.4)
+        for _ in range(2):
+            self.placement_frame(trial)
+        self.assertIsNotNone(trial.started)
+        self.placement_frame(trial)
+        self.assertTrue(ctl.success)
+        self.assertAlmostEqual(ctl.hold_elapsed_s, 2.)
+
+    def test_occluded_retreat_cannot_count_cached_pose_or_recovery_interval(self):
+        trial = self.placement_trial(Phase.RETREAT)
+        ctl = trial.arm.controller
+        for _ in range(4):
+            self.placement_frame(trial, miss='no_target')
+        self.assertEqual(ctl.phase, Phase.RETREAT)
+        self.placement_frame(trial)
+        self.assertAlmostEqual(ctl.hold_elapsed_s, .2)
+        self.placement_frame(trial)
+        self.assertAlmostEqual(ctl.hold_elapsed_s, .3)
+
+    def test_hold_resets_if_gap_expires_even_on_first_recovery_frame(self):
+        trial = self.placement_trial()
+        for _ in range(8):
+            self.placement_frame(trial, miss='unreliable_face')
+        self.assertAlmostEqual(trial.arm.controller.hold_elapsed_s, .2)
+        self.placement_frame(trial, dt=.15)
+        self.assertEqual(trial.arm.controller.hold_elapsed_s, 0.)
+
+    def test_repeated_misses_alone_never_complete_hold_or_extend_phase_timeout(self):
+        trial = self.placement_trial()
+        for _ in range(50):
+            self.placement_frame(trial, miss='unreliable_face')
+            self.placement_frame(trial)
+            if trial.started is None:
+                break
+        self.assertFalse(trial.arm.controller.success)
+        self.assertEqual(self.events[-1][1]['reason'], 'phase_timeout:HOLD')
+
+    def test_short_gap_cannot_bridge_changed_position_session_or_lost_support(self):
+        for changes in (dict(y_m=.009), dict(session_id='new'), dict(bottom_z_m=.02)):
+            with self.subTest(changes=changes):
+                trial = self.placement_trial()
+                self.placement_frame(trial, miss='no_target')
+                self.placement_frame(trial, **changes)
+                self.assertEqual(trial.arm.controller.hold_elapsed_s, 0.)
+
+    def test_outside_frame_between_ticks_and_zero_grace_reset_hold(self):
+        trial = self.placement_trial()
+        self.placement_frame(trial, miss='unreliable_face')
+        self.placement_frame(trial, x_m=.420, tick=False)
+        self.placement_frame(trial)
+        self.assertEqual(trial.arm.controller.hold_elapsed_s, 0.)
+        trial = self.placement_trial(grace=0.)
+        self.placement_frame(trial, miss='unreliable_face')
+        self.assertEqual(trial.arm.controller.hold_elapsed_s, 0.)
+
     def test_occlusion_disabled_still_stops(self):
         trial = self.policy_trial(0)
         trial.arm.controller.phase = Phase.CLOSE

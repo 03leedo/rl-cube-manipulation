@@ -277,9 +277,13 @@ class PhaseController:
     def stage(self):
         return self.phase
 
+    def pause_hold(self):
+        """Keep observed time but never credit the gap before the next good sample."""
+        self._stable_before = False
+
     def interrupt_hold(self):
         """Reset continuous-hold evidence even between policy ticks."""
-        self._stable_before = False
+        self.pause_hold()
         self.hold_elapsed_s = 0.0
 
     @property
@@ -360,7 +364,8 @@ class PhaseController:
             self.phase, enabled=False, done=True, success=success, reason=reason)
         return self._last_command, self.phase
 
-    def update(self, state: ControllerState, action_xy: Sequence[float], dt: float):
+    def update(self, state: ControllerState, action_xy: Sequence[float], dt: float, *,
+               hold_observed: bool = True):
         if self.done:
             return self._last_command, self.phase
         if not isinstance(state, ControllerState):
@@ -395,13 +400,16 @@ class PhaseController:
         stable = (phase in (Phase.RETREAT, Phase.HOLD) and self._lifted
                   and state.released and state.gripper_open and not state.grasped
                   and state.supported and state.bottom_inside)
-        if stable:
+        if not stable:
+            self.interrupt_hold()
+        elif not hold_observed:
+            # RETREAT must keep moving during occlusion, without counting cached XY.
+            self.pause_hold()
+        else:
             # Never credit the interval before the first qualifying observation.
             if self._stable_before:
                 self.hold_elapsed_s += dt
-        else:
-            self.hold_elapsed_s = 0.0
-        self._stable_before = stable
+            self._stable_before = True
 
         if phase == Phase.APPROACH:
             if self._at(state, cube_xy, cfg.approach_height_m) and self._aligned(state) and state.gripper_open:
@@ -440,7 +448,7 @@ class PhaseController:
             if self._at(state, self.place_xy, cfg.transport_height_m) or risen:
                 self._enter(Phase.HOLD)
 
-        if self.phase == Phase.HOLD and stable and self.hold_elapsed_s + _EPS >= cfg.hold_time_s:
+        if self.phase == Phase.HOLD and stable and hold_observed and self.hold_elapsed_s + _EPS >= cfg.hold_time_s:
             return self._finish(state, 'success', success=True)
         if self.elapsed_s + _EPS >= cfg.time_limit_s:
             return self._finish(state, 'time_limit')
