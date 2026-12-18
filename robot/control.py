@@ -487,8 +487,10 @@ class PhaseController:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=['manual', 'policy', 'ready'], required=True)
-    parser.add_argument('--open-empty-gripper', action='store_true',
-                        help='빈 집게임을 확인한 경우 준비 이동 전에 집게를 자동 개방')
+    parser.add_argument('--open-empty-gripper', action=argparse.BooleanOptionalAction, default=None,
+                        help='준비 이동 전에 닫혀 있는 빈 집게를 자동 개방 (ready, --prepare-first, '
+                             '--from-current, --check-start에서 기본으로 켜짐. 끄려면 --no-open-empty-gripper). '
+                             '집게 각도가 파지 범위 안이면 큐브를 쥔 것으로 보고 거부한다')
     parser.add_argument('--prepare-first', action='store_true',
                         help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')
     parser.add_argument('--from-current', action='store_true',
@@ -520,7 +522,12 @@ def main():
         parser.error('--check-start requires --mode policy without --prepare-first')
     if args.prepare_first and args.mode != 'policy':
         parser.error('--prepare-first requires --mode policy')
-    if args.open_empty_gripper and not (args.mode == 'ready' or args.prepare_first or args.check_start):
+    prepares = args.mode == 'ready' or args.prepare_first or args.check_start
+    if args.open_empty_gripper is None:
+        # 12/18: 실물 실행마다 닫힌 빈 집게 때문에 사전 점검이 거부돼 기본으로 켠다.
+        # 큐브를 쥔 각도(real.grasp_gripper_range_rad)이면 ready.plan이 개방을 거부한다.
+        args.open_empty_gripper = bool(prepares)
+    if args.open_empty_gripper and not prepares:
         parser.error('--open-empty-gripper requires ready, --prepare-first or --check-start')
     if args.ready_pose and args.mode == 'manual':
         parser.error('--ready-pose requires --mode ready or policy')
