@@ -15,6 +15,4 @@ config.yaml control의 `policy_phases`·`descend_residual_scale_m`이 이 정책
 - 홀드아웃(seed 300~399 · 400~499) 기본 8조건: 792/800 · 794/800 (현재 정책 786 · 780)
 - 가혹 4조건(치우침 2~3 mm, 마찰 0.5·0.3): 354/400 · 352/400 (현재 정책 289 · 282)
 
-현재 정책(`policies/policy_final.zip`)으로 되돌리기
-1. config.yaml control에서 `policy_phases`, `descend_residual_scale_m` 두 줄을 지운다.
-2. `real.model_path`를 `policies/policy_final.zip`, `real.policy_config_path`를 `policies/config_resolved.yaml`로 바꾼다.
+이 문서는 이전 모델의 평가 기록이다. 실물 실행은 [grasp_place_sac 안내서](../../docs/g15_quickstart_grasp_place.md)를 따른다.

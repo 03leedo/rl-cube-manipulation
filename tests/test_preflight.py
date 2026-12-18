@@ -13,12 +13,14 @@ from tests.fake_arm import ROOT
 from tests.test_ros_transport import Joints, Pose, VirtualCube
 
 
-@pytest.mark.parametrize('start_here', [False, True])
-def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, start_here):
+@pytest.mark.parametrize('start_option', ['--configured-ready', '--start-here', None])
+def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, start_option):
     listeners, published = {}, []
     now = [0.]
     q = (np.array([2059, 997, 3092, 2493, 2954, 2451]) - 2048) * np.pi / 2048
-    if start_here:
+    if start_option is None:
+        q[5] = .20  # Empty closed jaw. Preview the opening without publishing a command.
+    if start_option == '--start-here':
         # 12/18 --start-here: 손으로 정책 자세(기울기 0.56, 접근 높이)에 맞춰 둔 팔
         arm = Arm(runner.read_yaml(ROOT / 'config.yaml'))
         arm.configure_policy()
@@ -73,12 +75,18 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, 
     clock = Msg(monotonic=lambda: now[0])
     monkeypatch.setattr(runner, 'time', clock)
     monkeypatch.setattr(preflight, 'time', clock)
-    monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start',
-                                     '--start-here' if start_here else '--configured-ready',
-                                     '--model', 'policies/descend_ftpc_n_s12/policy.zip'])
+    options = [start_option] if start_option else []
+    monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start', *options,
+                                     '--model', 'policies/grasp_place_sac/policy_final.zip'])
     control.main()
     assert '점검 통과' in capsys.readouterr().out
-    if start_here:
+    if start_option is None:
+        goal, result = published
+        assert goal['event'] == 'from_current_goal'
+        assert result['event'] == 'preflight' and result['gripper_rad'] == .20
+        assert result['ready_points'] > 1 and 'LOWER_RELEASE' in result['policy_phases']
+        return
+    if start_option == '--start-here':
         here, result = published
         assert here['event'] == 'start_here' and result['ready_points'] == 0
         assert np.isfinite(result['first_wrist_xyz_m']).all()
@@ -135,6 +143,63 @@ def test_policy_defaults_to_from_current(extra, expected):
         control.main()
     args = run.call_args.args[0]
     assert {k: getattr(args, k) for k in expected} == expected
+
+
+@pytest.mark.parametrize('options,expected', [
+    (['--mode', 'ready', '--real'], True),
+    (['--mode', 'manual', '--real'], False),
+    (['--mode', 'policy', '--model', 'm.zip', '--dry-run'], True),
+    (['--mode', 'policy', '--model', 'm.zip', '--real', '--start-here'], False),
+    (['--mode', 'policy', '--model', 'm.zip', '--check-start', '--start-here'], False),
+    (['--mode', 'policy', '--model', 'm.zip', '--real', '--configured-ready'], False),
+    (['--mode', 'policy', '--model', 'm.zip', '--real', '--prepare-first'], True),
+    (['--mode', 'policy', '--model', 'm.zip', '--check-start', '--no-open-empty-gripper'], False),
+    (['--mode', 'policy', '--model', 'm.zip', '--real', '--open-empty-gripper'], True),
+])
+def test_auto_open_only_for_ready_paths(options, expected):
+    with patch.object(sys, 'argv', ['robot.control', *options]), patch('robot.runner.run') as run:
+        control.main()
+    assert run.call_args.args[0].open_empty_gripper is expected
+
+
+@pytest.mark.parametrize('angle,extra,error', [
+    (.20, [], None),
+    (.20, ['--no-open-empty-gripper'], 'empty open gripper required'),
+    (.23, [], 'cannot confirm empty gripper'),
+    (.31, [], 'cannot confirm empty gripper'),
+    (.36, [], 'cannot confirm empty gripper'),
+    (.62, [], None),
+])
+def test_policy_start_with_measured_gripper(angle, extra, error):
+    model = 'policies/grasp_place_sac/policy_final.zip'
+    argv = ['robot.control', '--mode', 'policy', '--model', model, '--real', *extra]
+    with patch.object(sys, 'argv', argv), patch('robot.runner.run') as run:
+        control.main()
+    args = run.call_args.args[0]
+    cfg = runner.policy_config(runner.read_yaml(args.config), args.config, model)
+    with patch('robot.runner.load_policy', return_value=None):
+        trial = runner.Trial(args, cfg, lambda *a, **kw: None)
+    q = np.array(cfg['real']['ready_joint_positions_rad'])
+    q[5] = angle
+    trial.receive('joints', lambda: q)
+    trial.receive('fk', lambda: forward_matrix(q[:5])[:3, 3])
+    if error:
+        with pytest.raises(ValueError, match=error):
+            trial.start()
+        assert trial.output() is None
+        return
+    trial.start()
+    if angle >= trial.arm.open_threshold():
+        assert trial.opening_end == -1
+        assert all(point[5] == angle for point, _ in trial.path)
+    else:
+        assert trial.opening_end > 0
+        opening = trial.path[:trial.opening_end + 1]
+        assert opening[0][1].gripper_rad == angle
+        assert opening[-1][1].gripper_rad == trial.arm.grip_angle(True)
+        for point, target in opening:
+            np.testing.assert_array_equal(point[:5], q[:5])
+            assert target.gripper_rad == point[5]
 
 
 @pytest.mark.parametrize('extra', [['--from-current'], ['--prepare-first'], ['--configured-ready']])

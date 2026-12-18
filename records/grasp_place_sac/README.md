@@ -36,12 +36,7 @@
 
 ## 실물 실행
 
-12/16과 같은 `--from-current` 절차에서 모델만 바꾼다. `config.yaml`의 `real.policy_control_overrides`가 이 모델을 고르면 내려놓기 단계를 정책에 맡긴다. 장비에서 실행한 이력은 없다.
-
-```bash
-python -m robot.control --mode policy --from-current --check-start --model policies/grasp_place_sac/policy_final.zip
-python -m robot.control --mode policy --from-current --real --model policies/grasp_place_sac/policy_final.zip --record runs/g15_grasp_place
-```
+[grasp_place_sac 터미널별 안내서](../../docs/g15_quickstart_grasp_place.md)에서 최신 사전 점검과 실행 절차를 확인한다. `config.yaml`의 `real.policy_control_overrides`가 이 모델을 선택할 때 내려놓기 단계의 XY 제어를 활성화한다.
 
 ## 재현
 

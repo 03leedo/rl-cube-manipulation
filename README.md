@@ -2,11 +2,11 @@
 
 002분반 15조 · 이도헌, 박한별, 곽동헌
 
-## 12월 16일 G15 이동 절차를 유지한 하강 XY 보정
+## G15 실물 실행 · grasp_place_sac
 
-[새 모델](policies/descend_xy_sac/policy_final.zip)은 12월 16일 실물 기록에 쓰인 [기존 SAC](policies/descend_ftpc_n_s12/policy.zip)의 접근·운반 출력을 그대로 쓴다. 하강 정렬(`ALIGN_DESCEND`)에서만 기존 SAC의 XY 출력 75%와 새로 학습한 SAC의 출력 25%를 합친다. 보정 한도는 기존과 같은 축별 ±2 mm다. 높이, 손목, 집게, 단계 전환과 안전 검사는 원래 제어기가 담당한다.
+**[Jetson·PC 터미널별 실행 안내서](docs/g15_quickstart_grasp_place.md)** 한 곳에서 `codex/arm-rl-retrain`의 빌드, 사전 점검, 회차 시작과 중단, 토크 해제를 확인한다. 준비 이동 전에 빈 집게를 자동으로 열므로 시작 요청 전에 집게가 비었는지 직접 확인한다.
 
-기존 `--from-current` 실행 절차에서 모델 인자만 `--model policies/descend_xy_sac/policy_final.zip`으로 바꿔 선택한다. 이 브랜치의 [정책 코드](learning/descend_xy.py)와 모델 폴더의 설정 파일이 함께 필요하다. 원본 경로와 기본 설정은 유지했다. 새 정책의 실물 동작은 아직 검증하지 않았다. [시뮬레이션 비교와 오프라인 G15 검사, 학습 재현 방법](records/descend_xy_sac/README.md)을 확인한다.
+[실물용 모델](policies/grasp_place_sac/policy_final.zip)은 접근·하강 정렬·운반·내려놓기의 XY를 결정한다. 하강 보정은 축별 ±2 mm, 내려놓기 보정은 축별 ±4 mm다. [학습과 평가 기록](records/grasp_place_sac/README.md)에 실험 조건과 결과를 정리했다.
 
 ## 로봇팔 전체 동작을 강화학습으로 제어하는 실험
 
@@ -17,19 +17,19 @@ python -m learning.evaluate --mode evaluate --run policies/arm_rl_sac --seeds 0 
 python -m learning.evaluate --mode evaluate --run policies/arm_rl_yaw --policy best --seeds 0 1 2 3 4 5 6 7 8 9 --output runs/arm_replay
 ```
 
-공식 10회는 두 모델 모두 성공했다. 새 배치 100회에서 기본 정책은 94회, SAC 보정 모델은 100회 성공했다. 같은 배치에 관측 오차를 넣으면 각각 94회와 98회였다. [SAC 학습과 비교 기록](records/arm_rl_sac/README.md)에 재현 명령과 실패 사례가 있다. 아래 실물 절차는 기존 12차원 관측·2차원 행동 SAC와 8단계 제어기를 사용한다.
+공식 10회는 두 모델 모두 성공했다. 새 배치 100회에서 기본 정책은 94회, SAC 보정 모델은 100회 성공했다. 같은 배치에 관측 오차를 넣으면 각각 94회와 98회였다. [SAC 학습과 비교 기록](records/arm_rl_sac/README.md)에 재현 명령과 실패 사례가 있다. 실물용 grasp_place_sac는 12차원 관측·2차원 행동 SAC와 8단계 제어기를 사용한다.
 
 ## 기존 프로젝트와 실물 실행 방식
 
-무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·운반 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
+무작위로 배치된 25 mm 큐브를 인식하고, 로봇팔로 집어 50 mm 목표 영역에 놓는 임베디드 시스템 텀프로젝트다. **SAC가 접근·하강 정렬·운반·내려놓기 단계의 XY 이동을 결정하고, 단계 제어기가 높이·손목·그리퍼를 제어한다.**
 
 **MuJoCo 시뮬레이션과 PC 실물 실행기가 같은 8단계 제어기와 정책 관측 함수를 사용한다.** SAC 학습·평가 결과는 [실험 기록](records/reward_experiments.md)에 있다. PC 수동·정책 실행기와 Jetson FK·IK는 합성 입력으로 검사했다. 실물에서 측정할 값과 도달성 점검 절차는 [실습서 8.6절](docs/practice.md#86-실물-시험-전에-한꺼번에-확인할-항목)에 있다.
 
 Jetson에서 팀 모델로 큐브 중심과 방향을 추정해 PC로 보낸다. 현장 보정점 측정, 정지 영상 검사, ROS 관측 발행 절차는 [실습서 7절](docs/practice.md#7-좌표-보정과-방향-추정-구현)을 따른다.
 
-먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 강의 원본 `practice.md`와 이 프로젝트 실습서를 구분한다.
+먼저 이 README의 과제 조건·환경 제약·역할·파일 설명을 읽고, [docs/practice.md](docs/practice.md)의 단계별 구현과 장비 점검을 진행한다. 측정과 제출 관련 자료는 [실습 기록](practice.md)에 있다.
 
-### 저장소 준비
+### 개발 환경 준비 (시뮬레이션용)
 
 ```bash
 git clone https://github.com/03leedo/rl-cube-manipulation.git ~/term_project
@@ -177,7 +177,7 @@ export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 ```
 
 - Topic 이름·메시지 타입·QoS를 송수신 양쪽에서 맞춘다. Ping 성공만으로 ROS 연결을 완료 처리하지 않는다.
-- 같은 시리얼 포트를 여는 드라이버는 하나만 실행한다. 수업 기본 장치는 `/dev/ttyACM0`이며 실제 장치와 권한을 확인한다.
+- 같은 시리얼 포트를 여는 드라이버는 하나만 실행한다. [joints.yaml](ros2_ws/src/week06_ee_control/config/joints.yaml)의 `device`와 실제 장치·접근 권한을 확인한다.
 - 카메라도 수집 도구·라이브 도구·ROS 노드가 중복 점유하지 않도록 한다.
 - `week06_ee_control` 이름을 재사용하므로 프로젝트 overlay 경로를 확인한다. 이전 주차 노드와 동시에 실행하지 않는다.
 - 정책 실행기와 게임패드 실행기가 동일 목표 Topic에 동시에 명령을 발행하지 않는다.
@@ -392,7 +392,7 @@ rl-cube-manipulation/
 
 ## 8 실행 순서와 현재 실행 가능한 범위
 
-전체 절차와 장비별 명령은 [실습서](docs/practice.md)를 따른다. Bash 명령은 WSL·Jetson에서 실행한다.
+실물 실행은 [grasp_place_sac 안내서](docs/g15_quickstart_grasp_place.md)를 따른다. 아래는 개발·평가 절차다.
 
 1. PC·Jetson 환경 및 양방향 ROS 통신 확인.
 2. 곽동헌: 기존 드라이버·FK·IK 연결과 도달성 점검.
@@ -417,14 +417,13 @@ python3 -m learning.evaluate --help
 python3 -m robot.control --help
 ```
 
-아래 명령으로 시뮬 환경을 검사하고 두 정책을 학습·평가한다. 마지막 정책 dry-run에는 학습된 모델과 대응 설정, 실물 보정값, ROS 관측이 필요하다.
+아래 명령으로 시뮬 환경을 검사하고 두 정책을 학습·평가한다.
 
 ```bash
 python3 -m learning.evaluate --mode check --config config.yaml --check-success
 python3 -m learning.train --config config.yaml --variant baseline --run-name baseline_v1 --steps 60000 --seed 12 --device cpu --threads 1
 python3 -m learning.train --config config.yaml --variant smooth --run-name smooth_v1 --steps 60000 --seed 12 --device cpu --threads 1
 python3 -m learning.evaluate --mode evaluate --run baseline_v1 --seeds 0 1 2 3 4 5 6 7 8 9 --output runs/baseline_v1/eval_compare
-python3 -m robot.control --mode policy --config config.yaml --model policies/policy_final.zip --dry-run
 ```
 
 `runs/<실행이름>/`의 모델·확정 설정을 선택한 후 `policies/`에 최종본을 함께 보관한다. 실물 실행 시 정책 설정과 공통 관측·행동·제어 설정이 일치하는지 검사한다. 무효 관측·IK 실패·시간 초과를 정상 성공으로 처리하지 않는다.

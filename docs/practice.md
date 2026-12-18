@@ -4,6 +4,8 @@
 > 목표: 무작위 배치 큐브를 SAC 수평 이동과 단계별 로봇 제어로 집어 목표 영역에 놓는다.
 > 순서: 환경 준비 → 관절 통신 → 카메라·좌표 → 집기 제어 → 환경 구현 → 학습·비교 → 실물 통합 → 제출.
 
+**현재 실물 실행은 [grasp_place_sac 안내서](g15_quickstart_grasp_place.md)를 따른다.** 이 문서는 수업 환경과 구현·실험 방법을 설명한다.
+
 ## 0 이 문서를 사용하는 방법
 
 Jetson 제어 패키지는 5.4절, 카메라 보정·정지 영상 검사·ROS 관측 발행은 7절, PC 실물 제어기는 8.3절부터 사용한다. 장비 실측과 팀원 간 연동 점검은 8.6절을 따른다. Gymnasium 환경과 실물 실행기가 공유하는 8단계 제어기의 입력·출력은 9.4절에 정리했다.
@@ -593,19 +595,9 @@ dry-run은 실제 `/target_pose`, `/joint_targets`, gripper·손목 명령을 �
 
 PC는 목표 pose의 시각, Float32 손목값, 개폐 상태, 실측 그리퍼 목표각을 `/g15/command_cycle`(String JSON)로 묶는다. Jetson은 같은 시각의 pose와 같은 손목·개폐 입력이 도착하면 관절 6개의 목표를 한 번 발행한다. 결과는 `/g15/ik_status`에서 같은 시각으로 회신한다. 이 두 Topic은 패키지 내부 계약이다.
 
-### 8.4 토크 ON 시험 절차
+### 8.4 실물 동작 확인 항목
 
-`robot/control.py`의 manual 모드에서 값 검증과 수신 준비를 마친 뒤 실제 출력을 허용하여 실행한다. 별도 시작 요청 전에는 현재 자세를 유지해야 한다. `--dry-run`과 `--real`은 동시에 선택할 수 없도록 구현한다.
-
-```bash
-python3 -m robot.control --mode manual --config config.yaml --real
-```
-
-명령 검증과 작업 반경 확인 후 **Jetson의 별도 터미널**에서 토크를 활성화한다.
-
-```bash
-ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: true}"
-```
+장비별 실행 명령과 토크 ON·OFF 절차는 [grasp_place_sac 안내서](g15_quickstart_grasp_place.md)를 따른다. 수동 점검용 실행기와 정책 실행기를 동시에 켜지 않는다.
 
 다음 순서로 하나씩 확인한다.
 
@@ -617,13 +609,7 @@ ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: true}"
 
 집기 높이·운반 높이·놓기 높이·그리퍼 개방값·닫힘값·허용 오차를 기록한다. 잡은 큐브가 실제로 올라갔는지 관찰하고, 닫기 명령 성공이나 FK 높이만으로 집기 성공이라 하지 않는다.
 
-시험 종료 시:
-
-```bash
-ros2 topic pub --once /safety/torque_enable std_msgs/msg/Bool "{data: false}"
-```
-
-토크 OFF를 확인한 후 실행기를 종료한다. 드라이버 종료도 토크를 해제하므로, 팔 상태를 확인하며 종료한다.
+토크 해제 시에는 팔의 지지를 유지하며 드라이버 로그에서 해제를 확인한다.
 
 ### 8.5 목표 발행 주기
 
@@ -1149,9 +1135,7 @@ Seed 0~9가 모델 선택에 사용되었다면 보고서에 그 사실을 쓴�
 | 출력 | `/g15/wrist_roll_target` | 검증한 손목 목표 rad |
 | 출력 | `/g15/status` | 단계·시간·유효성·종료 사유 |
 
-실행 모드는 `--mode manual|ready|policy`이며 기본 출력은 dry-run이다. 수동과 준비 이동은 관절·FK로 동작한다. 준비 이동은 열린 빈 그리퍼가 필요하다. 정책은 `--model`과 실물 보정값, 준비 자세, 큐브 관측이 필요하다. `--prepare-first`는 준비 자세로 이동한 후 새 큐브 관측을 기다린다. 준비 단독 시작은 `/g15/ready/start`, 수동과 정책 시작은 `/g15/start`다. [시작 검사와 가상 검증](../records/g15_hold_ready.md)을 참고한다.
-
-실물에서는 모든 대기·추론·통신 시간을 포함하는 monotonic 경과 시간으로 30초를 잰다. `use_sim_time`이나 PC 부하로 제한 시간이 멈추지 않게 한다. 최종 2초 유지도 그 안에 포함한다.
+기본 출력은 dry-run이다. 준비 이동에서는 빈 집게를 기본으로 자동 개방한다. 수동 모드와 `--start-here`에는 자동 개방이 없다. 기본 정책 실행은 준비 이동 후 새 큐브 관측을 받아야 시작한다. 준비 이동과 정책은 각각 30초 제한을 적용하며 정책 시간에는 최종 2초 유지도 포함한다.
 
 시뮬레이션과 같은 `learning/env.py`의 `build_observation()`, `robot/control.py`의 `PhaseController`, action scale을 사용한다. 실제 관측으로 제공할 수 없는 MuJoCo 내부 상태를 정책에 넣지 않는다. 새 관측이 없으면 유효 기간 뒤 유지·중단하고 이유를 남긴다.
 
@@ -1161,56 +1145,9 @@ Seed 0~9가 모델 선택에 사용되었다면 보고서에 그 사실을 쓴�
 
 초기 실물 시험에서 큐브가 들리는 모습과 상태 추정이 일치하는지 확인한다. 들림 판별이 어려우면 기존 카메라의 관측 위치나 확인 방식을 개선하고 해당 보정을 다시 수행한다. 자동으로 완벽한 3D 관측이 된다고 가정하지 않는다.
 
-### 14.3 실행 터미널 배치
+### 14.3 실물 제어 검증
 
-각 터미널에서 해당 기기의 ROS·venv·overlay·Domain 설정을 먼저 적용한다.
-
-| 터미널 | 기기 | 실행할 작업 |
-|---|---|---|
-| J1 | Jetson | `arm_driver` |
-| J2 | Jetson | `fk_solver` |
-| J3 | Jetson | 수정한 `ik_solver` |
-| J4 | Jetson 비전 venv | 카메라·YOLO Launch |
-| J5 | Jetson 비전 환경 | `python3 -m perception.vision` |
-| J6 | Jetson | 상태 확인·토크 해제 대기 |
-| P1 | WSL PC venv | `python3 -m robot.control --mode policy` |
-| P2 | WSL | Topic 상태·시작 서비스 호출 |
-
-처음에는 개별 터미널로 오류 위치를 확인한다. 정상 연결 후 필요하면 같은 노드 구성의 Launch로 묶는다. 노드를 중복 실행하지 않는다.
-
-### 14.4 dry-run
-
-**기기: WSL / D1 구현 후 / 아래 모델은 실제 선택 결과에 맞게 변경**
-
-```bash
-python3 -m robot.control --mode policy --config config.yaml \
-  --model runs/baseline_v1/policy_final.zip --dry-run \
-  --record records/dryrun_01
-```
-
-큐브를 움직였을 때 목적지와 단계 입력, 정책 행동 방향이 맞는지 확인한다. dry-run은 모터 목표를 발행하지 않는다. 실제 움직임이 없으므로 전체 과제 성공이 나오는 검사가 아니다.
-
-### 14.5 실제 한 회차
-
-dry-run을 종료한 뒤 실제 모드로 실행한다.
-
-```bash
-python3 -m robot.control --mode policy --config config.yaml \
-  --model runs/baseline_v1/policy_final.zip --real \
-  --record records/real_01
-```
-
-초기에는 빈 그리퍼 준비 자세를 확인하고 토크 ON 후 현재 자세를 유지한다. 관측과 모든 입력이 정상인지 확인한 다음 시작 신호를 보낸다.
-
-```bash
-ros2 service call /g15/start std_srvs/srv/Trigger "{}"
-```
-
-`/g15/start`는 새로 구현한 Service다. 생성 전에는 호출해도 동작하지 않는다. 서비스 수신 시각을 회차 시작으로 삼고 외부 검사 시작 신호와 일치하도록 운용한다.
-
-종료·시간 초과 시 결과를 저장한다. 회차 중 모델이나 파라미터를 바꾸거나 사람이 큐브를 보정하지 않는다. Trial 사이의 초기 배치 복원만 수행한다.
-
-**완료 기준:** 로드한 정책의 출력이 실제 수평 명령에 연결되고, 처음부터 해제까지 자율 수행된다. 단순히 시뮬레이션 정책 파일만 저장되어 있는 상태는 완료가 아니다.
+[grasp_place_sac 실물 실행 안내서](g15_quickstart_grasp_place.md)에서 장치별 빌드, 사전 점검과 한 회차 실행 순서를 확인한다. 실행 중에는 모델이나 설정을 바꾸지 않고 단계별 로그와 종료 사유를 저장한다.
 
 ## 15 실물 4회 예행과 최종 설정 고정
 
