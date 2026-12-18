@@ -248,3 +248,21 @@ def test_released_cube_estimate_stays_where_it_was_released():
                   gripper_open=True, released=True, supported=True)
     x, y = c.cube_xy_estimate(away)                                           # 손이 움직여도 놓은 자리 그대로
     assert x == pytest.approx(0.31) and y == pytest.approx(0.0)
+
+
+def test_grasp_center_jitter_shifts_only_what_controller_sees():
+    cfg = copy.deepcopy(load_config("config.yaml"))
+    cfg["control"].update({"policy_mode": "full", "action_size": 6, "policy_yaw_scale_rad": math.pi / 4})
+    cfg["observation"].update({"version": "g15_full_v2", "size": 24})
+    cfg.setdefault("training", {})["grasp_center_jitter_m"] = [0.004, 0.004, 0.004]
+    env = PickPlaceEnv(config=cfg)
+    env.reset(seed=3)
+    m = env._measured
+    err = np.linalg.norm(m["eef_seen"] - m["eef"])
+    assert 0.0 < err <= 0.004 * math.sqrt(3) + 1e-9
+    state = env._controller_state(m)
+    assert np.allclose(state.eef_position_m, m["eef_seen"])
+    cfg["training"]["grasp_center_jitter_m"] = None
+    env2 = PickPlaceEnv(config=cfg)
+    env2.reset(seed=3)
+    assert "eef_seen" not in env2._measured

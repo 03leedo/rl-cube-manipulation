@@ -956,6 +956,12 @@ class PickPlaceEnv(gym.Env):
         self.max_joint_delta = float(cfg["model"]["max_joint_delta_rad"])
         self.max_eef_step = float(cfg["model"]["max_eef_step_m"])
         self.grasp_center_offset = np.asarray(cfg["model"].get("grasp_center_offset_m", (0.0, 0.0, 0.0)))
+        # 12/18: 실물 잡는 중심 실측이 12/16과 12/18에 12 mm 달랐다. 회차마다 제어기·정책이 보는 잡는 중심만
+        # 집게 좌표계 축별 ±jitter 안에서 어긋나게 해, 보정값이 몇 mm 틀려도 버티게 학습한다.
+        # 물리·보상·판정은 원래 잡는 중심을 쓴다. 없으면 끔.
+        jitter = cfg.get("training", {}).get("grasp_center_jitter_m")
+        self.grasp_center_jitter = None if jitter is None else np.asarray(jitter, dtype=np.float64)
+        self._grasp_center_error = np.zeros(3)
         # 실물 경로의 관절 움직임 (#68). 없으면(기존 정책 설정) 이전처럼 한 주기 동안 목표를 직선으로 옮긴다.
         #   joint_speed_limit_rad_s: week06 arm_driver max_vel_rad_s. 드라이버가 매 주기 목표를 이 속도로만 옮긴다.
         #   servo_accel_rad_s2 / servo_speed_rad_s: STS 서보가 받은 목표를 따라가는 가속도·속도 한도
@@ -1062,6 +1068,7 @@ class PickPlaceEnv(gym.Env):
         bottom = self._tracker.bottom_height(pose)
         status = self._tracker.update(pose, contacts, gripper_open, float(self.data.time))
         eef = self._grasp_center()
+        eef_seen = eef + self.robot._grip_axes_base() @ self._grasp_center_error
         if not grasped and getattr(self, "_holding", False) and not gripper_open:
             # 잡은 뒤에는 실물(그리퍼 각이 잡힘 범위)처럼 본다: 큐브가 막아 그리퍼가 다 닫히지 않았고
             # 큐브가 잡는 중심 근처에 있으면 계속 잡힘. 접촉이 한 틱 끊길 때마다 놓침으로 끝나던 것을
@@ -1076,6 +1083,7 @@ class PickPlaceEnv(gym.Env):
             "gripper_open": bool(gripper_open), "grasped": bool(grasped),
             "lifted_now": bool(grasped and bottom >= self.success_config.lift_min_height),
             "eef": eef, "jaw_yaw": self.robot.jaw_yaw(), "status": status,
+            **({"eef_seen": eef_seen} if self.grasp_center_jitter is not None else {}),
         }
 
     def _noisy_cube(self, pose: CubePose) -> tuple[np.ndarray, float]:
@@ -1131,7 +1139,7 @@ class PickPlaceEnv(gym.Env):
             cube_xyz[:2] += extra * np.array([np.cos(axis), np.sin(axis)])
             cube_yaw = float(np.remainder(axis + np.pi / 4, np.pi / 2) - np.pi / 4)
         return ControllerState(
-            eef_position_m=tuple(float(v) for v in m["eef"]),
+            eef_position_m=tuple(float(v) for v in m.get("eef_seen", m["eef"])),
             cube_position_m=tuple(float(v) for v in cube_xyz),
             cube_yaw_rad=cube_yaw,
             gripper_yaw_rad=float(m["jaw_yaw"]),
@@ -1199,6 +1207,9 @@ class PickPlaceEnv(gym.Env):
         if self.vision is not None or self.command_delay_range is not None or self.command_lowpass_range is not None:
             # 시작 자세 추출 뒤 별도 RNG → 같은 seed면 배치·노이즈·마찰·시작 자세는 이 설정과 무관하게 같다.
             self._vision_rng = np.random.default_rng(int(self.np_random.integers(2 ** 63 - 1)))
+        if self.grasp_center_jitter is not None:
+            # 시작 자세 추출 뒤 → 같은 seed면 배치·시작 자세는 이 설정과 무관하게 같다.
+            self._grasp_center_error = self.np_random.uniform(-self.grasp_center_jitter, self.grasp_center_jitter)
         if self.command_delay_range is not None:
             self.command_delay = int(self._vision_rng.integers(self.command_delay_range[0], self.command_delay_range[1] + 1))
         if self.command_lowpass_range is not None:
@@ -1511,12 +1522,12 @@ class PickPlaceEnv(gym.Env):
         # 관절 목표는 직전 목표에서 이어서 만든다. 측정 관절은 중력·관성으로 목표보다 늦게
         # 따라오므로, 측정값에서 IK를 풀면 목표가 틱마다 흔들린다 (#5 운반 중 진동).
         previous = (self.data.ctrl[self.robot.actuators[:4]] if self._planned is None else self._planned[:4]).copy()
-        offset = m["eef"] - self.robot.grip_position()           # 잡는 중심 - gripperframe
+        offset = m.get("eef_seen", m["eef"]) - self.robot.grip_position()   # 제어기가 아는 잡는 중심 - gripperframe
         grip = self.robot.grip_position()
         target = np.asarray(command.target_position_m, dtype=np.float64) - offset
         if self.lag_gain > 0.0:
             # 실물 runner.compensate_lag: 손목이 멈춘 동안만 목표-실측 차이를 누적, 움직이면 감쇠
-            here = np.asarray(m["eef"], dtype=np.float64)
+            here = np.asarray(m.get("eef_seen", m["eef"]), dtype=np.float64)
             moved = None if self._lag_eef is None else float(np.linalg.norm(here - self._lag_eef))
             self._lag_eef = here.copy()
             if moved is not None and moved < self.lag_stall:
