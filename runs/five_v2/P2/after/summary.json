@@ -1,0 +1,21 @@
+{
+  "sha256": "c4dee2889136b4622ef94beaf9c025d406a88a70db0c622ee244b59344314723",
+  "development": false,
+  "scores": {
+    "pitch": 19,
+    "pitch_block": 17,
+    "near_d": 4
+  },
+  "attempts": {
+    "pitch": 20,
+    "pitch_block": 20,
+    "near_d": 4
+  },
+  "success": 40,
+  "placed": 40,
+  "carried": 44,
+  "lifted": 44,
+  "ever_grasped": 44,
+  "ik_rejects": 0,
+  "change": 0.18499246385970042
+}

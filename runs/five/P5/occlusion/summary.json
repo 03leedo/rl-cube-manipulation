@@ -1,0 +1,28 @@
+{
+  "policy": "runs/five/P5/policy.zip",
+  "scenario": "obstruction",
+  "sha256": "68bccd259b98451e2fdb2e1d3ab0c4b6d1ea10d4e316524230416e03d307f4bb",
+  "seeds": [
+    200,
+    201,
+    202,
+    203,
+    204,
+    205,
+    206,
+    207,
+    208,
+    209
+  ],
+  "trials": 10,
+  "ever_grasped": 10,
+  "lifted": 10,
+  "carried": 10,
+  "placed": 10,
+  "success": 10,
+  "mean_return": 24.155284,
+  "action_change": 0.24962918951178575,
+  "mean_ik_rejects": 0.0,
+  "mean_sim_time": 5.024999999999668,
+  "duration_s": 4.71
+}

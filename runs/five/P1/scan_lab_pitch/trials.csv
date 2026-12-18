@@ -1,0 +1,9 @@
+seed,initial_x_m,initial_y_m,initial_yaw_rad,near_start,success,termination_reason,elapsed_s,ticks,ever_grasped,lifted,carried,placed,hold_elapsed_s,ik_reject_count,mean_action_change,reward,min_pick_mm,nearest_step,placement
+420,0.28,0.04,0.0,False,True,success,4.499999999999726,90,True,True,True,True,1.9999999999997802,0,0.2181285471210007,25.50848,0.697,16,D
+421,0.29,0.04,0.0,False,True,success,4.599999999999715,92,True,True,True,True,1.9999999999997802,0,0.21068947464655788,25.33152,0.857,18,E
+422,0.3,0.05,0.0,False,False,time_limit,29.99999999999425,600,True,True,True,False,0.0,0,0.031930851172087125,8.90741,0.391,20,F
+423,0.28,0.05,-0.08726646259971647,False,True,success,4.64999999999971,93,True,True,True,True,1.9999999999997802,0,0.23350673996921298,25.64649,0.928,18,G
+424,0.31,-0.02,0.0,False,False,time_limit,29.99999999999425,600,True,True,True,False,0.0,0,0.03060241184408847,7.99514,1.177,17,H
+425,0.3,-0.01,0.0,False,False,time_limit,29.99999999999425,600,True,True,True,False,0.0,0,0.03154424789374899,7.75248,1.479,15,I
+426,0.275,0.03,0.08726646259971647,False,False,time_limit,29.99999999999425,600,True,True,True,False,0.0,0,0.032177354703944,8.80851,0.534,14,J
+427,0.285,0.04,0.08726646259971647,False,True,success,4.549999999999721,91,True,True,True,True,1.9999999999997802,0,0.2174502655943274,25.40506,0.691,16,K

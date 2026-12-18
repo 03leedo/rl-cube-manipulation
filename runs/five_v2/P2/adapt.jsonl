@@ -1,0 +1,9 @@
+{"step": 105, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 205, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 311, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 911, "success": false, "lifted": true, "carried": false, "placed": false, "termination_reason": "time_limit"}
+{"step": 1013, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 1113, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 1213, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 1314, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 1421, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}

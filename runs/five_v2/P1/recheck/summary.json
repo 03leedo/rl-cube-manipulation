@@ -1,0 +1,23 @@
+{
+  "sha256": "a39467771dbbeff17e76e632c242f6b9f2f2ec011562b7c14f5086b329ae5cdb",
+  "development": false,
+  "scores": {
+    "normal": 9,
+    "aligned": 10,
+    "obstruction": 10,
+    "lab": 11
+  },
+  "attempts": {
+    "normal": 10,
+    "aligned": 10,
+    "obstruction": 10,
+    "lab": 11
+  },
+  "success": 40,
+  "placed": 40,
+  "carried": 41,
+  "lifted": 41,
+  "ever_grasped": 41,
+  "ik_rejects": 0,
+  "change": 0.24192562984773083
+}

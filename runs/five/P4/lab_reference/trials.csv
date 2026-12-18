@@ -1,0 +1,4 @@
+seed,initial_x_m,initial_y_m,initial_yaw_rad,near_start,success,termination_reason,elapsed_s,ticks,ever_grasped,lifted,carried,placed,hold_elapsed_s,ik_reject_count,mean_action_change,reward,min_pick_mm,nearest_step,placement
+400,0.3,0.0,0.0,False,True,success,4.699999999999704,94,True,True,True,True,1.9999999999997802,0,0.22321317197472731,24.50115,1.014,25,A
+401,0.285,-0.03,0.3490658503988659,False,True,success,4.849999999999688,97,True,True,True,True,1.9999999999997802,0,0.2428384858102115,24.63606,1.085,24,B
+402,0.315,0.03,-0.3490658503988659,False,True,success,4.749999999999699,95,True,True,True,True,1.9999999999997802,0,0.30008991219394554,24.30359,0.484,28,C

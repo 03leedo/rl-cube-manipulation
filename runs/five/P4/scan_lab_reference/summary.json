@@ -1,0 +1,27 @@
+{
+  "policy": "runs/five/P4/policy.zip",
+  "scenario": "lab_reference",
+  "sha256": "767f379881f47be52939c916a91abc8effbdfa5882daa95517b3cb6b2103c529",
+  "seeds": [
+    420,
+    421,
+    422,
+    423,
+    424,
+    425,
+    426,
+    427
+  ],
+  "trials": 8,
+  "ever_grasped": 8,
+  "lifted": 8,
+  "carried": 8,
+  "placed": 8,
+  "success": 8,
+  "mean_return": 25.0067375,
+  "action_change": 0.24734042155021968,
+  "mean_ik_rejects": 0.0,
+  "mean_sim_time": 4.806249999999693,
+  "duration_s": 2.53,
+  "simulation_pitch_rad": 0.9599310885968813
+}

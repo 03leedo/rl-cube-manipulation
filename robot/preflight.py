@@ -61,12 +61,21 @@ def check_start(node, trial, ros):
     goal, target = path[-1]
     trial.arm.ready(goal)
     state = trial.check_policy_start(np.asarray(target.frame_xyz), goal, cube)
-    controller = trial.arm.controller
-    command, _ = controller.update(state, trial.predict(controller, state), 0.)
-    if command.done:
-        raise ValueError(f'preflight: {command.reason}')
-    first = trial.arm.target(command, goal)
+    if trial.single is not None:
+        first, fields = trial.single_command(time.monotonic(), goal, np.asarray(target.frame_xyz), cube)
+        trial.snapshot(time.monotonic())
+        policy = dict(single_policy=True, first_action=fields['action'],
+                      sim_pitch_rad=trial.cfg['model']['ik']['fixed_joint_pitch_rad'],
+                      real_pitch_rad=trial.arm.pitch,
+                      first_roll_rad=first.roll, first_gripper_rad=first.gripper_rad)
+    else:
+        controller = trial.arm.controller
+        command, _ = controller.update(state, trial.predict(controller, state), 0.)
+        if command.done:
+            raise ValueError(f'preflight: {command.reason}')
+        first = trial.arm.target(command, goal)
+        policy = dict(policy_phases=[p.name for p in controller.config.policy_phases])
     return dict(model=str(trial.args.model), ready_points=len(path), gripper_rad=float(q[5]),
                 cube_xy_m=[cube['x_m'], cube['y_m']], max_cube_rx_ms=round(max_rx * 1000, 1),
                 max_cube_age_ms=round(max_age * 1000, 1), first_wrist_xyz_m=first.frame_xyz,
-                policy_phases=[p.name for p in controller.config.policy_phases])
+                **policy)

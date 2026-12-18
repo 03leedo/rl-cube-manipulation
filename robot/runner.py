@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import struct
 import time
+from uuid import uuid4
 
 import numpy as np
 
@@ -42,6 +43,9 @@ class Trial:
         self.started = None
         self.target = None
         self.predict = None
+        self.single = None
+        self.run_id = None
+        self.step_index = None
         self.preparing = False
         self.prepare_first = args.mode == 'policy' and getattr(args, 'prepare_first', False)
         self.pending = {}
@@ -51,7 +55,12 @@ class Trial:
             raise ValueError('occlusion_hold_s must be a non-negative number')
         self.occlusion_hold = float(hold)
         self.occluded_since = None
-        if args.mode == 'policy':
+        if getattr(args, 'single_policy', False):
+            from robot.single_runtime import SinglePolicy
+            if args.mode != 'policy' or getattr(args, 'from_current', False) or getattr(args, 'hover', False):
+                raise ValueError('single policy requires an aligned ready pose, no hover or from-current')
+            self.single = SinglePolicy(self.arm, Path(args.model))
+        elif args.mode == 'policy':
             self.arm.configure_policy()
             self.predict = load_policy(args.model, Path(args.config), config)
 
@@ -63,7 +72,9 @@ class Trial:
                 self.samples.pop('cube', None)
                 self.occluded_since = None
             self.pending.clear()
-            self.report('finished', elapsed_s=elapsed, reason=reason, success=success)
+            fields = dict(run_id=self.run_id) if self.run_id is not None else {}
+            self.report('finished', elapsed_s=elapsed, reason=reason, success=success, **fields)
+            self.run_id = self.step_index = None
 
     def occlusion_allowed(self):
         return (self.needs_cube() and self.occlusion_hold > 0.0 and self.started is not None
@@ -110,8 +121,12 @@ class Trial:
         if packet.get('valid') is False:
             if self.occluded_since is None:
                 self.occluded_since = now
-                self.report('occluded', phase=self.arm.controller.phase.name, reason=packet['reason'])
-            self.arm.controller.interrupt_hold()
+                extra = {} if self.single is not None else dict(phase=self.arm.controller.phase.name)
+                self.report('occluded', reason=packet['reason'], **extra)
+            if self.single is None:
+                self.arm.controller.interrupt_hold()
+            else:
+                self.single.interrupt_placement()
             return False
         if self.occluded_since is not None:
             self.report('visible', occluded_s=now - self.occluded_since)
@@ -153,6 +168,19 @@ class Trial:
                 measured_at -= age
             self.samples[key] = (value, measured_at)
             self.input_errors.pop(key, None)
+            if self.single is not None and not self.preparing and self.started is not None:
+                # Check every packet, including brief interruptions between policy ticks.
+                if key == 'joints' and value[5] < self.arm.open_min:
+                    self.single.interrupt_placement()
+                if key == 'cube':
+                    q, _, cube = self.snapshot(now)
+                    if (self.target is None or not self.target.opened
+                            or (self.args.real and not self.last_sent_open)
+                            or min(q[5], self.samples['joints'][0][5]) < self.arm.open_min):
+                        self.single.interrupt_placement()
+                    elif self.single.placement_observed(cube, now, min(self.timeout, self.stream_timeout)):
+                        self.check(now)
+                        self.stop('placement_observed_needs_review', success=False)
             if (not self.preparing and self.started is not None and self.predict is not None
                     and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
                 q, fk, cube = self.snapshot(now)
@@ -206,6 +234,9 @@ class Trial:
             self.arrival_time = None
             self.path = ready.plan(self.arm, joints, fk, self.period,
                                    open_empty_gripper=getattr(self.args, 'open_empty_gripper', False))
+            if self.single is not None:
+                # Reject an incompatible ready goal before publishing any preparation motion.
+                self.single.check_pitch(self.path[-1][0])
             self.opening_end = -1
             if joints[5] < self.arm.open_threshold():
                 self.opening_end = next(i for i, (point, _) in enumerate(self.path)
@@ -238,11 +269,18 @@ class Trial:
         self.xy_lag = np.zeros(3)
         self.lag_fk = None
         self.last_hold_capture = None
+        self.last_sent_open = False
         self.ack_at = None
         self.first_sent = None
         self.pending.clear()
         policy = {}
-        if self.args.mode == 'policy':
+        if self.single is not None:
+            policy = dict(model=str(self.args.model), single_policy=True)
+            if getattr(self.args, 'record', None):
+                self.run_id = uuid4().hex
+                self.step_index = None
+                policy.update(run_id=self.run_id, **self.single.metadata)
+        elif self.args.mode == 'policy':
             policy = dict(model=str(self.args.model),
                           policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
@@ -281,6 +319,9 @@ class Trial:
         self.report('from_current_goal', joints=target.tolist(), frame_xyz=goal.tolist())
 
     def check_policy_start(self, fk, joints, cube):
+        if self.single is not None:
+            self.single.reset(joints, fk, cube)
+            return
         controller = self.arm.controller
         controller.reset()
         self.arm.reset_held()
@@ -291,6 +332,28 @@ class Trial:
             raise ValueError('initial cube support unconfirmed: check height evidence')
         return state
 
+    def single_command(self, now, q, fk, cube, sample=None):
+        # The last visible measurement stays raw while hidden. Fresh no-target
+        # frames only prove camera liveness and never refresh the cube's age.
+        age = max(self.capture_age(cube), now - self.samples['cube'][1])
+        visible = self.occluded_since is None
+        target, action = self.single.command(q, fk, cube, visible, age, sample)
+        if sample is not None:
+            # The visible measurement may predate the most recent occluded frame.
+            sample.update(sample_monotonic_s=now, q=q.tolist(), fk=fk.tolist(),
+                          fk_stamp_ns=self.stamps.get('fk'), cube_xy=[cube['x_m'], cube['y_m']],
+                          cube_yaw_rad=cube['yaw_rad'], cube_capture_stamp_sec=cube['capture_stamp_sec'],
+                          frame_seq=self.frame_seq, frame_capture_stamp_sec=self.frame_capture,
+                          target=asdict(target))
+        return target, dict(action=action.tolist(), cube_visible=visible, cube_age_s=age,
+                            cube_seq=self.seq, cube_session=self.cube_session)
+
+    def command_keys(self):
+        """Join any number of ROS publishes to the policy tick that produced their target."""
+        if self.run_id is None or self.step_index is None:
+            return {}
+        return dict(run_id=self.run_id, step_index=self.step_index, fk_stamp_ns=self.stamps.get('fk'))
+
     def feedback(self, payload):
         if self.started is None:
             return
@@ -298,7 +361,12 @@ class Trial:
         if stamp not in self.pending:
             return
         now = time.monotonic()
-        if self.ik_expired(now) or now - self.pending[stamp] > self.ik_timeout:
+        expired = self.ik_expired(now) or now - self.pending[stamp] > self.ik_timeout
+        if self.run_id is not None and not self.preparing:
+            # The reply can belong to an older tick. Join by the original publish stamp.
+            self.report('ik_feedback', run_id=self.run_id, stamp_ns=stamp, fk_stamp_ns=self.stamps.get('fk'),
+                        ok=not expired and payload.get('ok') is True)
+        if expired:
             self.stop('IK feedback timeout')
         elif payload.get('ok') is not True:
             self.stop('IK: ' + str(payload.get('reason', 'rejected')))
@@ -462,6 +530,23 @@ class Trial:
         if self.preparing:
             self.ready_step(now, q, fk)
             return
+        if self.single is not None:
+            sample = {} if self.run_id is not None else None
+            target, fields = self.single_command(now, q, fk, cube, sample)
+            # Recheck sensor and acknowledgement deadlines after policy inference and IK.
+            now = time.monotonic()
+            self.check(now)
+            if not target.opened:
+                self.single.interrupt_placement()
+            self.target = target
+            self.generated = self.last_update = now
+            fields['elapsed_s'] = now - self.started
+            if sample is not None:
+                self.step_index = 0 if self.step_index is None else self.step_index + 1
+                fields.update(run_id=self.run_id, step_index=self.step_index)
+                self.report('policy_sample', real=self.args.real, **self.single.metadata, **sample, **fields)
+            self.report('step', **fields)
+            return
         if self.predict is None:
             if self.ack_at is not None or not self.args.real:
                 self.target = self.manual
@@ -529,6 +614,8 @@ class Trial:
 
     def sent(self, stamp):
         now = time.monotonic()
+        if self.single is not None and not self.preparing:
+            self.last_sent_open = self.target is not None and self.target.opened
         if self.first_sent is None:
             self.first_sent = now
         self.pending[stamp] = now
@@ -546,7 +633,7 @@ def run(args):
     config = read_yaml(args.config)
     if getattr(args, 'ready_pose', None):
         config = ready.with_recorded_pose(config, args.ready_pose)
-    if args.mode == 'policy':
+    if args.mode == 'policy' and not getattr(args, 'single_policy', False):
         config = policy_config(config, args.config, args.model)
     topics = config['real']
     rclpy.init()
@@ -564,11 +651,13 @@ def run(args):
             line = json.dumps(dict(event=event, monotonic_s=time.monotonic(), **fields),
                               allow_nan=False, ensure_ascii=False)
             # Detailed joint traces belong in the local record, not the status stream.
-            if event not in ('ready_tracking', 'ik_target'):
+            if event not in ('ready_tracking', 'ik_target', 'policy_sample', 'ik_feedback'):
                 status.publish(String(data=line))
             if log:
                 log.write(line + '\n')
-                log.flush()
+                # The following step / status event flushes the detailed local records.
+                if event not in ('policy_sample', 'ik_feedback'):
+                    log.flush()
             if event in ('started', 'finished', 'monitor'):
                 node.get_logger().info(line)
 
@@ -684,7 +773,7 @@ def run(args):
                 return
             if not args.real:
                 if not trial.preparing:
-                    report('planned', **asdict(target))
+                    report('planned', **asdict(target), **trial.command_keys())
                 return
             msg = PoseStamped()
             stamp = node.get_clock().now()
@@ -701,7 +790,7 @@ def run(args):
             pose_pub.publish(msg)
             cycle_pub.publish(String(data=json.dumps(cycle)))
             trial.sent(stamp.nanoseconds)
-            report('published', **asdict(target), stamp_ns=stamp.nanoseconds)
+            report('published', **asdict(target), stamp_ns=stamp.nanoseconds, **trial.command_keys())
 
         def monitor():
             now = time.monotonic()

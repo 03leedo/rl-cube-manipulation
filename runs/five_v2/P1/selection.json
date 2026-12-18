@@ -1,0 +1,187 @@
+{
+  "winner": "adapt_600",
+  "results": {
+    "adapt_200": {
+      "sha256": "a97dfe6c05b06cc6fcec0a44a12268051fd721dc73681004a2631374c71918cf",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 23,
+      "carried": 23,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.23835089854338443,
+      "D_peak_rad": 0.1544921753171269
+    },
+    "adapt_600": {
+      "sha256": "a39467771dbbeff17e76e632c242f6b9f2f2ec011562b7c14f5086b329ae5cdb",
+      "development": true,
+      "scores": {
+        "pitch": 9,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 24,
+      "placed": 24,
+      "carried": 24,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.22965856667216555,
+      "D_peak_rad": 0.15429430116208898
+    },
+    "adapt_1200": {
+      "sha256": "b9757540e5627923d092a2d20a6503a16b119690bf46723c42faa83d019a27e0",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 23,
+      "carried": 23,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.2405633671144761,
+      "D_peak_rad": 0.15393457054474302
+    },
+    "adapt": {
+      "sha256": "2867091951585229f8b30a0cb9787394350413a08d5a552c4cca7d33f8ef2170",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 23,
+      "carried": 23,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.2405111892209489,
+      "D_peak_rad": 0.1540126778503803
+    },
+    "angled_200": {
+      "sha256": "feb8a9144d8dbdca9a3b5f316b565c82910834aa318fb3541c7582b3732ddd24",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 24,
+      "carried": 24,
+      "lifted": 25,
+      "ever_grasped": 25,
+      "ik_rejects": 0,
+      "change": 0.2316363746077705,
+      "D_peak_rad": 0.15847381575403396
+    },
+    "angled_600": {
+      "sha256": "fafc8a839f46b5be890e19012ba9ecd88d039c2947655b113b07bae196ddc20f",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 23,
+      "carried": 23,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.23559990137358638,
+      "D_peak_rad": 0.15759681619730626
+    },
+    "angled": {
+      "sha256": "0f035e9cfba6def1a1de8bf1cc71372e1d398cc5ffb076a18ff6269f321d3665",
+      "development": true,
+      "scores": {
+        "pitch": 8,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "attempts": {
+        "pitch": 10,
+        "pitch_block": 5,
+        "normal": 5,
+        "aligned": 4,
+        "start_d": 1
+      },
+      "success": 23,
+      "placed": 23,
+      "carried": 23,
+      "lifted": 24,
+      "ever_grasped": 24,
+      "ik_rejects": 0,
+      "change": 0.23151067060822172,
+      "D_peak_rad": 0.15806281042949588
+    }
+  }
+}

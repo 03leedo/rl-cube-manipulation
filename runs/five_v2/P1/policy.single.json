@@ -1,0 +1,77 @@
+{
+  "contract": {
+    "version": "g15_single_27x5_v1",
+    "observation_size": 27,
+    "action_size": 5,
+    "period_s": 0.05,
+    "xyz_step_m": 0.008,
+    "roll_step_rad": 0.1,
+    "task": {
+      "frame_id": "base_link",
+      "cube_size_m": 0.025,
+      "spawn_x_m": [
+        0.27,
+        0.33
+      ],
+      "spawn_y_m": [
+        -0.06,
+        0.06
+      ],
+      "spawn_yaw_rad": [
+        -3.141592653589793,
+        3.141592653589793
+      ],
+      "goal_center_xy_m": [
+        0.39,
+        0.0
+      ],
+      "goal_side_m": 0.05,
+      "time_limit_s": 30.0,
+      "hold_time_s": 2.0,
+      "lift_min_height_m": 0.01,
+      "resting_tolerance_m": 0.003,
+      "max_resting_tilt_rad": 0.1745
+    },
+    "sim_pitch_rad": 0.9599310885968813,
+    "sim_gripper_rad": [
+      0.0,
+      0.35
+    ]
+  },
+  "sha256": "a39467771dbbeff17e76e632c242f6b9f2f2ec011562b7c14f5086b329ae5cdb",
+  "training": {
+    "steps": 600,
+    "gradient_updates": 599,
+    "candidate": "P1",
+    "parent_sha256": "4754fafc7dcb856213643d79c34a36f88f159f726d15df169082f83989442b69",
+    "seed": 103100,
+    "kind": "sac",
+    "profile": [
+      0.1,
+      14.0,
+      21.0,
+      0.0,
+      4.0,
+      0.5,
+      0.09
+    ],
+    "lab_pitch_rad": 0.56,
+    "lab_demos": 240,
+    "lab_samples": 21562,
+    "original_samples": 39600,
+    "epochs": 55,
+    "retain": 0.65,
+    "restart": false,
+    "mse": [
+      0.0005392,
+      0.0018274
+    ],
+    "actor_lr": 1e-06,
+    "noise": 0.9,
+    "parent_updates": 999,
+    "tag": "adapt",
+    "anchor": 100.0,
+    "episodes": 6,
+    "successes": 6
+  }
+}

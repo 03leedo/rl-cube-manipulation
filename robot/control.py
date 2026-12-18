@@ -480,6 +480,8 @@ def main():
     parser.add_argument('--config', default='config.yaml')
     parser.add_argument('--ready-pose', help='robot.ready_pose로 저장한 준비 자세 YAML (ready, policy 전용)')
     parser.add_argument('--model')
+    parser.add_argument('--single-policy', action='store_true',
+                        help='단일 정책으로 매 주기 XYZ 이동량, 손목 회전량, 그리퍼 열림 정도를 결정')
     parser.add_argument('--record')
     parser.add_argument('--delta', type=float, nargs=3, default=(0, 0, 0),
                         metavar=('DX', 'DY', 'DZ'), help='수동 목표 상대 이동량(m)')
@@ -491,6 +493,8 @@ def main():
     mode.add_argument('--check-start', action='store_true',
                       help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
     args = parser.parse_args()
+    if args.single_policy and (args.mode != 'policy' or args.hover or args.from_current):
+        parser.error('--single-policy requires --mode policy without --hover or --from-current')
     if args.hover and args.mode != 'policy':
         parser.error('--hover requires --mode policy')
     if args.from_current:

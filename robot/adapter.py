@@ -162,16 +162,20 @@ class Arm:
         return Target(xyz, pitch, roll, opened, grip)
 
     def configure_policy(self):
-        missing = [key for key in ('gripper_frame_to_grasp_center', 'wrist_yaw_mapping',
-                                   'surface_z_m', 'tool_pitch_rad') if self.real.get(key) is None]
-        if missing:
-            raise ValueError('missing real policy calibration: ' + ', '.join(missing))
+        self.configure_calibration()
         # Real-arm-only tolerances for phase transitions (never the policy's observation).
         overrides = self.real.get('controller_tolerance_overrides') or {}
         if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m'}:
             raise ValueError('unsupported controller_tolerance_overrides')
         self.controller = PhaseController({**self.cfg, 'control': {**self.cfg['control'], **overrides}})
         self.held = None
+
+    def configure_calibration(self):
+        """Validate the measured tool and gripper independently of any task controller."""
+        missing = [key for key in ('gripper_frame_to_grasp_center', 'wrist_yaw_mapping',
+                                   'surface_z_m', 'tool_pitch_rad') if self.real.get(key) is None]
+        if missing:
+            raise ValueError('missing real policy calibration: ' + ', '.join(missing))
         self.offset = vector(self.real['gripper_frame_to_grasp_center'], 3, 'gripper_frame_to_grasp_center')
         self.axis = unit_axis(self.real['wrist_yaw_mapping'])
         self.pitch = _number(self.real['tool_pitch_rad'], 'tool_pitch_rad')

@@ -1,0 +1,4 @@
+{"step": 131, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 230, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
+{"step": 830, "success": false, "lifted": true, "carried": true, "placed": false, "termination_reason": "time_limit"}
+{"step": 931, "success": true, "lifted": true, "carried": true, "placed": true, "termination_reason": "success"}
