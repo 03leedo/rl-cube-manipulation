@@ -266,3 +266,17 @@ def test_grasp_center_jitter_shifts_only_what_controller_sees():
     env2 = PickPlaceEnv(config=cfg)
     env2.reset(seed=3)
     assert "eef_seen" not in env2._measured
+
+
+def test_real_pose_limit_ends_episode_like_real_arm():
+    cfg = _config()
+    cfg.setdefault("training", {})["real_pose_limits"] = {"Y_LIMIT": [-0.001, 0.001]}
+    env = PickPlaceEnv(config=cfg)
+    env.reset(seed=0)
+    done, reason = False, ""
+    for _ in range(40):
+        _, _, term, trunc, info = env.step(np.array([0.0, 1.0, 0.0, 0.0, 0.0, 1.0], dtype=np.float32))
+        if term or trunc:
+            done, reason = True, info["termination_reason"]
+            break
+    assert done and reason == "pose_limit:Y_LIMIT"

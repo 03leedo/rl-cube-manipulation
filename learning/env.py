@@ -962,6 +962,11 @@ class PickPlaceEnv(gym.Env):
         jitter = cfg.get("training", {}).get("grasp_center_jitter_m")
         self.grasp_center_jitter = None if jitter is None else np.asarray(jitter, dtype=np.float64)
         self._grasp_center_error = np.zeros(3)
+        # 12/18 실물과 맞추기: 실물 Arm.target은 IK 해의 gripperframe 위치가 joints.yaml pose_range_limit
+        # (X/Y/Z/RADIUS)를 벗어나면 예외로 회차를 끝낸다(예: Y_LIMIT 0.2). 시뮬 작업영역(y ±0.22)은 더 넓어
+        # 정책이 실물에서 멈출 목표를 낼 수 있었다. 주면 같은 검사로 실패 종료한다. 없으면 끔.
+        self.real_pose_limits = cfg.get("training", {}).get("real_pose_limits")
+        self._pose_violation = ""
         # 실물 경로의 관절 움직임 (#68). 없으면(기존 정책 설정) 이전처럼 한 주기 동안 목표를 직선으로 옮긴다.
         #   joint_speed_limit_rad_s: week06 arm_driver max_vel_rad_s. 드라이버가 매 주기 목표를 이 속도로만 옮긴다.
         #   servo_accel_rad_s2 / servo_speed_rad_s: STS 서보가 받은 목표를 따라가는 가속도·속도 한도
@@ -1252,6 +1257,7 @@ class PickPlaceEnv(gym.Env):
             self.controller = PhaseController(self.config)
         self._ik_reject_streak = 0
         self._ik_reject_count = 0
+        self._pose_violation = ""
         self._last_update_time = 0.0
         self._action_changes: list[float] = []
         self._stage_entry = {"APPROACH": 0.0}
@@ -1482,8 +1488,20 @@ class PickPlaceEnv(gym.Env):
         self._last_terms = terms
         self._emit_tick()
 
+    def _check_real_pose(self, joints: np.ndarray, roll: float) -> str:
+        """실물 cartesian.check_workspace와 같은 검사(gripperframe 위치·반경). 벗어나면 이유 문자열."""
+        from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import forward_matrix
+        x, y, z = forward_matrix(np.concatenate([np.asarray(joints[:4], dtype=np.float64), [roll]]))[:3, 3]
+        for key, val in (("X_LIMIT", x), ("Y_LIMIT", y), ("Z_LIMIT", z), ("RADIUS_LIMIT", float(np.hypot(x, y)))):
+            lim = self.real_pose_limits.get(key)
+            if lim is not None and not (float(lim[0]) <= float(val) <= float(lim[1])):
+                return "pose_limit:" + key
+        return ""
+
     def _physical_failure(self, m: dict) -> str:
         """물체가 작업영역을 벗어나거나 떨어지면 복구 불가능한 실패로 종료한다."""
+        if self._pose_violation:
+            return self._pose_violation
         x, y, z = m["pose"].center
         if not (0.10 <= x <= 0.55 and -0.25 <= y <= 0.25):
             return "cube_out_of_workspace"
@@ -1552,6 +1570,8 @@ class PickPlaceEnv(gym.Env):
                                          joint_pitch=getattr(command, "pitch_rad", None))
             if result.ok:
                 joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
+                if self.real_pose_limits and not self._pose_violation:
+                    self._pose_violation = self._check_real_pose(result.joints, roll)
                 requested = getattr(command, "pitch_rad", None)
                 if requested is not None and result.joint_pitch is not None:
                     self._last_pitch_fallback = abs(float(result.joint_pitch) - float(requested))

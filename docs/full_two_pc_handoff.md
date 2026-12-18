@@ -51,6 +51,12 @@ scripts/run_full_ft.sh configs/full_ft/w_start_pitch.yaml pc2_w 301 6
 - `j_jitter4/6`: `training.grasp_center_jitter_m` ±4 / ±6 mm. 회차마다 제어기·정책이 보는 잡는 중심만 어긋나고 물리·보상은 그대로 → 실물 잡는 중심 보정이 몇 mm 틀려도 버티게.
   - 기준선: full_n2를 다시 학습하지 않고 흔들기 환경에서 평가하면 ±4 mm 147/200, ±6 mm 133/200(흔들기 없음 158/200). 놓침·목표 밖 놓음이 는다. 학습 후 이 숫자가 오르는지 본다.
 
+### 12/18 추가: 실물 작업영역 한계를 시뮬에도 (중요)
+
+- 실물 `Arm.target`은 IK 해의 gripperframe이 `joints.yaml` pose_range_limit(X 0.05~0.42, Y ±0.20, Z -0.03~0.20, 반경 0.145~0.42)을 벗어나면 회차를 끝낸다. 시뮬은 이 검사가 없어(y ±0.22 등) 정책이 실물에서 멈출 목표를 냈다.
+- full_n2를 이 검사를 켠 시뮬에서 평가하면 **147/200, 그중 21건이 한계 초과 종료**(대부분 X_LIMIT, 목표 0.39 근처에서 손목 기준점 x > 0.42). 실물에서도 약 10%가 이렇게 멈출 수 있다.
+- `training.real_pose_limits`로 같은 검사를 켠다(실패 종료 `pose_limit:<KEY>`). `configs/full_ft/*.yaml` 세 개 모두 켜 두었다. 평가도 이 설정으로 한다.
+
 ## 5. 평가 기준 (두 PC 공통, 이것으로만 비교)
 
 ```bash
