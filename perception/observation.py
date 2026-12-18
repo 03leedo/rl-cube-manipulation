@@ -59,7 +59,10 @@ def fit_purple_square(frame, bbox, matrix, side_m):
         inside, outside = (values[:, k * 4 * count:(k + 1) * 4 * count].reshape(-1, 4, count) for k in (0, 1))
         body = values[:, 8 * count:]
         level, steps = np.median(body, axis=1), (inside - outside).mean(axis=2)
-        total = np.minimum(steps, np.maximum(level, 1)[:, None]).mean(axis=1) + 0.5 * steps.min(axis=1)
+        # Uneven colour inside means the square also covers a darker side face.
+        uneven = np.abs(body - level[:, None]).mean(axis=1)
+        total = (np.minimum(steps, np.maximum(level, 1)[:, None]).mean(axis=1)
+                 + 0.5 * steps.min(axis=1) - 3.0 * uneven)
         return total, level, steps.min(axis=1), body
 
     def around(pose, offsets, angles):
@@ -67,9 +70,9 @@ def fit_purple_square(frame, bbox, matrix, side_m):
 
     x1, y1, x2, y2 = bbox
     start = pixel_to_base(matrix, [[(x1 + x2) / 2, (y1 + y2) / 2]])[0]
-    coarse = around(np.array([*start, 0.0]), np.arange(-0.014, 0.0141, 0.002), np.deg2rad(np.arange(0, 90, 6)))
-    best = None
-    for pose in coarse[np.argsort(-score(coarse)[0])[:5]]:
+    coarse = around(np.array([*start, 0.0]), np.arange(-0.010, 0.0101, 0.002), np.deg2rad(np.arange(0, 90, 6)))
+    best, first = None, score(coarse)[0]
+    for pose in coarse[np.argsort(-first)[:5]]:
         step, turn = 0.001, math.radians(3)
         for _ in range(5):
             near = around(pose, np.array([-step, 0, step]), np.array([-turn, 0, turn]))
@@ -83,7 +86,10 @@ def fit_purple_square(frame, bbox, matrix, side_m):
         value = score(near)[0]
         weight = np.exp((value - value.max()) / (0.05 * max(value.max(), 1.0)))
         pose = weight @ near / weight.sum()
-    _, level, weakest, body = score(pose[None])
+    final, level, weakest, body = score(pose[None])
+    turned = np.abs((coarse[:, 2] - pose[2] + math.pi / 4) % (math.pi / 2) - math.pi / 4) > math.radians(24)
+    if final[0] <= 0 or first[turned].max() > 0.9 * final[0]:
+        return None                             # a clearly different angle fits almost as well
     if level[0] < 21 or weakest[0] < 0.2 * level[0] or np.mean(body[0] > 0.6 * level[0]) < 0.95:
         return None                             # too little purple, a missing side, or partly covered
     c, s = math.cos(pose[2]), math.sin(pose[2])
@@ -103,6 +109,11 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
     x1, y1, x2, y2 = bbox
     if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
         return None
+    if purple:
+        # More accurate than contours near 45 degrees, so it goes first (12/19).
+        pose = fit_purple_square(frame, bbox, matrix, side_m)
+        if pose is not None:
+            return pose
     # Include the box boundary so Canny can follow faces tightly enclosed by YOLO.
     left, top = max(0, math.floor(x1) - 4), max(0, math.floor(y1) - 4)
     right, bottom = min(width, math.ceil(x2) + 4), min(height, math.ceil(y2) + 4)
@@ -159,7 +170,7 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
             if poses:
                 break
     if not poses:
-        return fit_purple_square(frame, bbox, matrix, side_m) if purple else None
+        return None
     # Canny finds both sides of a line. Distinct cube-sized faces are ambiguous.
     centre, yaw, area_px2 = poses[0]
     for other, angle, _ in poses[1:]:
