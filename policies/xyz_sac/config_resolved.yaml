@@ -44,7 +44,7 @@ model:
     max_position_error_m: 0.002
     fixed_joint_pitch_rad: 0.9599310885968813
 control:
-  action_size: 4
+  action_size: 3
   policy_period_s: 0.05
   real_publish_hz: 25.0
   action_scale_xy_m: 0.008
@@ -72,8 +72,8 @@ control:
     min_height_m: 0.015
     max_height_m: 0.1
 observation:
-  version: g15_full_xyzg_v2
-  size: 26
+  version: g15_xyz_rulegrip_v1
+  size: 25
   stage_order:
   - APPROACH
   - ALIGN_DESCEND
@@ -104,7 +104,7 @@ training:
   reach_floor_probability: 0.5
   reach_floor_max_m: 0.007
   algorithm: SAC
-  policy: MlpPolicy
+  policy: ResidualFullPolicy
   net_arch:
   - 256
   - 256
@@ -113,27 +113,26 @@ training:
   batch_size: 256
   gamma: 0.98
   tau: 0.005
-  ent_coef: 0.005
+  ent_coef: auto
   demo_episodes: 400
   demo_noise_std: 0.3
   bc_epochs: 30
   critic_warmup: 20000
   bc_weight: 2.0
+  residual: 0.3
+  learning_starts: 2000
 effective:
   algorithm: SAC
-  init: behaviour_cloning
+  init: frozen_bc_plus_residual
+  base: runs/xyz_train/policy_bc.zip
   environment_version: g15_full_xyzg_env_v1
-  observation_version: g15_full_xyzg_v2
-  seed: 31
+  seed: 41
   steps: 100000
   workers: 8
-  demo_episodes: 400
-  demo_success: 203
-  dagger_rounds: 3
-  dagger_episodes: 200
   packages:
     stable_baselines3: 2.9.2
     torch: 2.9.1
     gymnasium: 1.3.0
     mujoco: 3.11.0
     numpy: 1.26.4
+_source: D:\a1_git\rl-cube-manipulation\runs\xyz_train\config_resolved.yaml

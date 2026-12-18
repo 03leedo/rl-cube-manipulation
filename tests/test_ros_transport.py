@@ -25,7 +25,7 @@ from tests.fake_arm import ROOT, VirtualSTS
 
 
 
-FULL_MODEL = 'policies/full_sac/policy_final.zip'
+FULL_MODEL = 'policies/xyz_sac/policy_final.zip'
 
 BASELINE_REAL = dict(
     controller_tolerance_overrides=None, grasp_gripper_range_rad=[0.26, 0.36],
@@ -414,8 +414,8 @@ class TransportTests(unittest.TestCase):
         self.exercise(True, mode='policy', contact_rad=.309864,
                       model='policies/grasp_place_sac/policy_final.zip')
 
-    def test_logged_pose_through_ready_to_full_policy(self):
-        # #73 full 모드: SAC가 XYZ 이동과 집게 시점까지 정한다. 준비 자세·안전 검사는 그대로.
+    def test_logged_pose_through_ready_to_xyz_policy(self):
+        # SAC가 매 step XYZ를 정하고 집게·손목은 규칙(강의 Week 11~12 구성). 준비 자세·안전 검사는 그대로.
         self.exercise(True, mode='policy', contact_rad=.309864, model=FULL_MODEL)
 
     def test_seed9_through_ready_to_descend_policy(self):
@@ -425,7 +425,7 @@ class TransportTests(unittest.TestCase):
         self.exercise(True, mode='policy', contact_rad=.309864, placement=pose,
                       model='policies/descend_ftpc_n_s12/policy.zip')
 
-    def test_seed9_through_ready_to_full_policy(self):
+    def test_seed9_through_ready_to_xyz_policy(self):
         with (ROOT / 'records/eval_e7d2820_072620/trials.csv').open(encoding='utf-8') as log:
             row = next(r for r in csv.DictReader(log) if int(r['seed']) == 9)
         pose = {key: float(row['initial_' + key]) for key in ('x_m', 'y_m', 'yaw_rad')}

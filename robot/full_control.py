@@ -9,6 +9,11 @@
   CLOSE --(열기 명령)--> APPROACH                  (다시 잡기)
   LIFT·TRANSPORT --(열기 명령)--> LOWER_RELEASE --(놓임 측정)--> RETREAT --> HOLD
 
+행동 3개(control.action_size: 3)이면 집게는 규칙이다 (강의 Week 11~12처럼 SAC는 XYZ만, 매 step).
+  닫기: 잡는 중심이 큐브 XY 허용 안 + 손목 정렬 + 잡는 높이에 닿거나 그 근처에서 더 못 내려감
+  열기: 들림 뒤 목표 XY 허용 안 + 놓는 높이에 닿거나 그 근처에서 더 못 내려감
+  단계는 정책이 팔을 어디로 움직였는지에 따라 이 조건이 맞을 때 바뀐다.
+
 규칙으로 남는 것: 정책이 맡을 수 없거나 안전·판정에 해당하는 것만
   - 높이 하한·상한(작업면 충돌 방지), 관절·작업공간·IK 확인(실행기), 시간 제한
   - 잡힘·들림·놓임·성공 판정, 운반 중 놓침 실패
@@ -22,7 +27,10 @@ from robot.control import (_EPS, ControlCommand, ControllerConfig, ControllerSta
                            PhaseController, _number, _vector)
 
 FULL_ACTION_SIZE = 4
+XYZ_ACTION_SIZE = 3           # 집게 규칙
 OPEN_THRESHOLD = 0.5
+STALL_M = 0.0008              # 0.25 s 동안 이만큼도 못 내려갔으면 멈춘 것으로 본다
+STALL_BAND_M = 0.010          # 목표 높이 위 이 범위 안에서 멈추면 닿은 것으로 본다
 # 정책이 행동하는 단계. 여는 동안(LOWER_RELEASE)과 물러나기·유지는 규칙이 움직인다.
 FULL_POLICY_PHASES = (Phase.APPROACH, Phase.CLOSE, Phase.LIFT, Phase.TRANSPORT)
 
@@ -43,13 +51,14 @@ def full_settings(control):
 class FullController(PhaseController):
     """PhaseController와 같은 update(state, action, dt) -> (ControlCommand, Phase)."""
 
-    ACTION_SIZE = FULL_ACTION_SIZE
     POLICY_PHASES = FULL_POLICY_PHASES
 
     def __init__(self, config):
         control = dict(config['control'])
-        if control.get('policy_mode') != 'full' or control.get('action_size') != FULL_ACTION_SIZE:
-            raise ValueError('FullController needs control.policy_mode: full and action_size: 4')
+        if control.get('policy_mode') != 'full' or control.get('action_size') not in (XYZ_ACTION_SIZE, FULL_ACTION_SIZE):
+            raise ValueError('FullController needs control.policy_mode: full and action_size: 3 or 4')
+        self.ACTION_SIZE = int(control['action_size'])
+        self.gripper_rule = self.ACTION_SIZE == XYZ_ACTION_SIZE
         self.scale, self.min_height, self.max_height = full_settings(control)
         control['action_size'] = 2           # ControllerConfig는 높이·허용값·시간만 읽는다
         control['policy_phases'] = ['APPROACH', 'TRANSPORT']
@@ -59,7 +68,7 @@ class FullController(PhaseController):
 
     def reset(self):
         super().reset()
-        self.previous_action = (0.0,) * FULL_ACTION_SIZE
+        self.previous_action = (0.0,) * self.ACTION_SIZE
         self.open_command = True
         self._release_xy = None
         self._hold_target = None
@@ -68,6 +77,29 @@ class FullController(PhaseController):
     @property
     def policy_active(self):
         return not self.done and self.phase in FULL_POLICY_PHASES
+
+    def _reached(self, state, z_goal):
+        """잡는 중심이 목표 높이에 닿았거나, 그 근처에서 내려가라는데 더 못 내려가고 멈췄는지."""
+        z = state.eef_position_m[2]
+        if z - z_goal <= self.config.z_tolerance_m:
+            return True
+        h = self.z_history
+        return (z - z_goal <= STALL_BAND_M and len(h) > STALL_TICKS
+                and h[0] - z < STALL_M and self.previous_action[2] < -0.1)
+
+    def _rule_gripper(self, state):
+        """집게 규칙(행동 3개). 단계 제어기 ALIGN_DESCEND·LOWER_RELEASE의 닫기·열기 조건과 같은 허용값."""
+        cfg = self.config
+        eef = state.eef_position_m
+        if self.phase == Phase.APPROACH:
+            cube = state.cube_position_m[:2]
+            if (math.dist(eef[:2], cube) <= cfg.xy_tolerance_m and self._aligned(state)
+                    and self._reached(state, cfg.grasp_height_m)):
+                self.open_command = False
+        elif self.phase in (Phase.LIFT, Phase.TRANSPORT) and self._lifted:
+            if (math.dist(eef[:2], self.place_xy) <= cfg.xy_tolerance_m
+                    and self._reached(state, cfg.place_height_m)):
+                self.open_command = True
 
     def goal_xy(self, state):
         if self.phase in (Phase.APPROACH, Phase.CLOSE):
@@ -84,7 +116,7 @@ class FullController(PhaseController):
         dt = _number(dt, 'dt')
         if dt < 0:
             raise ValueError('dt must be nonnegative')
-        action = tuple(max(-1.0, min(1.0, v)) for v in _vector(action, FULL_ACTION_SIZE, 'action'))
+        action = tuple(max(-1.0, min(1.0, v)) for v in _vector(action, self.ACTION_SIZE, 'action'))
         cfg = self.config
         self.elapsed_s += dt
         self.phase_elapsed_s += dt
@@ -100,7 +132,9 @@ class FullController(PhaseController):
         phase = self.phase
         active = self.policy_active
         self.z_history = (self.z_history + [state.eef_position_m[2]])[-(STALL_TICKS + 1):]
-        if active:
+        if active and self.gripper_rule:
+            self._rule_gripper(state)
+        elif active:
             if action[3] > OPEN_THRESHOLD:
                 self.open_command = True
             elif action[3] < -OPEN_THRESHOLD:
@@ -156,14 +190,14 @@ class FullController(PhaseController):
             return self._finish(state, 'phase_timeout:' + self.phase.name)
 
         use_policy = active and self.phase in FULL_POLICY_PHASES
-        applied = action if use_policy else (0.0,) * FULL_ACTION_SIZE
+        applied = action if use_policy else (0.0,) * self.ACTION_SIZE
         if use_policy and self.phase == Phase.CLOSE:
-            # 닫는 동안 XYZ는 움직이지 않고(측정 위치 유지) 정책은 집게만 정한다(열면 다시 접근).
-            # 실물은 닫힘 확인이 시뮬보다 오래 걸려(runner의 정착 확인) 그사이 정책 XYZ가 학습 분포 밖으로
-            # 흘러갔다(가상 ROS 재생에서 7 cm 이탈). 닫기 시점 위치에 고정하면 닫히며 큐브 쪽으로 따라가는
-            # 움직임을 막아 시뮬 성공률이 떨어졌다(스크립트 94→71%).
-            applied = (0.0, 0.0, 0.0, applied[3])
-            target = state.eef_position_m
+            # 닫는 동안 XYZ는 정책이 움직이지 않고 집게만 정한다(열면 다시 접근). 실물은 닫힘 확인이
+            # 시뮬보다 오래 걸려(runner의 정착 확인) 그사이 정책 XYZ가 학습 분포 밖으로 흘러갔다(가상 ROS 7 cm).
+            # 자리는 단계 제어기 CLOSE와 같이 닫기로 정한 XY와 잡는 높이로 누른다. 측정 위치를 목표로 하면
+            # 처짐만큼 떠서 큐브 윗부분을 잡아 빠졌다(스크립트 성공 74 → 94/100, seed 7000~7099).
+            applied = (0.0, 0.0, 0.0, *applied[3:])
+            target = (*self._grasp_xy, cfg.grasp_height_m)
         elif use_policy:
             x, y, z = (state.eef_position_m[i] + applied[i] * self.scale for i in range(3))
             target = (x, y, min(self.max_height, max(self.min_height, z)))
@@ -195,6 +229,9 @@ class FullController(PhaseController):
 
 FULL_OBSERVATION_VERSION = 'g15_full_xyzg_v2'
 FULL_OBSERVATION_SIZE = 26
+XYZ_OBSERVATION_VERSION = 'g15_xyz_rulegrip_v1'   # 행동 3개(집게 규칙): 직전 행동이 3개라 25
+XYZ_OBSERVATION_SIZE = 25
+OBSERVATION_SIZES = {FULL_OBSERVATION_VERSION: FULL_OBSERVATION_SIZE, XYZ_OBSERVATION_VERSION: XYZ_OBSERVATION_SIZE}
 # 높이 변화 관측의 시간 창(틱). 실물 팔은 처짐·지연으로 명령 높이까지 못 내려가고 멈춘다(#70, 12/16 z 허용 8 mm).
 STALL_TICKS = 5
 
@@ -208,12 +245,14 @@ def build_full_observation(controller: FullController, state: ControllerState, c
     15    잡는 중심 높이 − 잡는 높이 (5 cm 단위)
     16~19 집게 열림(측정), 열기 명령(±1), 잡힘, 들림 이력
     20    접근 중 손목 정렬 오차 (45도 단위, 그 밖에는 0)
-    21~24 직전 행동
-    25    최근 5틱(0.25 s) 높이 변화 (1 cm 단위): 내려가라는데 멈췄으면 더 못 내려가는 것
+    21~24 직전 행동 (집게 규칙이면 21~23)
+    마지막 최근 5틱(0.25 s) 높이 변화 (1 cm 단위): 내려가라는데 멈췄으면 더 못 내려가는 것
     """
     obs_cfg, control = config['observation'], config['control']
-    if obs_cfg.get('version') != FULL_OBSERVATION_VERSION or obs_cfg.get('size') != FULL_OBSERVATION_SIZE:
+    if obs_cfg.get('version') not in OBSERVATION_SIZES or obs_cfg.get('size') != OBSERVATION_SIZES[obs_cfg['version']]:
         raise ValueError('unsupported full observation contract')
+    if len(controller.previous_action) + 22 != obs_cfg['size']:
+        raise ValueError('observation size does not match action size')
     coarse, fine = float(obs_cfg['error_scale_m']), float(obs_cfg.get('fine_scale_m', 0.01))
     clip = lambda v: max(-1.0, min(1.0, v))
     phase = controller.phase

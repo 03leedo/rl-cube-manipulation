@@ -30,13 +30,14 @@ def snapshot(path):
 
 
 def make(kind, friction, floor):
-    if kind == "script" or kind.startswith("full:"):
-        cfg = full_config() if kind == "script" else snapshot(resolve_path(kind[5:]))
+    if kind.startswith("script") or kind.startswith("full:"):
+        cfg = (full_config(gripper=kind.split(":")[1] if ":" in kind else "policy") if kind.startswith("script")
+               else snapshot(resolve_path(kind[5:])))
         cfg.setdefault("training", {})["friction_scale_range"] = [friction, friction]
         # 팔이 목표 높이 위에서 멈추는 모사는 floor 경우에만 켠다 (기존 모델 환경에는 없음).
         cfg["training"]["reach_floor_probability"] = 1.0 if floor else 0.0
         env = FullEnv(config=cfg)
-        return env, ExpertPolicy(env) if kind == "script" else load_sac(resolve_path(kind[5:]))
+        return env, ExpertPolicy(env) if kind.startswith("script") else load_sac(resolve_path(kind[5:]))
     path = resolve_path(kind[6:])
     cfg = load_config(path.with_name("config_resolved.yaml"))
     cfg.setdefault("training", {})["friction_scale_range"] = [friction, friction]

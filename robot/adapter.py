@@ -361,9 +361,9 @@ def policy_config(config, config_path, model_path):
             break
     snapshot_path = Path(model_path).with_name('config_resolved.yaml')
     if snapshot_path.is_file():
-        from robot.full_control import FULL_OBSERVATION_VERSION
+        from robot.full_control import OBSERVATION_SIZES
         snapshot = read_yaml(snapshot_path)
-        if snapshot.get('observation', {}).get('version') == FULL_OBSERVATION_VERSION:
+        if snapshot.get('observation', {}).get('version') in OBSERVATION_SIZES:
             # full 모드(#73): 관측 계약과 행동 크기·높이 한계는 학습 스냅샷을 따른다.
             # 나머지 control(높이·허용값·시간)은 load_policy가 스냅샷과 같은지 확인한다.
             control = {k: v for k, v in config['control'].items() if k not in (
@@ -411,18 +411,18 @@ def _load_full(model_path, config):
     """full 모드 SAC: 관측 25개 -> 행동 4개(dx·dy·dz·집게)."""
     from stable_baselines3 import SAC
 
-    from robot.full_control import FULL_ACTION_SIZE, FULL_OBSERVATION_SIZE, build_full_observation
+    from robot.full_control import build_full_observation
 
+    obs_size, act_size = int(config['observation']['size']), int(config['control']['action_size'])
     model = SAC.load(model_path, device='cpu')
-    if (model.observation_space.shape != (FULL_OBSERVATION_SIZE,)
-            or model.action_space.shape != (FULL_ACTION_SIZE,)):
-        raise ValueError('full policy requires observation[25] and action[4]')
+    if model.observation_space.shape != (obs_size,) or model.action_space.shape != (act_size,):
+        raise ValueError(f'full policy requires observation[{obs_size}] and action[{act_size}]')
     if not (np.all(model.action_space.low == -1) and np.all(model.action_space.high == 1)):
         raise ValueError('unexpected SAC action bounds')
 
     def predict(controller, state):
         obs = np.asarray(build_full_observation(controller, state, config), dtype=np.float32)
         action, _ = model.predict(obs, deterministic=True)
-        return vector(action, FULL_ACTION_SIZE, 'policy action')
+        return vector(action, act_size, 'policy action')
 
     return predict

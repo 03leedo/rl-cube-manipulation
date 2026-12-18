@@ -1,0 +1,11 @@
+case,model,trials,successes,lifted,final_mm,success_seconds
+clean,base,100,85,100,5.406,5.071
+clean,r40,100,95,98,5.397,4.907
+clean,r70,100,98,99,4.715,4.712
+clean,final,100,95,100,6.061,4.786
+case,model,trials,successes,lifted,final_mm,success_seconds
+clean,bc,100,85,100,5.406,5.071
+clean,s40,100,0,42,89.112,
+clean,s60,100,0,33,115.843,
+clean,s80,100,0,66,110.231,
+clean,final,100,18,33,95.161,9.039

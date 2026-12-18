@@ -16,24 +16,32 @@ import numpy as np
 from learning.env import PickPlaceEnv, action_change, load_config, resolve_path
 from robot.control import Phase
 from robot.full_control import (FULL_ACTION_SIZE, FULL_OBSERVATION_SIZE, FULL_OBSERVATION_VERSION,
+                                XYZ_ACTION_SIZE, XYZ_OBSERVATION_SIZE, XYZ_OBSERVATION_VERSION,
                                 FullController, build_full_observation)
 
 ENV_VERSION = "g15_full_xyzg_env_v1"
 SOURCE_CONFIG = "policies/descend_xy_sac/config_resolved.yaml"
 
 
-def full_config(source: dict | None = None) -> dict:
-    """12/16 실물 정책과 같은 장면·높이·허용값에 full 모드 행동·관측을 붙인다."""
+def full_config(source: dict | None = None, gripper: str = "policy") -> dict:
+    """12/16 실물 정책과 같은 장면·높이·허용값에 full 모드 행동·관측을 붙인다.
+
+    gripper="rule"이면 행동 3개(XYZ)만 SAC, 집게 개폐는 규칙(강의 Week 11~12 구성).
+    """
+    if gripper not in ("policy", "rule"):
+        raise ValueError("gripper must be policy or rule")
+    rule = gripper == "rule"
     source = load_config(resolve_path(SOURCE_CONFIG)) if source is None else source
     cfg = {k: copy.deepcopy(source[k]) for k in ("task", "model", "control")}
     control = cfg["control"]
     for key in ("policy_phases", "descend_residual_scale_m", "place_residual_scale_m"):
         control.pop(key, None)
-    control.update(policy_mode="full", action_size=FULL_ACTION_SIZE,
+    control.update(policy_mode="full", action_size=XYZ_ACTION_SIZE if rule else FULL_ACTION_SIZE,
                    full={"action_scale_m": 0.008,
                          "min_height_m": control["grasp_height_m"] - control["z_tolerance_m"],
                          "max_height_m": control["transport_height_m"] + 0.04})
-    cfg["observation"] = {"version": FULL_OBSERVATION_VERSION, "size": FULL_OBSERVATION_SIZE,
+    cfg["observation"] = {"version": XYZ_OBSERVATION_VERSION if rule else FULL_OBSERVATION_VERSION,
+                          "size": XYZ_OBSERVATION_SIZE if rule else FULL_OBSERVATION_SIZE,
                           "stage_order": source["observation"]["stage_order"],
                           "error_scale_m": 0.15, "fine_scale_m": 0.01}
     cfg["reward"] = {"progress_weight": 1.0, "success_bonus": 10.0, "failure_penalty": 5.0,
@@ -64,8 +72,10 @@ class FullEnv(PickPlaceEnv):
         self.drift_weight = float(reward.get("drift_weight", 0.0))
         self.success_bonus = float(reward["success_bonus"])
         self.failure_penalty = float(reward["failure_penalty"])
-        self.action_space = gym.spaces.Box(-1.0, 1.0, (FULL_ACTION_SIZE,), dtype=np.float32)
-        self.observation_space = gym.spaces.Box(-1.0, 1.0, (FULL_OBSERVATION_SIZE,), dtype=np.float32)
+        self.action_size = int(self.config["control"]["action_size"])
+        self.action_space = gym.spaces.Box(-1.0, 1.0, (self.action_size,), dtype=np.float32)
+        size = int(self.config["observation"]["size"])
+        self.observation_space = gym.spaces.Box(-1.0, 1.0, (size,), dtype=np.float32)
 
     def reset(self, *, seed=None, options=None):
         self._reset_physics(seed, options)
@@ -150,7 +160,7 @@ class FullEnv(PickPlaceEnv):
     def step(self, action):
         if self._done:
             raise RuntimeError("reset() before stepping a finished episode")
-        action = np.clip(np.asarray(action, dtype=np.float64).reshape(FULL_ACTION_SIZE), -1.0, 1.0)
+        action = np.clip(np.asarray(action, dtype=np.float64).reshape(self.action_size), -1.0, 1.0)
         total, summed = 0.0, dict.fromkeys(self._last_terms, 0.0)
         while True:
             reward, terms = self._tick(action)
@@ -159,7 +169,7 @@ class FullEnv(PickPlaceEnv):
                 summed[key] += value
             if self._done or self.controller.policy_active:
                 break
-            action = np.zeros(FULL_ACTION_SIZE)       # 여는 동안·물러나기·유지는 규칙
+            action = np.zeros(self.action_size)       # 여는 동안·물러나기·유지는 규칙
         self._last_terms = summed
         terminated = self._done and self._termination_reason != "time_limit"
         truncated = self._done and self._termination_reason == "time_limit"

@@ -82,10 +82,61 @@ def test_rejects_non_full_config():
         FullController({**CFG, 'control': {**CFG['control'], 'action_size': 2}})
 
 
-def test_close_ignores_policy_xyz_and_only_gripper_is_policy():
+def test_close_holds_grasp_point_and_only_gripper_is_policy():
     c = FullController(CFG)
     c.update(at(0.30, 0.01, GRASP_Z), (0, 0, 0, CLOSE), 0.05)
     cmd, _ = c.update(at(0.31, 0.02, GRASP_Z, gripper_open=False), (1, 1, 1, CLOSE), 0.05)
     assert c.phase == Phase.CLOSE and cmd.policy_used
-    assert cmd.target_position_m == pytest.approx((0.31, 0.02, GRASP_Z))
+    assert cmd.target_position_m == pytest.approx((0.30, 0.01, GRASP_Z))   # 닫기로 정한 자리, 잡는 높이
     assert c.previous_action == (0.0, 0.0, 0.0, CLOSE)
+
+
+# 집게 규칙(행동 3개): SAC는 XYZ만, 닫기·열기는 위치 조건 (강의 Week 11~12 구성)
+CFG3 = full_config(gripper='rule')
+Z_TOL = CFG3['control']['z_tolerance_m']
+
+
+def at3(x, y, z, **changes):
+    """집게 규칙 시험용: 손목이 접근 목표 방향(시뮬 설정은 큐브 yaw 0에서 pi/2)에 맞은 상태."""
+    return at(x, y, z, gripper_yaw_rad=1.5707963267948966, **changes)
+
+
+def test_rule_gripper_closes_only_at_grasp_point():
+    c = FullController(CFG3)
+    assert c.ACTION_SIZE == 3 and c.gripper_rule
+    c.update(at3(0.30, 0.0, GRASP_Z + Z_TOL + 0.005), (0, 0, -1), 0.05)
+    assert c.phase == Phase.APPROACH                     # 아직 높다
+    c.update(at3(0.31, 0.0, GRASP_Z), (0, 0, 0), 0.05)
+    assert c.phase == Phase.APPROACH                     # XY가 벗어남
+    cmd, _ = c.update(at3(0.30, 0.0, GRASP_Z), (0, 0, 0), 0.05)
+    assert c.phase == Phase.CLOSE and not cmd.gripper_open
+
+
+def test_rule_gripper_closes_when_arm_stalls_above_grasp_height():
+    c = FullController(CFG3)
+    z = GRASP_Z + Z_TOL + 0.004                          # 실물처럼 이 높이에서 더 못 내려감
+    for _ in range(5):                                   # 0.25 s 동안 그대로
+        c.update(at3(0.30, 0.0, z), (0, 0, -1), 0.05)
+        assert c.phase == Phase.APPROACH
+    c.update(at3(0.30, 0.0, z), (0, 0, -1), 0.05)
+    assert c.phase == Phase.CLOSE
+
+
+def test_rule_gripper_opens_at_place_after_lift():
+    c = FullController(CFG3)
+    held = dict(gripper_open=False, grasped=True)
+    c.update(at3(0.30, 0.0, GRASP_Z), (0, 0, 0), 0.05)
+    c.update(at3(0.30, 0.0, GRASP_Z, **held), (0, 0, 0), 0.05)
+    c.update(at3(0.30, 0.0, 0.07, lifted=True, **held), (0, 0, 1), 0.05)
+    assert c.phase == Phase.TRANSPORT
+    place = c.place_xy
+    c.update(at3(*place, 0.07, lifted=True, **held), (0, 0, -1), 0.05)
+    assert c.phase == Phase.TRANSPORT
+    cmd, _ = c.update(at3(*place, CFG3['control']['place_height_m'], lifted=True, **held), (0, 0, 0), 0.05)
+    assert c.phase == Phase.LOWER_RELEASE and cmd.gripper_open
+
+
+def test_rule_gripper_observation_has_three_previous_actions():
+    c = FullController(CFG3)
+    obs = build_full_observation(c, at3(0.10, 0.2, 0.15), CFG3)
+    assert len(obs) == CFG3['observation']['size'] == 25

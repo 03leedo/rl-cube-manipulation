@@ -79,4 +79,5 @@ class ExpertPolicy:
     def predict(self, obs, deterministic=True):
         env = self.env
         state = env._controller_state(env._measured)
-        return expert_action(env.controller, state, env.config).astype(np.float32), None
+        action = expert_action(env.controller, state, env.config)[:env.action_size]
+        return action.astype(np.float32), None

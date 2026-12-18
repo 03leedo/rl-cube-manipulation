@@ -41,7 +41,7 @@ def collect(job):
             noisy = i % 2 == 1
             while True:
                 state = env._controller_state(env._measured)
-                label = expert_action(env.controller, state, cfg)
+                label = expert_action(env.controller, state, cfg)[:env.action_size]
                 action = label.copy()
                 if learner is not None and rng.random() >= beta:
                     # DAgger: 학습 중인 정책이 움직이고, 그 상태의 스크립트 행동을 라벨로 쓴다.
@@ -62,6 +62,8 @@ def collect(job):
 
 def sample_weights(obs, label):
     """집게를 닫는 순간(접근 중 닫기)과 여는 순간(운반 중 열기)은 회차마다 몇 틱뿐이라 가중치를 크게 둔다."""
+    if label.shape[1] < 4:
+        return np.ones(len(obs))             # 집게 규칙이면 드문 행동이 없다
     close = (obs[:, 0] > 0.5) & (label[:, 3] < -0.5)
     release = (obs[:, 2] > 0.5) & (label[:, 3] > 0.5)
     return 1.0 + 19.0 * (close | release)
@@ -137,9 +139,11 @@ def main():
     parser.add_argument("--dagger-rounds", type=int, default=3)
     parser.add_argument("--dagger-episodes", type=int, default=200)
     parser.add_argument("--bc-weight", type=float, default=2.0)
+    parser.add_argument("--gripper", choices=("rule", "policy"), default="rule",
+                        help="rule: SAC는 XYZ만(강의 구성), policy: 집게 개폐 시점까지 SAC")
     parser.add_argument("--seed", type=int, default=31)
     args = parser.parse_args()
-    cfg = full_config()
+    cfg = full_config(gripper=args.gripper)
     hp = dict(algorithm="SAC", policy="MlpPolicy", net_arch=[256, 256], learning_rate=3e-4,
               buffer_size=1_000_000, batch_size=256, gamma=0.98, tau=0.005, ent_coef=0.005,
               demo_episodes=args.demo_episodes, demo_noise_std=0.3, bc_epochs=args.bc_epochs,
