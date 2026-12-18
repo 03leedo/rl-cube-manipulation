@@ -155,6 +155,20 @@ ros2 topic info /safety/torque_enable
 
 ## 2. PC 터미널 (P1~P3)
 
+PC 없이 Jetson에서 P1~P3를 실행할 때는 아래 블록의 `source /opt/ros/humble/setup.bash`를 `source ~/ros2_base/install/setup.bash`로 바꾸세요. Jetson에는 `/opt/ros/humble`과 정책용 `.venv`가 없습니다. P1은 다음 명령으로 환경을 준비하세요. 12월 18일 실물 회차는 이 구성으로 실행했습니다.
+
+```bash
+# Jetson에서 P1을 실행할 때
+cd ~/term_project_wen-retrain &&
+source ~/ros2_base/install/setup.bash &&
+source ~/week7/.venv/bin/activate &&
+export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
+python3 -c 'import sys, rclpy, torch, stable_baselines3, mujoco, yaml; from std_srvs.srv import Trigger; print(sys.executable)' &&
+MODEL=policies/grasp_place_sac/policy_final.zip &&
+OPTIONS=() &&
+test -s "$MODEL" && test -s "$(dirname "$MODEL")/config_resolved.yaml" && echo "정책 확인 $MODEL"
+```
+
 ### P1 · 정책 실행기
 
 ```bash
