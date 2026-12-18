@@ -40,6 +40,7 @@ class Trial:
         self.cube_session = None
         self.retired_cube_sessions = set()
         self.started = None
+        self.lead_anchor = None
         self.target = None
         self.predict = None
         self.preparing = False
@@ -231,6 +232,7 @@ class Trial:
             self.check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
+        self.lead_anchor = None
         self.plan_done = time.monotonic() if self.preparing else 0.0
         if self.preparing:
             # The first waypoint is generated when planning finishes.
@@ -239,6 +241,7 @@ class Trial:
         self.grasp_sample = None
         self.xy_lag = np.zeros(3)
         self.lag_fk = None
+        self.z_sag = 0.0
         self.last_hold_capture = None
         self.ack_at = None
         self.first_sent = None
@@ -392,6 +395,79 @@ class Trial:
         self.preparing = False
         self.report('policy_started', cube_seq=self.seq)
 
+    def lead_target(self, controller, state, cmd):
+        """Real arm, xyz_sac only: let LIFT/TRANSPORT policy steps accumulate on the last target.
+
+        The full controller targets the measured grasp centre plus one policy step (8 mm).
+        Carrying the cube, the low-gain real servos sag and lag, so every new target restarted
+        from the lagging measurement and the arm crept (12/18 xyz_sac: TRANSPORT 3~4 mm/s,
+        phase_timeout). The policy still decides the direction and size of every step; here
+        the step is only added to the previous target. XY lead over the measurement is capped
+        by real.policy_target_lead_m and the distance to the place point. Z is not stacked
+        (compensate_sag handles the height). APPROACH/CLOSE are unchanged. 0 or missing: off.
+        """
+        lead = float(self.arm.real.get('policy_target_lead_m') or 0.0)
+        if (not self.args.real or lead <= 0.0 or not cmd.policy_used
+                or not hasattr(controller, 'max_height')
+                or cmd.phase not in (Phase.LIFT, Phase.TRANSPORT)):
+            self.lead_anchor = None
+            return cmd
+        measured = np.asarray(state.eef_position_m[:3], float)
+        step = np.asarray(cmd.target_position_m[:3], float) - measured
+        anchor = self.lead_anchor
+        base = measured if anchor is None or anchor[0] != cmd.phase else anchor[1]
+        ahead = base + step - measured
+        goal = np.asarray(controller.goal_xy(state), float)
+        cap = max(min(lead, float(np.linalg.norm(goal - measured[:2]))), float(np.linalg.norm(step[:2])))
+        size = float(np.linalg.norm(ahead[:2]))
+        if size > cap:
+            ahead[:2] *= cap / size
+        # Z stays measured + one policy step: compensate_sag owns the height. Stacking Z here
+        # as well made two integrators chase one gap and the wrist bobbed (12/18 3rd xyz run).
+        ahead[2] = float(step[2])
+        xyz = measured + ahead
+        xyz[2] = float(cmd.target_position_m[2])
+        self.lead_anchor = (cmd.phase, xyz)
+        return replace(cmd, target_position_m=tuple(float(v) for v in xyz))
+
+    def compensate_sag(self, target, fk, q, phase):
+        """Real arm only: integral feedback on wrist height while the cube is held.
+
+        Carrying the cube near full reach the real servos sag 2~3 cm below the commanded
+        height (12/18 xyz_sac at x 0.40: command 6~6.8 cm, FK 3.3~5 cm), which the sim
+        never did, so the policy kept asking for +Z and never placed. Every step the gap
+        (target z - FK z) is integrated and the wrist target is raised by it. Only upward
+        (a wrist pressed on the table or cube never pushes down further), only after the
+        grasp (APPROACH/CLOSE untouched), bounded by real.z_sag_limit_m, the Z workspace
+        and the fixed-pitch IK. It changes where the servo is sent, never what the policy
+        decides. real.z_sag_gain 0 or missing: off.
+        """
+        gain = float(self.arm.real.get('z_sag_gain') or 0.0)
+        if target is None or not self.args.real or gain <= 0.0:
+            return target
+        if phase in (Phase.APPROACH, Phase.CLOSE):
+            self.z_sag = 0.0
+            return target
+        limit = positive(self.arm.real['z_sag_limit_m'], 'z_sag_limit_m')
+        x, y, z = target.frame_xyz
+        gap = float(z) - float(fk[2])  # desired (policy) height minus measured
+        self.z_sag = min(limit, max(0.0, self.z_sag + gain * gap))
+        if self.z_sag <= 0.0:
+            return target
+        high = self.arm.hardware['pose_range_limit']['Z_LIMIT'][1] - 1e-3
+        from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import solve
+        for part in (1.0, 0.5, 0.0):
+            nz = min(max(float(z), high), float(z) + part * self.z_sag)
+            if q is None or part == 0.0:
+                return replace(target, frame_xyz=(x, y, nz))
+            try:
+                solve(np.asarray(q[:5], float), (x, y, nz), target.pitch, roll=target.roll)
+            except ValueError:
+                continue
+            if part < 1.0:
+                self.z_sag *= part
+            return replace(target, frame_xyz=(x, y, nz))
+
     def compensate_lag(self, target, fk, q=None):
         """Real arm only: integrate the XYZ gap between the wrist target and FK so
         a compliant servo that stalls short of a small step still advances."""
@@ -400,6 +476,10 @@ class Trial:
             return target
         limit = positive(self.arm.real['xy_lag_limit_m'], 'xy_lag_limit_m')
         gap = np.asarray(target.frame_xyz, float) - np.asarray(fk, float)
+        if getattr(self, 'z_sag', 0.0) > 0.0:
+            # compensate_sag owns Z while the cube is held: do not integrate the same gap twice.
+            gap[2] = 0.0
+            self.xy_lag[2] = 0.0
         here = np.asarray(fk, float)
         moved = None if self.lag_fk is None else float(np.linalg.norm(here - self.lag_fk))
         self.lag_fk = here
@@ -494,7 +574,8 @@ class Trial:
             self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
             self.stop('hover_reached', True)
             return
-        self.target = self.compensate_lag(self.arm.target(cmd, q), fk, q)
+        cmd = self.lead_target(controller, state, cmd)
+        self.target = self.compensate_lag(self.compensate_sag(self.arm.target(cmd, q), fk, q, cmd.phase), fk, q)
         self.generated = now
 
     def output(self):
