@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import math
+from collections import deque
 from dataclasses import replace
 
 import gymnasium as gym
@@ -98,6 +99,7 @@ class FullEnv(PickPlaceEnv):
         if self.np_random.random() < float(training.get("reach_floor_probability", 0.0)):
             low = self.controller.min_height
             self.reach_floor = low + float(self.np_random.uniform(0.0, training.get("reach_floor_max_m", 0.0)))
+        self._start_delay()
         self._stage_entry = {"APPROACH": 0.0}
         self._last_terms = dict.fromkeys(("progress", "success", "failure", "action_change", "time"), 0.0)
         self._measured = self._measure()
@@ -150,6 +152,16 @@ class FullEnv(PickPlaceEnv):
         x, y = self.config["task"]["goal_center_xy_m"]
         return {**(options or {}), "placement": dict(x_m=x + size * math.cos(angle), y_m=y + size * math.sin(angle),
                                                      yaw_rad=rng.uniform(-math.pi / 4, math.pi / 4))}
+
+    def _start_delay(self):
+        """training.command_delay_ticks: 명령이 회차마다 뽑은 틱(50 ms)만큼 늦게 팔에 닿는다.
+
+        실물은 ROS·IK·서보를 거쳐 목표가 움직임으로 나타나기까지 약 150 ms 걸린다(12월 준비 동작 기록).
+        지연 없이 배운 정책은 손목과 높이를 ±로 뒤집다가 칸 밖에 놓았다 (12/18 free56 080648).
+        """
+        ticks = (self.config.get("training") or {}).get("command_delay_ticks")
+        self.command_delay = int(self.np_random.integers(ticks[0], ticks[1] + 1)) if ticks else 0
+        self._pending = deque(maxlen=self.command_delay + 1)
 
     def _start_miss(self):
         """training.miss_probability: 첫 잡기를 헛잡게 큐브 위치를 틀리게 보여 준다(학습 전용).
@@ -316,7 +328,8 @@ class FullEnv(PickPlaceEnv):
         reason = command.reason if command.done else ""
         if not command.done:
             before = self.data.ctrl[self.robot.actuators].copy()
-            self._apply_command(command, m)
+            self._pending.append(command)
+            self._apply_command(self._pending[0], m)
             after = self._advance_physics(before)
             reason = self._physical_failure(after)
         success = bool(command.success)
