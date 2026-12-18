@@ -175,8 +175,8 @@ class Arm:
             raise ValueError('unsupported controller_tolerance_overrides')
         merged = {**self.cfg, 'control': {**self.cfg['control'], **overrides}}
         if merged['control'].get('policy_mode') == 'full':
-            from robot.full_control import FullController
-            self.controller = FullController(merged)
+            from robot.full_control import make_controller
+            self.controller = make_controller(merged)
         else:
             self.controller = PhaseController(merged)
         self.held = None
@@ -248,8 +248,14 @@ class Arm:
         # #53: 잡은 뒤에는 탑뷰가 큐브 윗면을 가리고 면적 높이 추정도 잡음보다 작다.
         # 들기·운반·내리기에서 잡힘 각도면 큐브가 잡는 중심과 같이 움직인다고 본다.
         attached = in_band and self.controller.phase in (Phase.LIFT, Phase.TRANSPORT, Phase.LOWER_RELEASE)
+        if getattr(self.controller, 'free', False):
+            # 단계 없는 정책: 집게 각도와 위치 측정만으로 판단한다. 이미 물고 있었거나 큐브 자리에서 물었을 때.
+            attached = in_band and (self.held is not None or math.dist(centre[:2], xy) <= self.grasp_xy_tolerance)
         if attached:
             xy = (float(centre[0]), float(centre[1]))
+            if getattr(self.controller, 'free', False):
+                # 닫히는 집게가 큐브를 나란히 돌린다. 가려진 동안 잡기 전 각도를 계속 주면 바르게 놓고도 다시 잡는다 (12/18).
+                yaw = math.remainder(heading(rotation, self.axis), math.pi / 2)
             bottom = self.surface + float(centre[2]) - self.control['grasp_height_m']
             self.held = (xy, yaw, bottom, capture)
         elif self.held is not None and (capture is None or capture <= self.held[3]):

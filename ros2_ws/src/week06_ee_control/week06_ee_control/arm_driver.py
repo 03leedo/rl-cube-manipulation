@@ -22,6 +22,23 @@ WRITE_SPEED = 32767
 WRITE_ACCELERATION = 50
 
 
+def synchronized_step(names, commanded, target, maximum):
+    """Move every arm joint by the same fraction of its remaining angle.
+
+    Clipping each joint on its own let the wrist finish before the shoulder: from the
+    folded ready pose a command 25 mm down raised the hand 65 mm (12/18). No joint
+    exceeds its own speed limit. The gripper does not move the hand, so it stays separate.
+    """
+    errors = [goal - previous for goal, previous in zip(target, commanded)]
+    arm = [abs(error) / maximum[name] for name, error in zip(names, errors) if name != "gripper"]
+    slowest = max([1.0, *arm])
+    result = []
+    for name, previous, goal, error in zip(names, commanded, target, errors):
+        scale = max(1.0, abs(error) / maximum[name]) if name == "gripper" else slowest
+        result.append(goal if scale == 1.0 else previous + error / scale)
+    return result
+
+
 class ArmDriver(Node):
     """Connect ROS 2 joint topics to one Feetech servo bus."""
 
@@ -250,18 +267,10 @@ class ArmDriver(Node):
             return
 
         dt = 1.0 / self._config.control_hz
-        next_command = []
-        for name, previous, goal in zip(
-            self._config.joint_names, self._commanded, self._target
-        ):
-            maximum_step = self._config.max_vel_rad_s[name] * dt
-            error = goal - previous
-            if abs(error) <= maximum_step:
-                next_command.append(goal)
-            else:
-                next_command.append(
-                    previous + math.copysign(maximum_step, error)
-                )
+        next_command = synchronized_step(
+            self._config.joint_names, self._commanded, self._target,
+            {name: self._config.max_vel_rad_s[name] * dt for name in self._config.joint_names},
+        )
 
         command_changed = any(
             abs(new - old) > 1.0e-9

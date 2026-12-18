@@ -78,6 +78,8 @@ class FullController(PhaseController):
             self.yaw_scale = _number((control.get('full') or {}).get('yaw_scale_rad'), 'full.yaw_scale_rad')
             if not 0 < self.yaw_scale <= 0.22:          # 시뮬 max_joint_delta_rad
                 raise ValueError('full.yaw_scale_rad must be in (0, 0.22]')
+        # 닫히는 jaw가 큐브를 돌려 무는 방식(self-align). 관측·보상·시연의 손목 기준만 바꾸고 정책 명령은 바꾸지 않는다.
+        self.self_square = bool((control.get('full') or {}).get('self_square', False))
         control['action_size'] = 2           # ControllerConfig는 높이·허용값·시간만 읽는다
         control['policy_phases'] = ['APPROACH', 'TRANSPORT']
         control.pop('descend_residual_scale_m', None)
@@ -119,6 +121,11 @@ class FullController(PhaseController):
             if (math.dist(eef[:2], self.place_xy) <= cfg.xy_tolerance_m
                     and self._reached(state, cfg.place_height_m)):
                 self.open_command = True
+
+    def _approach_target_yaw(self, state):
+        if self.self_square:
+            return self.config.grasp_axis_yaw_rad      # 큐브 각도와 무관하게 한 방향으로 잡는다
+        return super()._approach_target_yaw(state)
 
     def yaw_error(self, state):
         """잡을 방향(접근) 또는 놓을 방향(들기·운반)까지 남은 손목 회전. 관측·보상·시연용이고 명령에는 쓰지 않는다."""
@@ -188,7 +195,9 @@ class FullController(PhaseController):
             # 닫기를 정한 순간의 위치·손목각으로 잡는다. 운반 중 손목은 목표 사각형에 맞춘다.
             self._grasp_xy = state.eef_position_m[:2]
             self._grasp_yaw = state.gripper_yaw_rad
-            self._place_yaw = self._grasp_yaw - math.remainder(state.cube_yaw_rad, math.pi / 2)
+            # self_square면 닫히며 큐브가 jaw에 맞게 돌아가므로 잡기 전 큐브 각도가 아니라 jaw 방향을 기준으로 한다.
+            turned = self._grasp_yaw if self.self_square else state.cube_yaw_rad
+            self._place_yaw = self._grasp_yaw - math.remainder(turned, math.pi / 2)
             self._enter(Phase.CLOSE)
         elif phase == Phase.CLOSE:
             if self.open_command:
@@ -267,6 +276,28 @@ class FullController(PhaseController):
         return self._last_command, self.phase
 
 
+def make_controller(config):
+    """관측 계약에 맞는 제어기. 단계 없는 계약이면 FreeController."""
+    from robot.free_control import FREE_VERSION, FreeController
+    free = config.get('observation', {}).get('version') == FREE_VERSION
+    return (FreeController if free else FullController)(config)
+
+
+def closing_target(anchor, measured, target, lead):
+    """닫는 동안의 목표: 직전 목표에 정책 한 걸음을 더한 값과 새 기준점. 시뮬과 실물 실행기가 같이 쓴다.
+
+    모든 단계를 정책이 움직이면 목표가 매 주기 '측정 위치 + 한 걸음'이라, 행동이 0이어도 처짐 보정이 더해질 때마다
+    손이 떠밀린다(빈 집게 시뮬 11~13 cm, 12/18 실물도 닫는 중 x 1 cm 이동). 기준을 닫기 시작한 위치에 두면
+    행동 0은 제자리다. 정책 행동은 그대로 더하고 측정 위치보다 lead 이상 앞서지 않게 한다.
+    """
+    base = measured if anchor is None else anchor
+    ahead = [b + t - m - m for b, t, m in zip(base, target, measured)]
+    size = math.sqrt(sum(v * v for v in ahead))
+    if size > lead:
+        ahead = [v * lead / size for v in ahead]
+    return tuple(float(m + v) for m, v in zip(measured, ahead))
+
+
 FULL_OBSERVATION_VERSION = 'g15_full_xyzg_v2'
 FULL_OBSERVATION_SIZE = 26
 XYZ_OBSERVATION_VERSION = 'g15_xyz_rulegrip_v1'   # 행동 3개(집게 규칙): 직전 행동이 3개라 25
@@ -275,7 +306,7 @@ YAW_OBSERVATION_VERSION = 'g15_xyz_grip_yaw_v1'   # 행동 5개: 직전 행동 5
 YAW_OBSERVATION_SIZE = 28
 ALL_PHASES_VERSION = 'g15_xyz_grip_yaw_all_v2'
 ALL_PHASES_SIZE = 31
-OBSERVATION_SIZES = {ALL_PHASES_VERSION: ALL_PHASES_SIZE, FULL_OBSERVATION_VERSION: FULL_OBSERVATION_SIZE, XYZ_OBSERVATION_VERSION: XYZ_OBSERVATION_SIZE,
+OBSERVATION_SIZES = {'g15_free_v2': 34, ALL_PHASES_VERSION: ALL_PHASES_SIZE, FULL_OBSERVATION_VERSION: FULL_OBSERVATION_SIZE, XYZ_OBSERVATION_VERSION: XYZ_OBSERVATION_SIZE,
                      YAW_OBSERVATION_VERSION: YAW_OBSERVATION_SIZE}
 ACTION_OBSERVATION = {XYZ_ACTION_SIZE: XYZ_OBSERVATION_VERSION, FULL_ACTION_SIZE: FULL_OBSERVATION_VERSION,
                       YAW_ACTION_SIZE: YAW_OBSERVATION_VERSION}
@@ -296,6 +327,9 @@ def build_full_observation(controller: FullController, state: ControllerState, c
     행동 5개(28칸)이면 20~21이 접근·들기·운반의 손목 오차(π, 0.2 rad 단위), 22~26이 직전 행동이다.
     마지막 최근 5틱(0.25 s) 높이 변화 (1 cm 단위): 내려가라는데 멈췄으면 더 못 내려가는 것
     """
+    if getattr(controller, 'free', False):
+        from robot.free_control import build_free_observation
+        return build_free_observation(controller, state, config)
     obs_cfg, control = config['observation'], config['control']
     if obs_cfg.get('version') not in OBSERVATION_SIZES or obs_cfg.get('size') != OBSERVATION_SIZES[obs_cfg['version']]:
         raise ValueError('unsupported full observation contract')

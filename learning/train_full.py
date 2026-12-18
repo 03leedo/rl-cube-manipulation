@@ -19,10 +19,11 @@ from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.logger import configure
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
-from learning.env import ObservationNoise, resolve_path, save_resolved
+from learning.env import ObservationNoise, load_config, resolve_path, save_resolved
 from learning.full_env import ENV_VERSION, FullEnv, full_config
 from learning.full_expert import expert_action
 from learning.train import package_versions
+from robot.free_control import COMMAND_INDEX, FREE_SIZE
 
 
 def collect(job):
@@ -66,6 +67,8 @@ def sample_weights(obs, label):
     """집게를 닫는 순간(접근 중 닫기)과 여는 순간(운반 중 열기)은 회차마다 몇 틱뿐이라 가중치를 크게 둔다."""
     if label.shape[1] < 4:
         return np.ones(len(obs))             # 집게 규칙이면 드문 행동이 없다
+    if obs.shape[1] == FREE_SIZE:
+        return 1.0 + 19.0 * (np.sign(obs[:, COMMAND_INDEX]) != np.sign(label[:, 3]))   # 여닫기를 바꾸는 순간
     close = (obs[:, 0] > 0.5) & (label[:, 3] < -0.5)
     release = (obs[:, 2] > 0.5) & (label[:, 3] > 0.5)
     return 1.0 + 19.0 * (close | release)
@@ -144,8 +147,9 @@ def main():
     parser.add_argument("--gripper", choices=("rule", "policy", "policy_yaw", "policy_all"), default="rule",
                         help="rule: SAC는 XYZ만(강의 구성), policy: 집게 개폐 시점까지 SAC, policy_yaw: 손목 회전까지 SAC, policy_all: 후퇴와 유지도 정책 제어")
     parser.add_argument("--seed", type=int, default=31)
+    parser.add_argument("--config", help="이 설정(config_resolved 형식)으로 학습한다. 주면 --gripper는 쓰지 않는다")
     args = parser.parse_args()
-    cfg = full_config(gripper=args.gripper)
+    cfg = load_config(resolve_path(args.config)) if args.config else full_config(gripper=args.gripper)
     hp = dict(algorithm="SAC", policy="MlpPolicy", net_arch=[256, 256], learning_rate=3e-4,
               buffer_size=1_000_000, batch_size=256, gamma=0.98, tau=0.005, ent_coef=0.005,
               demo_episodes=args.demo_episodes, demo_noise_std=0.3, bc_epochs=args.bc_epochs,

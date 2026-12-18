@@ -32,6 +32,9 @@ def _arrived(controller, eef_z, goal_z):
 
 def expert_action(controller, state, config) -> np.ndarray:
     """행동 4개, 손목까지 정책이면 5개(마지막이 손목 회전)."""
+    if getattr(controller, "free", False):
+        from learning.free_expert import free_action
+        return free_action(controller, state, config)
     if controller.all_phases:
         # Only the demonstration generator uses these targets.
         phase = controller.phase
@@ -61,6 +64,9 @@ def _move_and_grip(controller, state, config) -> np.ndarray:
         cube = np.asarray(state.cube_position_m[:2])
         dxy = float(np.linalg.norm(eef[:2] - cube))
         aligned = controller._aligned(state)
+        wide = float(ctrl.get("demo_side_m") or 0.0)
+        if wide:
+            return _side_approach(controller, state, ctrl, wide, aligned)
         if (dxy > xy_tol and eef[2] > ctrl["approach_height_m"] - 0.006) or not aligned or dxy > 0.006:
             # 접근 높이에서 큐브 위로 간다. 멀리 있으면 높이부터 맞춘다.
             z = ctrl["approach_height_m"] if dxy > 0.006 or eef[2] > ctrl["approach_height_m"] - 0.004 else eef[2]
@@ -90,6 +96,34 @@ def _move_and_grip(controller, state, config) -> np.ndarray:
             return np.r_[_toward(eef, (*place, ctrl["place_height_m"]), scale), -1.0]
         return np.r_[_toward(eef, (*place, ctrl["place_height_m"]), scale), 1.0]
     return np.zeros(4)
+
+
+def _side_approach(controller, state, ctrl, wide, aligned):
+    """고정 jaw를 큐브 옆으로 비킨 채 내려간 뒤, 바닥 높이에서 옆으로 붙여 닫는 시연.
+
+    12/18 실물·시뮬: 큐브 중심 위로 내려오면 고정 jaw가 큐브 윗면에 얹혀 큐브를 민다(시뮬 첫 접촉 높이 18 mm).
+    시연 생성에만 쓴다. 실행할 때 정책 출력에는 이 규칙을 적용하지 않는다.
+    """
+    scale, eef = controller.scale, np.asarray(state.eef_position_m)
+    cube = np.asarray(state.cube_position_m[:2])
+    axis = np.array([math.cos(state.gripper_yaw_rad), math.sin(state.gripper_yaw_rad)])
+    along = float((eef[:2] - cube) @ axis)                          # 0이면 큐브 중심, -wide면 비킨 자리
+    across = float(np.linalg.norm(eef[:2] - cube - along * axis))
+    low = ctrl["grasp_height_m"] + 0.012
+    side = cube - wide * axis
+    if eef[2] <= low and across < 0.008 and -wide - 0.008 < along < 0.008:
+        settled = _arrived(controller, eef[2], ctrl["grasp_height_m"])
+        if settled and abs(along) < 0.003 and across < 0.003 and aligned:
+            return np.r_[_toward(eef, (*cube, ctrl["grasp_height_m"]), scale), -1.0]
+        target = cube if settled else side
+        return np.r_[_toward(eef, (*target, ctrl["grasp_height_m"]), scale), 1.0]
+    off = float(np.linalg.norm(eef[:2] - side))
+    if off > 0.005 or not aligned:
+        hover = ctrl["approach_height_m"]
+        if eef[2] < hover - 0.012 and 0.005 < float(np.linalg.norm(eef[:2] - cube)) < 0.05:
+            return np.r_[_toward(eef, (*eef[:2], hover + 0.01), scale), 1.0]      # 큐브 가까이 낮으면 먼저 올라간다
+        return np.r_[_toward(eef, (*side, hover), scale), 1.0]
+    return np.r_[_toward(eef, (*side, ctrl["grasp_height_m"]), scale), 1.0]
 
 
 class ExpertPolicy:

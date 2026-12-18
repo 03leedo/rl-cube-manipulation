@@ -74,7 +74,11 @@ def test_real_log_hold_no_motion_until_new_ik_command(arm, auto):
     old.header.stamp = NS(sec=1, nanosec=10)
     driver._on_target(old)
     driver._control_step()
-    assert 0 < 2059 - sim.reg[1][42] <= 7  # speed-limited first step
+    # Speed-limited first step. Arm joints move in proportion, so the farthest one
+    # (shoulder lift) sets the pace and the nearly arrived pan barely moves.
+    assert 0 < sim.reg[2][42] - 997 <= 7
+    for motor, before, cap in zip(sim.reg, (2059, 997, 3092, 2493, 2954, 2451), (7, 7, 7, 10, 14, 14)):
+        assert abs(sim.reg[motor][42] - before) <= cap
     count = len(sim.packets)
     driver._last_target_time -= 1
     driver._last_write_time -= 1

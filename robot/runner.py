@@ -9,6 +9,7 @@ import time
 import numpy as np
 
 from robot.adapter import Arm, JOINTS, cube_packet, forward_matrix, load_policy, policy_config, positive, read_yaml, vector
+from robot.full_control import closing_target
 from robot.control import Phase
 from robot import ready
 
@@ -70,6 +71,10 @@ class Trial:
         return (self.needs_cube() and self.occlusion_hold > 0.0 and self.started is not None
                 and 'cube' in self.samples)
 
+    def free(self):
+        """단계 없는 정책인지 (robot/free_control.py). 단계별 처리·보정을 하나도 쓰지 않는다."""
+        return bool(getattr(getattr(self.arm, 'controller', None), 'free', False))
+
     def needs_cube(self):
         return self.args.mode == 'policy' and not self.preparing
 
@@ -112,7 +117,8 @@ class Trial:
             if self.occluded_since is None:
                 self.occluded_since = now
                 self.report('occluded', phase=self.arm.controller.phase.name, reason=packet['reason'])
-            self.arm.controller.interrupt_hold()
+            if not self.free():               # 단계 없는 정책은 step()에서 hold_occlusion_grace_s로 판정한다
+                self.arm.controller.interrupt_hold()
             return False
         if self.occluded_since is not None:
             self.report('visible', occluded_s=now - self.occluded_since)
@@ -409,6 +415,13 @@ class Trial:
         policy asked for 16 cm/s and hit phase_timeout:APPROACH. CLOSE is unchanged. 0 or missing: off.
         """
         lead = float(self.arm.real.get('policy_target_lead_m') or 0.0)
+        if (self.args.real and lead > 0.0 and cmd.policy_used and cmd.phase == Phase.CLOSE
+                and getattr(controller, 'all_phases', False)):
+            anchor = self.lead_anchor
+            xyz = closing_target(None if anchor is None or anchor[0] != cmd.phase else anchor[1],
+                                 state.eef_position_m[:3], cmd.target_position_m[:3], lead)
+            self.lead_anchor = (cmd.phase, np.asarray(xyz, float))
+            return replace(cmd, target_position_m=xyz)
         if (not self.args.real or lead <= 0.0 or not cmd.policy_used
                 or not hasattr(controller, 'max_height')
                 or cmd.phase not in (Phase.APPROACH, Phase.LIFT, Phase.TRANSPORT)):
@@ -544,14 +557,15 @@ class Trial:
                 self.generated = time.monotonic()
             return
         state = self.arm.state(fk, q, cube)
+        estimated_inside = state.bottom_inside
         grace = float(self.arm.real.get('hold_occlusion_grace_s') or 0.0)
-        if (self.occluded_since is not None and controller.phase in (Phase.RETREAT, Phase.HOLD)
+        if (self.occluded_since is not None and (self.free() or controller.phase in (Phase.RETREAT, Phase.HOLD))
                 and time.monotonic() - self.occluded_since > grace):
             # An estimated position cannot prove continuous placement in the goal.
             state = replace(state, bottom_inside=False)
         if self.args.real and not self.arm.height_known(cube):
             raise ValueError('missing cube height evidence')
-        if controller.phase == Phase.CLOSE:
+        if self.free() or controller.phase == Phase.CLOSE:
             # An empty gripper also crosses the calibrated contact-angle band
             # while closing. Require it to settle on a later measured sample.
             sample_time = self.samples['fk'][1]
@@ -560,14 +574,16 @@ class Trial:
                        and abs(float(q[5]) - previous[1]) <= self.arm.encoder_tick)
             self.grasp_sample = (sample_time, float(q[5])) if state.grasped else None
             state = replace(state, grasped=bool(settled))
-        action = (self.predict(controller, state) if controller.policy_active
+        # 가려진 동안의 '칸 밖' 처리는 성공 판정에만 쓴다. 단계 없는 정책의 입력에 넣으면 바르게 놓고도 다시 잡는다 (12/18).
+        seen = replace(state, bottom_inside=estimated_inside) if self.free() else state
+        action = (self.predict(controller, seen) if controller.policy_active
                   else (0,) * getattr(controller, 'ACTION_SIZE', 2))
         now = time.monotonic()
         self.check(now)
         cmd, _ = controller.update(state, action, now - self.last_update)
         self.last_update = now
         self.last_hold_capture = self.capture if cmd.phase == Phase.HOLD else None
-        self.report('step', phase=cmd.phase.name, elapsed_s=controller.elapsed_s,
+        self.report('step', phase='POLICY' if self.free() else cmd.phase.name, elapsed_s=controller.elapsed_s,
                     action_xy=cmd.applied_action_xy, cube_seq=self.seq, cube_session=self.cube_session)
         if cmd.done:
             self.stop(cmd.reason, cmd.success)
@@ -576,6 +592,11 @@ class Trial:
             # Calibration: stop above the cube with the grasp yaw, before descending.
             self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
             self.stop('hover_reached', True)
+            return
+        if self.free():
+            # 목표 누적은 제어기가 모든 순간에 같은 식으로 한다. 단계별 추종 보정은 쓰지 않는다.
+            self.target = self.arm.target(cmd, q)
+            self.generated = now
             return
         cmd = self.lead_target(controller, state, cmd)
         self.target = self.compensate_lag(self.compensate_sag(self.arm.target(cmd, q), fk, q, cmd.phase), fk, q)
