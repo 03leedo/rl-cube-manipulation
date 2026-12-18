@@ -396,20 +396,22 @@ class Trial:
         self.report('policy_started', cube_seq=self.seq)
 
     def lead_target(self, controller, state, cmd):
-        """Real arm, xyz_sac only: let LIFT/TRANSPORT policy steps accumulate on the last target.
+        """Real arm, xyz_sac only: let APPROACH/LIFT/TRANSPORT policy steps accumulate on the last target.
 
         The full controller targets the measured grasp centre plus one policy step (8 mm).
         Carrying the cube, the low-gain real servos sag and lag, so every new target restarted
         from the lagging measurement and the arm crept (12/18 xyz_sac: TRANSPORT 3~4 mm/s,
         phase_timeout). The policy still decides the direction and size of every step; here
         the step is only added to the previous target. XY lead over the measurement is capped
-        by real.policy_target_lead_m and the distance to the place point. Z is not stacked
-        (compensate_sag handles the height). APPROACH/CLOSE are unchanged. 0 or missing: off.
+        by real.policy_target_lead_m and the distance to the goal point (cube before the grasp,
+        place point after). Z is not stacked (compensate_sag handles the height). APPROACH was
+        added after the 12/18 4th xyz run: the arm crept toward the cube at 1.5 cm/s while the
+        policy asked for 16 cm/s and hit phase_timeout:APPROACH. CLOSE is unchanged. 0 or missing: off.
         """
         lead = float(self.arm.real.get('policy_target_lead_m') or 0.0)
         if (not self.args.real or lead <= 0.0 or not cmd.policy_used
                 or not hasattr(controller, 'max_height')
-                or cmd.phase not in (Phase.LIFT, Phase.TRANSPORT)):
+                or cmd.phase not in (Phase.APPROACH, Phase.LIFT, Phase.TRANSPORT)):
             self.lead_anchor = None
             return cmd
         measured = np.asarray(state.eef_position_m[:3], float)
@@ -431,27 +433,28 @@ class Trial:
         return replace(cmd, target_position_m=tuple(float(v) for v in xyz))
 
     def compensate_sag(self, target, fk, q, phase):
-        """Real arm only: integral feedback on wrist height while the cube is held.
+        """Real arm only: integral feedback on wrist height under the policy.
 
-        Carrying the cube near full reach the real servos sag 2~3 cm below the commanded
-        height (12/18 xyz_sac at x 0.40: command 6~6.8 cm, FK 3.3~5 cm), which the sim
-        never did, so the policy kept asking for +Z and never placed. Every step the gap
-        (target z - FK z) is integrated and the wrist target is raised by it. Only upward
-        (a wrist pressed on the table or cube never pushes down further), only after the
-        grasp (APPROACH/CLOSE untouched), bounded by real.z_sag_limit_m, the Z workspace
-        and the fixed-pitch IK. It changes where the servo is sent, never what the policy
-        decides. real.z_sag_gain 0 or missing: off.
+        Reaching forward the real servos sag below the commanded height, which the sim
+        never did. Carrying the cube at x 0.40: command 6~6.8 cm, FK 3.3~5 cm (12/18 xyz_sac),
+        so the policy kept asking for +Z and never placed. Before the grasp the same sag
+        pulled the open jaws down to the cube while the policy asked for +Z, and the jaws
+        pushed the cube 8 cm forward (12/18 4th xyz run, phase_timeout:APPROACH). Every step
+        the gap (target z - FK z) is integrated and the wrist target is raised by it. Only
+        upward (a wrist pressed on the table or cube never pushes down further), bounded by
+        real.z_sag_limit_m, the Z workspace and the fixed-pitch IK. During CLOSE the value
+        is held, not integrated, so the jaws close at the height where the grasp was decided.
+        It changes where the servo is sent, never what the policy decides.
+        real.z_sag_gain 0 or missing: off.
         """
         gain = float(self.arm.real.get('z_sag_gain') or 0.0)
         if target is None or not self.args.real or gain <= 0.0:
             return target
-        if phase in (Phase.APPROACH, Phase.CLOSE):
-            self.z_sag = 0.0
-            return target
         limit = positive(self.arm.real['z_sag_limit_m'], 'z_sag_limit_m')
         x, y, z = target.frame_xyz
-        gap = float(z) - float(fk[2])  # desired (policy) height minus measured
-        self.z_sag = min(limit, max(0.0, self.z_sag + gain * gap))
+        if phase != Phase.CLOSE:
+            gap = float(z) - float(fk[2])  # desired (policy) height minus measured
+            self.z_sag = min(limit, max(0.0, self.z_sag + gain * gap))
         if self.z_sag <= 0.0:
             return target
         high = self.arm.hardware['pose_range_limit']['Z_LIMIT'][1] - 1e-3
