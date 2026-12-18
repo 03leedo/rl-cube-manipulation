@@ -14,6 +14,7 @@ def parsed(*opts):
 
 
 @pytest.mark.parametrize('opts', [
+    ('--mode', 'policy', '--model', 'm.zip', '--real'),
     ('--mode', 'policy', '--model', 'm.zip', '--from-current', '--real'),
     ('--mode', 'policy', '--model', 'm.zip', '--from-current', '--check-start'),
     ('--mode', 'policy', '--model', 'm.zip', '--prepare-first', '--real'),
