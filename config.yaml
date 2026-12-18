@@ -174,6 +174,19 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
       descend_residual_scale_m: 0.006
       observation: {version: g15_full_v3, size: 29}
       real: {self_align_grasp: false, xy_lag_gain: 0.0, place_correction_xy_m: null, ik_pitch_fallback_rad: 0.6}
+    policies/full_n2/policy.zip:
+      policy_mode: full
+      action_size: 6
+      policy_yaw_scale_rad: 0.785398
+      action_scale_z_m: 0.006
+      grip_threshold: 0.8
+      pitch_range_rad: [0.5, 1.1]
+      full_goal_above_cube: true
+      place_offset_xy_m: [0.0, 0.0]
+      policy_phases: [APPROACH, ALIGN_DESCEND, TRANSPORT]
+      descend_residual_scale_m: 0.006
+      observation: {version: g15_full_v5, size: 32}
+      real: {self_align_grasp: false, xy_lag_gain: 0.0, place_correction_xy_m: null, ik_pitch_fallback_rad: 0.6}
   feedback_timeout_s: 0.20  # PC에서 관절 또는 짝이 맞는 FK 수신이 끊긴 시간
   cube_stream_timeout_s: 0.30  # PC 수신 간격. 가림이나 파지 중에도 적용
   observation_timeout_s: 0.30  # Jetson 촬영 시각과 FK 시차, 준비 완료 후 새 관측 대기
