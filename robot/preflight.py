@@ -55,14 +55,20 @@ def check_start(node, trial, ros):
 
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
     # Same ready goal as the real start: re-solved at the policy pitch if needed.
-    trial.align_ready(q, from_current=getattr(trial.args, 'from_current', False))
-    path = ready.plan(trial.arm, q, fk, trial.period,
-                      open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
-    if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
-        raise ValueError('preflight: feedback expired while planning ready path')
-    goal, target = path[-1]
+    if getattr(trial.args, 'start_here', False):
+        # --start-here moves nothing before the policy: check the measured pose itself.
+        trial.start_here(q)
+        path, goal, frame = [], trial.arm.feedback(q), np.asarray(fk)
+    else:
+        trial.align_ready(q, from_current=getattr(trial.args, 'from_current', False))
+        path = ready.plan(trial.arm, q, fk, trial.period,
+                          open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
+        if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
+            raise ValueError('preflight: feedback expired while planning ready path')
+        goal, target = path[-1]
+        frame = np.asarray(target.frame_xyz)
     trial.arm.ready(goal)
-    state = trial.check_policy_start(np.asarray(target.frame_xyz), goal, cube)
+    state = trial.check_policy_start(frame, goal, cube)
     controller = trial.arm.controller
     command, _ = controller.update(state, trial.predict(controller, state), 0.)
     if command.done:

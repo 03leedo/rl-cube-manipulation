@@ -97,3 +97,20 @@ def test_folded_ready_pose_is_realigned_for_the_policy_pitch(arm):
     assert np.allclose(arm.ready_goal(), goal)
     # A pose that already works is kept as configured.
     assert ready.align_for_policy(arm, goal) is None
+
+
+def test_start_here_accepts_policy_posture_and_refuses_folded_pose(arm):
+    folded = arm.ready_goal()
+    with pytest.raises(ValueError, match='start-here: pose is not the policy posture.*tool pitch'):
+        ready.check_start_here(arm, folded)
+    assert np.allclose(arm.ready_goal(), folded)           # 거부하면 준비 목표를 건드리지 않음
+    posture, wrist = ready.policy_goal(arm, folded, None)  # --from-current가 맞춰 주는 자세
+    posture[5] = arm.grip_angle(True)
+    xyz, pitch = ready.check_start_here(arm, posture)
+    assert abs(pitch - arm.pitch) < .01 and np.allclose(xyz, wrist, atol=.002)
+    assert np.allclose(arm.ready_goal(), posture)
+    arm.ready(posture)                                     # 정책 시작 검사도 통과
+    low = posture.copy()
+    low[3] -= .25                                          # 손목만 굽혀 집게 기울기가 벗어난 자세
+    with pytest.raises(ValueError, match='start-here'):
+        ready.check_start_here(arm, low)

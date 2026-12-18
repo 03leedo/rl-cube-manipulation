@@ -505,7 +505,14 @@ def main():
     parser.add_argument('--prepare-first', action='store_true',
                         help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')
     parser.add_argument('--from-current', action='store_true',
-                        help='준비 자세를 거치지 않고 현재 위치에서 손목만 정책 자세(고정 pitch)로 맞춘 뒤 정책 실행')
+                        help='정책 기본값: 준비 자세를 거치지 않고 현재 손목 위치에서 집게 기울기(고정 pitch)와 '
+                             '접근 높이만 맞춘 뒤 정책 실행')
+    parser.add_argument('--start-here', action='store_true',
+                        help='맞추는 이동 없이 현재 자세에서 바로 정책 실행. 집게 기울기·손목 높이가 정책 자세와 '
+                             '다르거나 첫 목표를 IK로 못 풀면 거부')
+    parser.add_argument('--configured-ready', action='store_true',
+                        help='설정된 준비 자세 기준(이전 기본값): --prepare-first면 그 자세로 이동, '
+                             '아니면 그 자세에 있어야 시작')
     parser.add_argument('--hover', action='store_true',
                         help='보정용: 정책 접근 후 큐브 위 접근 높이에서 멈춤 (내려가지 않음)')
     parser.add_argument('--config', default='config.yaml')
@@ -524,6 +531,16 @@ def main():
     args = parser.parse_args()
     if args.hover and args.mode != 'policy':
         parser.error('--hover requires --mode policy')
+    if args.start_here and (args.mode != 'policy' or args.ready_pose or args.prepare_first
+                            or args.from_current or args.configured_ready):
+        parser.error('--start-here requires --mode policy without --ready-pose, --prepare-first, '
+                     '--from-current or --configured-ready')
+    if args.configured_ready and (args.mode != 'policy' or args.from_current):
+        parser.error('--configured-ready requires --mode policy without --from-current')
+    # 12/18: 정책은 기본으로 현재 자세에서 맞추고 시작한다. 준비 자세를 쓰는 옵션을 주면 예전 방식.
+    if (args.mode == 'policy' and not args.from_current and not args.ready_pose
+            and not args.prepare_first and not args.start_here and not args.configured_ready):
+        args.from_current = True
     if args.from_current:
         if args.mode != 'policy' or args.ready_pose:
             parser.error('--from-current requires --mode policy without --ready-pose')

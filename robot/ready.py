@@ -123,6 +123,37 @@ def policy_goal(arm, current, base=None):
     raise ValueError(f'no policy posture near the ready wrist ({last})')
 
 
+def check_start_here(arm, current):
+    """--start-here: start the policy from the measured pose without any ready motion.
+
+    The first policy target is at approach height and the fixed tool pitch and goes to the
+    servos without a speed ramp, so the pose must already be close to it: tool pitch within
+    real.start_here_pitch_tol_rad (0.1) of tool_pitch_rad, wrist height within
+    real.start_here_z_tol_m (0.02) of approach_height_m, an empty open gripper, and a first
+    target the IK solves. On success the pose becomes this trial's ready goal.
+    Returns (wrist_xyz, pitch). Raises ValueError naming every deviation.
+    """
+    q = arm.feedback(current)
+    xyz, pitch = check_pose(arm, q)
+    pitch_tol = positive(arm.real.get('start_here_pitch_tol_rad', .1), 'start_here_pitch_tol_rad')
+    z_tol = positive(arm.real.get('start_here_z_tol_m', .02), 'start_here_z_tol_m')
+    height = float(arm.cfg['control']['approach_height_m'])
+    errors = []
+    if abs(pitch - arm.pitch) > pitch_tol:
+        errors.append(f'tool pitch {pitch:.3f} rad, needs {arm.pitch:.3f}±{pitch_tol:.2f}')
+    if abs(xyz[2] - height) > z_tol:
+        errors.append(f'wrist z {xyz[2]:.3f} m, needs {height:.3f}±{z_tol:.3f}')
+    if errors:
+        raise ValueError('start-here: pose is not the policy posture: ' + ', '.join(errors))
+    arm.require_open(q[5])
+    try:
+        policy_start_solvable(arm, q)
+    except ValueError as exc:
+        raise ValueError(f'start-here: first policy target unsolvable ({exc})') from exc
+    arm.real['ready_joint_positions_rad'] = q.tolist()
+    return xyz, pitch
+
+
 def align_for_policy(arm, current, from_current=False):
     """Set arm.real['ready_joint_positions_rad'] to a goal the policy can start from.
 

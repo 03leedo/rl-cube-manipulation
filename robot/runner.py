@@ -229,6 +229,8 @@ class Trial:
             self.manual = self.arm.manual(fk, joints, self.args, initial=False)
             self.target = self.initial
         elif self.args.mode == 'policy':
+            if getattr(self.args, 'start_here', False):
+                self.start_here(joints)
             self.arm.ready(joints)
             self.check_policy_start(fk, joints, cube)
             self.target = None
@@ -253,6 +255,12 @@ class Trial:
             policy = dict(model=str(self.args.model),
                           policy_phases=[p.name for p in self.arm.controller.config.policy_phases])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
+
+    def start_here(self, joints):
+        """No ready motion: the measured pose must already be the policy posture."""
+        xyz, pitch = ready.check_start_here(self.arm, joints)
+        self.report('start_here', joints=self.arm.feedback(joints).tolist(),
+                    frame_xyz=[float(v) for v in xyz], pitch_rad=round(pitch, 4))
 
     def align_from_current(self, joints):
         """Use the current wrist position, re-solved at the policy's fixed tool pitch,

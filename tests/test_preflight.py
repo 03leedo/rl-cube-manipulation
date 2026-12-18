@@ -7,16 +7,23 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from robot import control, preflight, runner
-from robot.adapter import JOINTS, forward_matrix
+from robot import control, preflight, ready, runner
+from robot.adapter import JOINTS, Arm, forward_matrix
 from tests.fake_arm import ROOT
 from tests.test_ros_transport import Joints, Pose, VirtualCube
 
 
-def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys):
+@pytest.mark.parametrize('start_here', [False, True])
+def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, start_here):
     listeners, published = {}, []
     now = [0.]
     q = (np.array([2059, 997, 3092, 2493, 2954, 2451]) - 2048) * np.pi / 2048
+    if start_here:
+        # 12/18 --start-here: 손으로 정책 자세(기울기 0.56, 접근 높이)에 맞춰 둔 팔
+        arm = Arm(runner.read_yaml(ROOT / 'config.yaml'))
+        arm.configure_policy()
+        posture, _ = ready.policy_goal(arm, q, None)
+        q = np.r_[posture[:5], q[5]]
     xyz = forward_matrix(q[:5])[:3, 3]
     cube = VirtualCube(runner.read_yaml(ROOT / 'config.yaml'), None)
 
@@ -67,9 +74,15 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys):
     monkeypatch.setattr(runner, 'time', clock)
     monkeypatch.setattr(preflight, 'time', clock)
     monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start',
+                                     '--start-here' if start_here else '--configured-ready',
                                      '--model', 'policies/descend_ftpc_n_s12/policy.zip'])
     control.main()
     assert '점검 통과' in capsys.readouterr().out
+    if start_here:
+        here, result = published
+        assert here['event'] == 'start_here' and result['ready_points'] == 0
+        assert np.isfinite(result['first_wrist_xyz_m']).all()
+        return
     # The folded 12/16 ready pose cannot start the policy at tool pitch 0.56:
     # the check re-solves it at that pitch (as the real start does) before the first target.
     realigned, result = published
@@ -108,3 +121,26 @@ def test_silent_graph_exits_with_diagnostic(monkeypatch):
     with pytest.raises(ValueError, match='/joint_states.*no subscriber'):
         preflight.check_start(node, Msg(cfg=runner.read_yaml(ROOT / 'config.yaml')), ros)
     assert 10. <= now[0] < 10.03
+
+
+@pytest.mark.parametrize('extra,expected', [
+    ([], dict(from_current=True, prepare_first=True, start_here=False)),
+    (['--start-here'], dict(from_current=False, prepare_first=False, start_here=True)),
+    (['--configured-ready'], dict(from_current=False, prepare_first=False, start_here=False)),
+    (['--configured-ready', '--prepare-first'], dict(from_current=False, prepare_first=True)),
+])
+def test_policy_defaults_to_from_current(extra, expected):
+    with patch.object(sys, 'argv', ['robot.control', '--mode', 'policy', '--real', '--model', 'm.zip', *extra]), \
+            patch('robot.runner.run') as run:
+        control.main()
+    args = run.call_args.args[0]
+    assert {k: getattr(args, k) for k in expected} == expected
+
+
+@pytest.mark.parametrize('extra', [['--from-current'], ['--prepare-first'], ['--configured-ready']])
+def test_start_here_excludes_other_start_options(extra):
+    with patch.object(sys, 'argv', ['robot.control', '--mode', 'policy', '--real', '--model', 'm.zip',
+                                   '--start-here', *extra]), patch('robot.runner.run') as run:
+        with pytest.raises(SystemExit):
+            control.main()
+        run.assert_not_called()

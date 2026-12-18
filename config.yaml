@@ -169,6 +169,10 @@ real:  # 곽동헌: 정책 설정과 공통 제어값 일치 검사
   # 12/18 실물: 정책 단계 목표가 매번 뒤처진 측정 위치 + 8 mm라 접근·운반이 기어가 시간 초과. 직전 목표에 이어 쌓되
   # 측정 위치보다 이 거리(그리고 단계 목표까지 거리)보다 앞서지 않게 한다. 0이면 끔 (robot/runner.py lead_target)
   policy_target_lead_m: 0.025
+  # --start-here(맞추는 이동 없이 현재 자세에서 정책 시작) 허용 범위: 집게 기울기와 tool_pitch_rad의 차이,
+  # 손목 높이와 control.approach_height_m의 차이. 벗어나면 움직이지 않고 거부한다 (robot/ready.py check_start_here)
+  start_here_pitch_tol_rad: 0.1
+  start_here_z_tol_m: 0.02
   xy_lag_gain: 0.05  # 매 단계 (손목 목표 - FK) XY 차이의 누적 비율. 0이면 끔
   xy_lag_limit_m: 0.012  # 누적 보정의 축별 최대 크기
   xy_lag_stall_m: 0.0005  # 직전 단계 대비 손목 이동이 이보다 작을 때만 보정을 누적 (12/16 먼 큐브에서 누적 과다로 지나침)
