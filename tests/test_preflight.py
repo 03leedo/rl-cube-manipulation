@@ -105,6 +105,82 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, 
     assert np.isfinite(result['first_wrist_xyz_m']).all()
 
 
+def run_camera_check(monkeypatch, pattern):
+    """50 Hz arm feedback and 10 Hz camera, no ROS or motor publishers."""
+    tick = 0
+    clock = Msg(monotonic=lambda: tick / 50.)
+    monkeypatch.setattr(runner, 'time', clock)
+    monkeypatch.setattr(preflight, 'time', clock)
+    model = 'policies/grasp_place_sac/policy_final.zip'
+    args = Msg(mode='policy', check_start=True, from_current=True, prepare_first=False,
+               open_empty_gripper=True, real=False, model=model, config='config.yaml')
+    cfg = runner.policy_config(runner.read_yaml(args.config), args.config, model)
+    with patch.object(runner, 'load_policy', return_value=lambda *_: np.zeros(2)):
+        trial = runner.Trial(args, cfg, lambda *a, **kw: None, ros_now_s=clock.monotonic)
+    q = np.array(cfg['real']['ready_joint_positions_rad'])
+    fk = forward_matrix(q[:5])[:3, 3]
+    inputs = {'/joint_states', '/ee_pose', '/g15/cube_observation', '/joint_targets', '/g15/ik_status'}
+    node = Msg(count_publishers=lambda t: int(t in inputs), count_subscribers=lambda _: 1)
+
+    def spin(node, timeout_sec):
+        nonlocal tick
+        tick += 1
+        trial.receive('joints', lambda: q)
+        trial.receive('fk', lambda: fk)
+        period = 5
+        if tick % period:
+            return
+        i = tick // period
+        packet = dict(seq=i, frame_id='base_link', capture_stamp_sec=clock.monotonic() - .02,
+                      valid=True, confidence=.9, x_m=.29 + .0001 * i, y_m=0., yaw_rad=0.)
+        change = pattern(i)
+        if change is not None:
+            trial.receive_cube(json.dumps({**packet, **change}))
+
+    result = preflight.check_start(node, trial, Msg(ok=lambda: True, spin_once=spin))
+    assert trial.started is None
+    return clock.monotonic(), result
+
+
+@pytest.mark.parametrize('reason', ['no_target', 'unreliable_face'])
+def test_intermittent_detection_uses_newest_valid_position(monkeypatch, reason):
+    # The 21st frame falls on the first possible completion time and is missing.
+    elapsed, result = run_camera_check(monkeypatch, lambda i:
+        dict(valid=False, reason=reason) if i in (11, 21) else {})
+    assert elapsed == pytest.approx(2.2)
+    assert result['cube_xy_m'][0] == pytest.approx(.2922)
+    assert result['cube_total_frames'] - result['cube_valid_frames'] == 2
+
+
+def test_preflight_ratio_counts_frames_not_callbacks(monkeypatch):
+    elapsed, result = run_camera_check(monkeypatch, lambda i:
+        dict(valid=False, reason='no_target') if i % 5 == 0 else {})
+    assert elapsed == pytest.approx(2.1)
+    assert (result['cube_valid_frames'], result['cube_total_frames']) == (16, 20)
+
+
+@pytest.mark.parametrize('pattern', [
+    lambda i: dict(valid=False, reason='no_target') if i % 3 == 0 else {},
+    lambda i: dict(valid=False, reason='unreliable_face') if i >= 21 else {},
+    lambda i: dict(valid=False, reason='invalid_detection') if i % 10 == 0 else {},
+    lambda i: dict(valid=False, reason='no_target', seq=i-1) if i % 10 == 0 else {},
+    lambda i: dict(valid=False, reason='no_target', capture_stamp_sec=0.) if i % 10 == 0 else {},
+    lambda i: dict(session_id=str(i // 10)),
+    lambda i: None if i >= 10 else {},
+    lambda i: dict(valid=False, reason='no_target'),
+])
+def test_unstable_or_invalid_stream_cannot_pass_preflight(monkeypatch, pattern):
+    with pytest.raises(ValueError, match='preflight: no stable'):
+        run_camera_check(monkeypatch, pattern)
+
+
+def test_preflight_misses_cannot_extend_last_valid_capture(monkeypatch):
+    # Two misses at 10 Hz would leave a 320 ms old reading before the next arrival.
+    elapsed, _ = run_camera_check(monkeypatch, lambda i:
+        dict(valid=False, reason='no_target') if i in (10, 11) else {})
+    assert elapsed == pytest.approx(3.2)
+
+
 @pytest.mark.parametrize('topic,count', [('/target_pose', 1), ('/safety/torque_enable', 1),
                                          ('/joint_states', 2), ('/g15/ik_status', 0)])
 def test_missing_or_conflicting_graph(topic, count):

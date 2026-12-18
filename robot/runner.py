@@ -37,6 +37,8 @@ class Trial:
         # Valid positions and camera liveness have different lifetimes.
         self.last_cube_rx = None
         self.frame_seq, self.frame_capture = -1, -1
+        self.checking_start = getattr(args, 'check_start', False)
+        self.preflight_miss = None
         self.cube_session = None
         self.retired_cube_sessions = set()
         self.started = None
@@ -101,14 +103,21 @@ class Trial:
             raise ValueError('cube_stream_timeout')
 
     def receive_cube(self, data):
+        preview = self.checking_start and 'cube' in self.samples
         self.receive('cube', lambda: cube_packet(
             data, self.frame_seq, self.frame_capture, self.cube_session, self.retired_cube_sessions,
-            allow_occlusion=self.occlusion_allowed()))
+            allow_occlusion=preview or self.occlusion_allowed()))
 
     def accept_frame(self, packet, now):
         """A fresh occlusion proves delivery but cannot update XYZ or extend a hold."""
         self.last_cube_rx = now
         self.frame_seq, self.frame_capture = packet['seq'], packet['capture_stamp_sec']
+        if self.checking_start:
+            # Keep the last valid sample's original deadline. Never use the running
+            # policy's occlusion hold or start planning on a missed detection.
+            self.preflight_miss = None if packet['valid'] else packet['reason']
+            if self.preflight_miss:
+                return False
         if packet.get('valid') is False:
             if self.occluded_since is None:
                 self.occluded_since = now
@@ -148,7 +157,7 @@ class Trial:
             measured_at = now
             if key == 'cube':
                 age = self.capture_age(value)
-                if self.started is not None and age > self.timeout:
+                if (self.started is not None or self.checking_start) and age > self.timeout:
                     raise ValueError('stale cube capture')
                 if not self.accept_frame(value, now):
                     return
