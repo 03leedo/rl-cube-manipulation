@@ -212,7 +212,7 @@ READY_ARGS=(--ready-pose "$POSE")
 
 ```bash
 python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
-  "${READY_ARGS[@]}" --check-start
+  "${READY_ARGS[@]}" --configured-ready --check-start
 ```
 
 시작 서비스 호출 없이 결과를 출력하고 종료한다. 다른 실행기와 조이스틱은 종료해 둔다. **`G15 사전 점검 통과`가 뜨기 전에는 토크를 요청하지 않는다.**
@@ -259,9 +259,9 @@ J2의 시작 자세 하한은 −103°다. −103°에서 −100° 사이에서�
 
 ### 빈 집게 자동 개방 옵션
 
-집게가 비어 있고 벌어지는 경로에 장애물이 없음을 직접 확인한 경우에만
-사전 검사(`--check-start`)와 준비 이동(`--mode ready` 또는 아래 B의 `--prepare-first`) 양쪽에
-`--open-empty-gripper`를 추가한다. 사전 검사와 `--dry-run`은 실제 명령을 보내지 않는다.
+사전 검사(`--check-start`)와 준비 이동(`--mode ready`, 아래 B의 `--prepare-first`, `--from-current`)에서는
+`--open-empty-gripper`가 기본으로 켜져 있다(12/18부터). 실행 전에 집게가 비어 있고 벌어지는 경로에 장애물이 없는지 확인한다.
+집게를 그대로 두려면 `--no-open-empty-gripper`를 붙인다. 사전 검사와 `--dry-run`은 실제 명령을 보내지 않는다.
 
 실행기를 켠 뒤 시작 서비스를 호출하면 팔 5축의 목표를 현재 각도로 유지하면서 집게를 단계적으로 연다.
 이미 개방 기준 이상이면 각도를 유지한다. 시작 각도가 파지 범위 안이면 개방을 거부한다.
@@ -273,11 +273,15 @@ J2의 시작 자세 하한은 −103°다. −103°에서 −100° 사이에서�
 
 준비 자세에 도착했고 그리퍼가 비어 있으며 큐브와 접촉하지 않는 상태에서 실행한다. 처음에는 아래 A를 사용한다. A와 B를 함께 실행하지 않는다.
 
+12/18부터 정책 모드는 시작 옵션이 없으면 `--from-current`(현재 손목 위치에서 집게 기울기와 접근 높이만 맞추고 시작)로 동작하고,
+빈 집게 자동 개방도 함께 켜진다. 아래 A·B처럼 설정된 준비 자세를 기준으로 하려면 `--configured-ready`를 붙인다
+(`--ready-pose`를 주면 붙이지 않아도 된다).
+
 **A. 4절에서 이미 준비 자세에 도착한 경우**
 
 ```bash
 python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
-  "${READY_ARGS[@]}" --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
+  "${READY_ARGS[@]}" --configured-ready --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
 ```
 
 **B. 추후 검증한 준비 이동부터 정책까지 한 번에 실행할 경우**
@@ -286,7 +290,7 @@ python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
 
 ```bash
 python3 -m robot.control --mode policy --config config.yaml --model "$MODEL" \
-  "${READY_ARGS[@]}" --prepare-first --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
+  "${READY_ARGS[@]}" --configured-ready --prepare-first --real --record "records/policy_real_$(date +%Y%m%d_%H%M%S)"
 ```
 
 ### P2 · 한 회차 시작

@@ -1,4 +1,4 @@
-"""실물 전용 Z 처짐 적분 보정 (12/18 xyz_sac: 큐브를 들고 뻗으면 2~3 cm 처짐)."""
+"""실물 전용 Z 처짐 적분 보정 (12/18 xyz_sac: 뻗으면 2~3 cm 처짐, 접근 중 큐브를 밀고 운반 중 못 놓음)."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -62,9 +62,27 @@ def test_correction_bleeds_off_when_arm_overshoots():
     assert t.z_sag < before
 
 
-def test_off_before_grasp_in_sim_and_when_zero():
-    for t, phase in ((trial(), Phase.APPROACH), (trial(), Phase.CLOSE),
-                     (trial(real=False), Phase.TRANSPORT), (trial(gain=0.0), Phase.TRANSPORT)):
+def test_approach_sag_is_compensated():
+    """12/18 4th xyz run: the open jaws sagged onto the cube during APPROACH and pushed it."""
+    t = trial()
+    out = sag(t, target(), 0.035, phase=Phase.APPROACH)
+    assert out.frame_xyz[2] == pytest.approx(0.06 + 0.0025)
+
+
+def test_close_holds_correction_without_integrating():
+    t = trial()
+    for _ in range(4):
+        sag(t, target(), 0.035, phase=Phase.APPROACH)
+    held = t.z_sag
+    out = sag(t, target(0.03), 0.01, phase=Phase.CLOSE)  # large gap: would grow if integrated
+    assert t.z_sag == pytest.approx(held) and out.frame_xyz[2] == pytest.approx(0.03 + held)
+    out = sag(t, target(0.03), 0.05, phase=Phase.CLOSE)  # arm above: would shrink if integrated
+    assert t.z_sag == pytest.approx(held)
+
+
+def test_off_in_sim_and_when_zero():
+    for t, phase in ((trial(real=False), Phase.APPROACH), (trial(real=False), Phase.TRANSPORT),
+                     (trial(gain=0.0), Phase.APPROACH), (trial(gain=0.0), Phase.TRANSPORT)):
         tgt = target()
         out = Trial.compensate_sag(t, tgt, (0.40, -0.04, 0.03), None, phase)
         assert out is tgt and t.z_sag == 0.0

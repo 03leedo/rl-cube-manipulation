@@ -67,6 +67,7 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys):
     monkeypatch.setattr(runner, 'time', clock)
     monkeypatch.setattr(preflight, 'time', clock)
     monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start',
+                                     '--configured-ready',
                                      '--model', 'policies/descend_ftpc_n_s12/policy.zip'])
     control.main()
     assert '점검 통과' in capsys.readouterr().out
@@ -108,3 +109,25 @@ def test_silent_graph_exits_with_diagnostic(monkeypatch):
     with pytest.raises(ValueError, match='/joint_states.*no subscriber'):
         preflight.check_start(node, Msg(cfg=runner.read_yaml(ROOT / 'config.yaml')), ros)
     assert 10. <= now[0] < 10.03
+
+
+@pytest.mark.parametrize('extra,expected', [
+    ([], dict(from_current=True, prepare_first=True, open_empty_gripper=True)),
+    (['--configured-ready'], dict(from_current=False, prepare_first=False, open_empty_gripper=False)),
+    (['--configured-ready', '--prepare-first'], dict(from_current=False, prepare_first=True)),
+    (['--ready-pose', 'r.yaml'], dict(from_current=False)),
+])
+def test_policy_defaults_to_from_current(extra, expected):
+    with patch.object(sys, 'argv', ['robot.control', '--mode', 'policy', '--real', '--model', 'm.zip', *extra]), \
+            patch('robot.runner.run') as run:
+        control.main()
+    args = run.call_args.args[0]
+    assert {k: getattr(args, k) for k in expected} == expected
+
+
+def test_configured_ready_excludes_from_current():
+    with patch.object(sys, 'argv', ['robot.control', '--mode', 'policy', '--real', '--model', 'm.zip',
+                                   '--configured-ready', '--from-current']), patch('robot.runner.run') as run:
+        with pytest.raises(SystemExit):
+            control.main()
+        run.assert_not_called()
