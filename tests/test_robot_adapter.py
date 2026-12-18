@@ -389,6 +389,35 @@ class RobotAdapterTests(unittest.TestCase):
         self.assertTrue(target.opened)
         self.assertEqual(self.events[-1][1]['action_xy'], (.75, -.25))
 
+    def test_async_ik_applies_target_on_next_step_without_new_prediction(self):
+        # 12/18 실물: 대체 기울기 IK가 한 주기보다 길면 주 스레드가 막혀 관절 수신이 끊겼다.
+        import threading
+        self.args.mode = 'policy'
+        self.args.async_ik = True
+        calls = []
+        with patch('robot.runner.load_policy',
+                   return_value=lambda ctl, state: calls.append(1) or (.75, -.25)):
+            trial = self.trial()
+        release = threading.Event()
+        solve = trial.arm.target
+        def slow(cmd, q):
+            release.wait(2)
+            return solve(cmd, q)
+        trial.start()
+        with patch.object(trial.arm, 'target', side_effect=slow):
+            trial.step()
+            self.assertIsNotNone(trial.ik_job)
+            trial.step()  # IK가 아직이면 새 행동을 만들지 않는다
+            self.assertEqual(len(calls), 1)
+            release.set()
+            trial.ik_job.result(2)
+            trial.step()
+        target = trial.output()
+        np.testing.assert_allclose(target.frame_xyz[:2], self.xyz[:2] + [.0015, -.0005], atol=.001)
+        self.assertEqual(len(calls), 2)
+        trial.stop('done')
+        self.assertIsNone(trial.ik_job)
+
     def test_hold_consumes_each_new_capture_once_across_vision_restart(self):
         self.args.mode = 'policy'
         with patch('robot.runner.load_policy', return_value=lambda ctl, state: (0, 0)):

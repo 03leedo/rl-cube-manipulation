@@ -1,0 +1,61 @@
+[WARN] [1797573666.464539423] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797573666.475467226] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2104, 2104), 'shoulder_lift': (0, 0, 937, 937), 'elbow_flex': (0, 0, 3089, 3092), 'wrist_flex': (0, 0, 2542, 2542), 'wrist_roll': (0, 0, 3201, 3201), 'gripper': (0, 0, 2458, 2458)}
+[ERROR] [1797573676.061476279] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2104
+[WARN] [1797573691.320148380] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen-full/ros2_ws/install/week06_ee_control/lib/week06_ee_control/arm_driver", line 33, in <module>
+    sys.exit(load_entry_point('week06-ee-control==0.1.0', 'console_scripts', 'arm_driver')())
+  File "/home/wen/term_project_wen-full/ros2_ws/install/week06_ee_control/lib/python3.10/site-packages/week06_ee_control/arm_driver.py", line 314, in main
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException
+[ros2run]: Process exited with failure 1

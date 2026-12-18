@@ -1,0 +1,60 @@
+[WARN] [1797571855.447299690] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797571855.457583533] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2110, 2047), 'shoulder_lift': (0, 0, 2368, 987), 'elbow_flex': (0, 0, 2083, 3085), 'wrist_flex': (0, 0, 2059, 2625), 'wrist_roll': (0, 0, 3228, 3013), 'gripper': (0, 0, 2178, 2179)}
+[WARN] [1797571967.022904137] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797572000.714506369] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797572000.726139488] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2047 goal=2047 actual=2047 error_ticks=0
+[INFO] [1797572000.727505819] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=987 goal=987 actual=987 error_ticks=0
+[INFO] [1797572000.728685871] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3085 goal=3085 actual=3085 error_ticks=0
+[INFO] [1797572000.730312663] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2625 goal=2625 actual=2625 error_ticks=0
+[INFO] [1797572000.731392678] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3013 goal=3013 actual=3013 error_ticks=0
+[INFO] [1797572000.733409406] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2457 error_ticks=2
+[WARN] [1797572882.832860301] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen-full/ros2_ws/install/week06_ee_control/lib/week06_ee_control/arm_driver", line 33, in <module>
+    sys.exit(load_entry_point('week06-ee-control==0.1.0', 'console_scripts', 'arm_driver')())
+  File "/home/wen/term_project_wen-full/ros2_ws/install/week06_ee_control/lib/python3.10/site-packages/week06_ee_control/arm_driver.py", line 314, in main
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException
+[ros2run]: Process exited with failure 1

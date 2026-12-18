@@ -1,0 +1,53 @@
+[WARN] [1797573581.682102541] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797573581.696304060] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2101, 2104), 'shoulder_lift': (0, 0, 2387, 937), 'elbow_flex': (0, 0, 2023, 3092), 'wrist_flex': (0, 0, 2099, 2542), 'wrist_roll': (0, 0, 3205, 3201), 'gripper': (0, 0, 2459, 2458)}
+[ERROR] [1797573606.321556509] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2104
+[ERROR] [1797573621.327442376] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2104
+[WARN] [1797573661.275594014] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓

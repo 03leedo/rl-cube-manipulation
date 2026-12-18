@@ -1,0 +1,45 @@
+[WARN] [1797577049.010504719] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797577049.020429353] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 2057, 2057), 'shoulder_lift': (0, 0, 895, 895), 'elbow_flex': (0, 0, 3087, 3087), 'wrist_flex': (0, 0, 2565, 2565), 'wrist_roll': (0, 0, 3205, 3205), 'gripper': (0, 0, 2181, 2181)}
+[WARN] [1797577067.506507224] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797577095.617660675] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797577095.636344359] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2057 goal=2057 actual=2057 error_ticks=0
+[INFO] [1797577095.637288045] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=895 goal=895 actual=895 error_ticks=0
+[INFO] [1797577095.638039698] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3087 goal=3087 actual=3087 error_ticks=0
+[INFO] [1797577095.638779416] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2565 goal=2565 actual=2565 error_ticks=0
+[INFO] [1797577095.639487805] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3205 goal=3205 actual=3205 error_ticks=0
+[INFO] [1797577095.640168001] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2457 error_ticks=2
+[ERROR] [1797577096.002038355] [arm_driver]: Rejecting outward shoulder motion in recovery range
+[WARN] [1797577105.736690757] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797577105.747898007] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2045 goal=2045 actual=2052 error_ticks=-7
+[INFO] [1797577105.748786941] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2383 goal=2383 actual=2392 error_ticks=-9
+[INFO] [1797577105.749458210] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2393 goal=2393 actual=2397 error_ticks=-4
+[INFO] [1797577105.750114503] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1701 goal=1701 actual=1694 error_ticks=7
+[INFO] [1797577105.750756812] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3153 goal=3153 actual=3157 error_ticks=-4
+[INFO] [1797577105.751398000] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2457 error_ticks=2
+[WARN] [1797577334.643404088] [arm_driver]: Servo torque disabled
+[WARN] [1797577454.588637922] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797577546.576908810] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797577546.587637802] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2049 goal=2049 actual=2049 error_ticks=0
+[INFO] [1797577546.588588696] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1071 goal=1071 actual=1071 error_ticks=0
+[INFO] [1797577546.589401508] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3088 goal=3088 actual=3088 error_ticks=0
+[INFO] [1797577546.590673751] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2575 goal=2575 actual=2575 error_ticks=0
+[INFO] [1797577546.591995563] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3160 goal=3160 actual=3160 error_ticks=0
+[INFO] [1797577546.593626787] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2458 goal=2458 actual=2458 error_ticks=0
+[WARN] [1797577552.716539020] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797577552.726447072] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=1998 goal=1998 actual=1999 error_ticks=-1
+[INFO] [1797577552.727401999] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2475 goal=2475 actual=2380 error_ticks=95
+[INFO] [1797577552.728195451] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2660 goal=2660 actual=2643 error_ticks=17
+[INFO] [1797577552.728978374] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1339 goal=1339 actual=1433 error_ticks=-94
+[INFO] [1797577552.729695281] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3095 goal=3095 actual=3329 error_ticks=-234
+[INFO] [1797577552.730396220] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2178 goal=2178 actual=2216 error_ticks=-38
+[WARN] [1797577769.609637580] [arm_driver]: Servo torque disabled
+[WARN] [1797578144.598310111] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797578187.018734272] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797578187.030085879] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2098 goal=2098 actual=2098 error_ticks=0
+[INFO] [1797578187.031545650] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=2360 goal=2360 actual=2363 error_ticks=-3
+[INFO] [1797578187.034121763] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2314 goal=2314 actual=2329 error_ticks=-15
+[INFO] [1797578187.035641312] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1835 goal=1835 actual=1831 error_ticks=4
+[INFO] [1797578187.036700308] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=2939 goal=2939 actual=2935 error_ticks=4
+[INFO] [1797578187.037731591] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2457 error_ticks=2
+[WARN] [1797578287.990269619] [arm_driver]: Servo torque disabled
+[WARN] [1797578292.764853816] [arm_driver]: Servo torque disabled

@@ -11,7 +11,7 @@ from robot.control import ControllerState, Phase, PhaseController, _number
 from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import (
     check_workspace, heading, solve, unit_axis, vector,
 )
-from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import NAMES, forward_matrix
+from ros2_ws.src.week06_ee_control.week06_ee_control.kinematics import LOWER, NAMES, UPPER, forward_matrix
 
 PACKAGE = Path(__file__).resolve().parents[1] / 'ros2_ws/src/week06_ee_control'
 JOINTS = NAMES + ['gripper']
@@ -217,6 +217,8 @@ class Arm:
 
     def reset_held(self):
         self.held = None
+        # 회차 첫 스텝은 지금 손목 기울기(실제로 닿아 있는 값)를 대체 기울기 힌트로 쓴다.
+        self.fallback_pitch = 'current'
 
     def height_known(self, cube):
         # 면적 보정이 없으면 잡지 않은 큐브는 작업면에 놓였다고 본다 (#53).
@@ -277,6 +279,47 @@ class Arm:
                                gripper_angle_rad=float(q[5]), tool_pitch_rad=float(sum(q[1:4])),
                                tip_position_m=tuple(float(v) for v in frame_xyz))
 
+    def roll_to_align(self, joints, desired, period):
+        """learning.env.Robot.roll_to_align과 같은 계산: jaw 축을 desired(mod period)로 돌리는 손목 각."""
+        q = np.asarray(joints[:5], float).copy()
+        roll0, wrap = float(q[4]), math.remainder
+
+        def jaw(roll):
+            q[4] = roll
+            return heading(forward_matrix(q)[:3, :3], self.axis)
+        best, best_error = roll0, math.inf
+        for k in (0, -1, 1, -2, 2):
+            roll, goal = roll0, None
+            for _ in range(8):
+                yaw = jaw(roll)
+                if goal is None:
+                    goal = yaw + wrap(desired - yaw, period) + k * period
+                error = wrap(goal - yaw, 2 * math.pi)
+                if abs(error) < 1e-4:
+                    break
+                slope = wrap(jaw(roll + 1e-3) - yaw, 2 * math.pi) / 1e-3
+                if abs(slope) < 0.2:
+                    break
+                roll += min(max(error / slope, -0.5), 0.5)
+            error = abs(wrap(desired - jaw(roll), period))
+            if LOWER[4] <= roll <= UPPER[4] and error < best_error - 1e-6:
+                best, best_error = roll, error
+            if best_error < 1e-3:
+                break
+        return best
+
+    def sim_step(self, position, command, joints):
+        """한 주기 손끝 목표(최대 max_eef_step_m)와 손목 각(최대 max_joint_delta_rad). 시뮬과 같은 순서."""
+        model = self.cfg['model']
+        frame = forward_matrix(np.asarray(joints[:5], float))
+        step = position - (frame[:3, 3] + frame[:3, :3] @ self.offset)
+        length, limit = float(np.linalg.norm(step)), float(model['max_eef_step_m'])
+        if length > limit:
+            step = step * (limit / length)
+        turn = self.roll_to_align(joints, command.grasp_yaw_rad, command.grasp_yaw_period_rad) - float(joints[4])
+        limit = float(model['max_joint_delta_rad'])
+        return frame[:3, 3] + step, float(joints[4]) + min(max(turn, -limit), limit)
+
     def target(self, command, joints):
         position = np.asarray(command.target_position_m, float)
         correction = self.real.get('place_correction_xy_m')
@@ -290,11 +333,31 @@ class Arm:
         from learning.env import pitch_fallbacks
         # full 정책(#73): 그 기울기로 안 닿으면 가장 가까운 닿는 기울기로 (시뮬 ik.pitch_fallback_rad와 같은 순서).
         limit = float(self.real.get('ik_pitch_fallback_rad') or 0.0) if command.pitch_rad is not None else 0.0
-        for candidate in [pitch] + pitch_fallbacks(pitch, limit):
+        candidates = [pitch] + pitch_fallbacks(pitch, limit)
+        last = getattr(self, 'fallback_pitch', None)
+        if last == 'current':
+            last = float(np.sum(np.asarray(joints, float)[1:4]))
+        if limit and last is not None and abs(last - pitch) <= limit + 0.05:
+            # 실물 속도: 닿지 않는 기울기 하나에 IK 수십 ms라 12~24개를 다 시도하면 제어 주기를 놓친다.
+            # 직전에 닿은 기울기를 이번 요청의 0.05 칸에 맞춰, 그 칸과 양옆 칸을 요청값 쪽부터 먼저 본다.
+            # 경계는 스텝마다 조금씩만 움직여, 시뮬과 같은 대체값을 대개 2~4번 안에 찾는다.
+            k = int(round((last - pitch) / 0.05))
+            sign = 1 if k > 0 else -1
+            front = [candidates[2 * (abs(j) - 1) + (1 if sign > 0 else 2)]
+                     for j in (k - sign, k, k + sign) if 1 <= abs(j) and abs(j) * 0.05 <= limit + 1e-9
+                     and j * sign > 0]
+            candidates = [pitch] + front + [c for c in candidates[1:] if c not in front]
+        goal = dict(offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
+                    yaw_period=command.grasp_yaw_period_rad)
+        if command.pitch_rad is not None:
+            # full 정책(#73): 시뮬 env._command와 같은 한 주기 제한. 없으면 손목 목표가 한 번에 90도 돌고
+            # 손끝 목표가 5 cm 뛰어 Z_LIMIT으로 멈췄다(12/18 실물 010206, 020532).
+            position, roll = self.sim_step(position, command, joints)
+            goal = dict(roll=roll)
+        for candidate in candidates:
             try:
-                solution = solve(joints[:5], position, candidate,
-                                 offset=self.offset, axis=self.axis, yaw=command.grasp_yaw_rad,
-                                 yaw_period=command.grasp_yaw_period_rad)
+                solution = solve(joints[:5], position, candidate, **goal)
+                self.fallback_pitch = None if candidate == pitch else candidate
                 pitch = candidate
                 break
             except ValueError:

@@ -29,7 +29,21 @@ def with_recorded_pose(config, path):
     return {**config, 'real': {**config['real'], 'ready_joint_positions_rad': q.tolist()}}
 
 
-def plan(arm, start, fk, period, *, open_empty_gripper=False):
+# 시작 자세는 손으로 임의로 놓는다(조교 배치). 집게 각도가 잡힘 범위여도, 카메라가 작업면 위 큐브를
+# 잡는 중심에서 이만큼 떨어져 보고 있으면 집게는 비어 있다.
+EMPTY_GRIPPER_CUBE_CLEARANCE_M = 0.03
+
+
+def cube_clear_of_gripper(arm, start, cube):
+    """True when a valid top-camera cube is far from the grasp centre: the jaws hold nothing."""
+    if not cube or not cube.get('valid') or cube.get('x_m') is None or cube.get('y_m') is None:
+        return False
+    frame = forward_matrix(np.asarray(start[:5], float))
+    centre = frame[:3, 3] + frame[:3, :3] @ np.asarray(arm.offset, float)
+    return math.dist(centre[:2], (float(cube['x_m']), float(cube['y_m']))) > EMPTY_GRIPPER_CUBE_CLEARANCE_M
+
+
+def plan(arm, start, fk, period, *, open_empty_gripper=False, cube=None):
     """Preflight the entire path, including an IK round trip at encoder resolution."""
     start = arm.feedback(start)
     check_pose(arm, start, fk)
@@ -38,7 +52,7 @@ def plan(arm, start, fk, period, *, open_empty_gripper=False):
     opening = []
     if open_empty_gripper and start[5] < arm.open_threshold():
         low, high = vector(arm.real.get('grasp_gripper_range_rad'), 2, 'grasp_gripper_range_rad')
-        if low >= high or low <= start[5] <= high:
+        if low >= high or (low <= start[5] <= high and not cube_clear_of_gripper(arm, start, cube)):
             raise ValueError('ready: cannot confirm empty gripper from grasp range')
         angle = arm.grip_angle(True)
         increment = min(tol, .1 * period * positive(arm.hardware['max_vel_rad_s']['gripper'], 'gripper'))

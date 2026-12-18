@@ -51,6 +51,13 @@ class Trial:
             raise ValueError('occlusion_hold_s must be a non-negative number')
         self.occlusion_hold = float(hold)
         self.occluded_since = None
+        # --async-ik (실물 full 정책): 관절 목표 IK를 작업 스레드에서 풀어, 대체 기울기 탐색이 길어도
+        # 주 스레드가 관절·FK·카메라를 계속 받게 한다. 결과는 다음 제어 주기에 적용한다.
+        self.ik_pool = None
+        self.ik_job = None
+        if getattr(args, 'async_ik', False):
+            from concurrent.futures import ThreadPoolExecutor
+            self.ik_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='g15-ik')
         if args.mode == 'policy':
             self.arm.configure_policy()
             self.predict = load_policy(args.model, Path(args.config), config)
@@ -59,6 +66,7 @@ class Trial:
         if self.started is not None:
             elapsed = time.monotonic() - self.started
             self.started = self.target = None
+            self.ik_job = None  # 작업 스레드가 끝내도 결과는 버린다
             if self.occluded_since is not None:
                 self.samples.pop('cube', None)
                 self.occluded_since = None
@@ -204,8 +212,11 @@ class Trial:
             self.align_from_current(joints)
         if self.preparing:
             self.arrival_time = None
+            # 준비 중에는 snapshot이 큐브를 주지 않는다. 빈 집게 확인에는 관측 제한 시간 안의 최신 큐브만 쓴다.
+            latest = self.samples.get('cube')
+            seen = latest[0] if latest is not None and now - latest[1] <= self.timeout else None
             self.path = ready.plan(self.arm, joints, fk, self.period,
-                                   open_empty_gripper=getattr(self.args, 'open_empty_gripper', False))
+                                   open_empty_gripper=getattr(self.args, 'open_empty_gripper', False), cube=seen)
             self.opening_end = -1
             if joints[5] < self.arm.open_threshold():
                 self.opening_end = next(i for i, (point, _) in enumerate(self.path)
@@ -477,6 +488,12 @@ class Trial:
                 self.target = self.manual
             self.generated = now
             return
+        if self.ik_job is not None:
+            if not self.ik_job.done():
+                return  # 이전 목표를 계속 보낸다. 유효 시간(ik_timeout_s)은 output()이 그대로 검사한다.
+            job, generated, self.ik_job = self.ik_job, self.ik_generated, None
+            self.target = self.compensate_lag(job.result(), fk, q)  # IK 실패는 여기서 그대로 올라가 회차를 멈춘다
+            self.generated = generated
         controller = self.arm.controller
         if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
             # Keep commanding the same retreat pose while waiting for a fresh frame:
@@ -516,6 +533,10 @@ class Trial:
             # Calibration: stop above the cube with the grasp yaw, before descending.
             self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
             self.stop('hover_reached', True)
+            return
+        if self.ik_pool is not None:
+            self.ik_job = self.ik_pool.submit(self.arm.target, cmd, np.array(q, float))
+            self.ik_generated = now
             return
         self.target = self.compensate_lag(self.arm.target(cmd, q), fk, q)
         self.generated = now

@@ -13,6 +13,9 @@ HOLD_DRIFT_TICKS = 3
 HOLD_SAMPLE_TIMEOUT_S = 0.10
 HOLD_SPEED = 60
 HOLD_ACCELERATION = 1
+# 시작 자세는 손으로 임의로 놓는다(조교 배치). 서보 자체 한계를 이만큼(약 2.2도)까지 넘은 축은
+# 토크를 켤 때 한계값으로 잡아 천천히 안쪽으로 당긴다. 더 넘으면 지금처럼 거부한다.
+SERVO_LIMIT_CLAMP_TICKS = 25
 
 
 class TorqueOffError(RuntimeError):
@@ -297,14 +300,31 @@ class FeetechBus:
             raise RuntimeError("invalid hold state: " + ", ".join(violations))
         return positions
 
-    def _verify_hold(self, ticks, *, allow_off):
+    def _verify_hold(self, ticks, *, allow_off, start=None, deadline=None):
         rows = self.inspect_hold()
+        start = start or ticks
+        # 한계로 당기는 축은 목표가 현재 위치와 달라 그 축만 토크가 먼저 켜질 수 있다(12/18 실물).
+        # 끔/켬 판정은 나머지 축으로 하고, 당기는 축은 이어서 모두 켜는 단계에서 함께 확인한다.
+        pulled = {name for name in ticks if ticks[name] != start[name]}
+        # 목표 패킷에 토크가 켜지는 펌웨어는 축을 차례로 읽는 사이에 켜져, 먼저 읽은 축만 꺼짐으로
+        # 보일 수 있다(12/18 실물). 제한 시간 안에서만 다시 읽고, 계속 일부만 켜져 있으면 아래에서 거부한다.
+        while (allow_off and deadline is not None and time.monotonic() < deadline
+               and len({row[1] for name, row in rows.items() if name not in pulled}) > 1):
+            rows = self.inspect_hold()
         # Some STS firmwares enable on the first goal packet. A partial enable
         # is a fault, never a reason to energize the remaining axes.
-        off = allow_off and all(row[1] == 0 for row in rows.values())
-        self.initial_positions(rows, torque=0 if off else 1)
+        off = allow_off and all(row[1] == 0 for name, row in rows.items() if name not in pulled)
+        checked = {name: (row[0], 0, row[2], row[3]) if off and name in pulled else row
+                   for name, row in rows.items()}
+        try:
+            self.initial_positions(checked, torque=0 if off else 1)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}; allow_off={allow_off} pulled={sorted(pulled)} rows={rows}") from None
         for name, (_, _, goal, actual) in rows.items():
-            if goal != ticks[name] or abs(actual - ticks[name]) > HOLD_DRIFT_TICKS:
+            # 한계로 당기는 축은 시작 위치와 목표 사이 어디든 정상이다.
+            low = min(start[name], ticks[name]) - HOLD_DRIFT_TICKS
+            high = max(start[name], ticks[name]) + HOLD_DRIFT_TICKS
+            if goal != ticks[name] or not low <= actual <= high:
                 raise RuntimeError(f"hold mismatch: {name} expected={ticks[name]} {goal=} {actual=}")
         return not off
 
@@ -323,18 +343,24 @@ class FeetechBus:
             deadline = time.monotonic() + HOLD_SAMPLE_TIMEOUT_S
             rows = self.inspect_hold()
             positions = self.initial_positions(rows)
-            ticks = {name: row[3] for name, row in rows.items()}
-            for name, actual in ticks.items():
+            start = {name: row[3] for name, row in rows.items()}
+            ticks = {}
+            for name, actual in start.items():
                 low, high = limits[name]
-                if not 0 <= low <= actual <= high < self.config.ticks_per_rev:
+                if not (0 <= low <= high < self.config.ticks_per_rev
+                        and low - SERVO_LIMIT_CLAMP_TICKS <= actual <= high + SERVO_LIMIT_CLAMP_TICKS):
                     raise RuntimeError(f"outside servo limits: {name}={actual} [{low}, {high}]")
                 if abs(actual - first[name][3]) > HOLD_DRIFT_TICKS:
                     raise RuntimeError(f"arm moving during hold request: {name}")
+                ticks[name] = min(max(actual, low), high)
+            if ticks != start:
+                # 반환하는 유지 목표(rad)도 당긴 값으로 맞춘다.
+                positions = [self.tick_to_rad(name, ticks[name]) for name in self.config.joint_names]
 
             # The first potentially energizing packet contains only the fresh
-            # raw encoders, for all axes together, with a bounded speed.
+            # raw encoders (or the servo limit they slightly passed), for all axes, with a bounded speed.
             self._write_ticks(ticks, HOLD_SPEED, HOLD_ACCELERATION, deadline=deadline)
-            if not self._verify_hold(ticks, allow_off=True):
+            if not self._verify_hold(ticks, allow_off=True, start=start, deadline=deadline):
                 group = sdk.GroupSyncWrite(handler, sdk.SMS_STS_TORQUE_ENABLE, 1)
                 for motor in self.config.servo_id.values():
                     if not group.addParam(motor, [1]):
@@ -343,7 +369,7 @@ class FeetechBus:
                     raise RuntimeError("hold verification expired")
                 if group.txPacket() != sdk.COMM_SUCCESS:
                     raise RuntimeError("STS torque transmission failed")
-                self._verify_hold(ticks, allow_off=False)
+                self._verify_hold(ticks, allow_off=False, start=start)
             if time.monotonic() > deadline:
                 raise RuntimeError("hold confirmation expired")
             return positions

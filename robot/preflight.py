@@ -59,7 +59,7 @@ def check_start(node, trial, ros):
         trial.align_from_current(q)
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
     path = ready.plan(trial.arm, q, fk, trial.period,
-                      open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
+                      open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False), cube=cube)
     if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
         raise ValueError('preflight: feedback expired while planning ready path')
     goal, target = path[-1]

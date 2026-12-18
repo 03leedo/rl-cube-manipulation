@@ -317,3 +317,34 @@ class ReadyTest(unittest.TestCase):
         self.assertIsNone(t.output())
         t.predict.assert_not_called()
         self.assertEqual(self.events[-1][1]['reason'], 'ready_preview_complete')
+
+
+class EmptyGripperByCameraTest(unittest.TestCase):
+    """12/18: 조교가 놓은 시작 자세에서 집게가 잡힘 범위 각도(0.336)여도 큐브가 떨어져 보이면 연다."""
+
+    def setUp(self):
+        from robot.adapter import Arm
+        cfg = read_yaml('config.yaml')
+        cfg['real'].update(ready_joint_positions_rad=[.013806, -1.612214, 1.601476, .682621, 1.510971, .63],
+                           joint_tolerance_rad=.01)
+        self.arm = Arm(cfg)
+        self.arm.configure_policy()
+        self.q = np.array([.013806, -1.612214, 1.601476, .682621, 1.510971, .336])
+        frame = forward_matrix(self.q[:5])
+        self.centre = frame[:3, 3] + frame[:3, :3] @ np.asarray(self.arm.offset)
+
+    def plan(self, cube):
+        from robot import ready
+        return ready.plan(self.arm, self.q, forward_matrix(self.q[:5])[:3, 3], .05,
+                          open_empty_gripper=True, cube=cube)
+
+    def test_cube_far_from_jaws_allows_opening(self):
+        cube = dict(valid=True, x_m=self.centre[0] + .06, y_m=self.centre[1])
+        path = self.plan(cube)
+        self.assertAlmostEqual(path[-1][0][5], self.arm.grip_angle(True))
+
+    def test_cube_near_jaws_or_unseen_still_refused(self):
+        for cube in (dict(valid=True, x_m=self.centre[0] + .01, y_m=self.centre[1]),
+                     dict(valid=False, x_m=None, y_m=None), None):
+            with self.assertRaisesRegex(ValueError, 'cannot confirm empty gripper'):
+                self.plan(cube)

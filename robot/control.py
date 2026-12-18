@@ -812,6 +812,8 @@ def main():
                         metavar=('DX', 'DY', 'DZ'), help='수동 목표 상대 이동량(m)')
     parser.add_argument('--roll-delta', type=float, default=0, help='수동 손목 상대각(rad)')
     parser.add_argument('--grip', choices=['hold', 'open', 'close'], default='hold')
+    parser.add_argument('--async-ik', action='store_true',
+                        help='정책 관절 목표 IK를 작업 스레드에서 풀어 제어 주기 동안 센서 수신을 막지 않음(실물 full 정책)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--real', action='store_true')
