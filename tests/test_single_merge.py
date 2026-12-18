@@ -13,6 +13,7 @@ from learning import single, single_merge
 from learning.env import load_config, save_resolved
 from learning.single_env import SinglePolicyEnv
 from robot.adapter import Arm, forward_matrix
+from robot.runner import single_lag_target
 from robot.single import validate_manifest
 from robot.single_runtime import SinglePolicy
 from scripts.lab_five import REVIEWS, SEGMENTS, clean_event, write_csv
@@ -42,11 +43,15 @@ def models(tmp_path_factory):
 
 
 @pytest.fixture
-def log(models, tmp_path):
+def log(models, tmp_path, request):
     root, config, cfg = models
     source = SinglePolicy(Arm(cfg), root / "P2" / "policy.zip")
     run_id = "a" * 32
     q = np.array([0., -.85, 1.35, .06, 1.51, .63])
+    compensated = getattr(request, "param", None) == "compensated"
+    if compensated:
+        q[3] += .02
+    previous_fk, lag = None, np.zeros(3)
     fk = forward_matrix(q[:5])[:3, 3]
     cube = dict(x_m=.30, y_m=-.04, yaw_rad=.73)
     source.reset(q, fk, cube)
@@ -57,6 +62,10 @@ def log(models, tmp_path):
         keys = dict(run_id=run_id, step_index=i)
         obs = {}
         target, action = source.command(q, fk, cube, i != 1, .01, obs)
+        if compensated:
+            obs["policy_target"] = asdict(target)
+            target, lag = single_lag_target(source.arm, target, fk, q, previous_fk, lag)
+            previous_fk = fk
         events += [
             dict(event="policy_sample", **keys, **source.metadata, **obs, real=True,
                  q=q.tolist(), fk=fk.tolist(), fk_stamp_ns=100+i, action=action.tolist(),
@@ -84,6 +93,51 @@ def log(models, tmp_path):
 
     return SimpleNamespace(save=save, events=events, root=root, cfg=cfg, config=config,
                            segments=segments, data=lambda: single_merge._dataset(segments, root, cfg))
+
+
+@pytest.mark.parametrize("log", ["compensated"], indirect=True)
+def test_compensated_targets_are_replayed_from_unselected_history(log):
+    sample = log.events[9]
+    assert sample["pitch_sag_rad"] > 0 and sample["target"] != sample["policy_target"]
+    log.save(("approach", 2, 3), real_bundle=True)
+    assert log.data()[0].shape == (2, 27)
+
+
+@pytest.mark.parametrize("log", ["compensated"], indirect=True)
+@pytest.mark.parametrize("bad", ["sag", "fraction", "ik", "policy", "published", "mixed", "legacy"])
+def test_rejects_inconsistent_compensated_records(log, bad):
+    sample, publication = log.events[9], log.events[11]
+    if bad == "sag":
+        sample["pitch_sag_rad"] += .01
+    elif bad == "fraction":
+        sample["step_fraction"] = .15
+    elif bad == "ik":
+        sample["ik_solution"][1] += .01
+    elif bad == "policy":
+        sample["policy_target"]["pitch"] += .01
+    elif bad == "published":
+        # Even editing both records consistently must fail the independent replay.
+        sample["target"]["frame_xyz"] = (.31, .04, .02)
+        publication.update(sample["target"])
+    elif bad == "mixed":
+        del sample["policy_target"]
+    elif bad == "legacy":
+        # Early field logs saved pre-compensation targets but sent different coordinates.
+        for row in log.events:
+            if row["event"] == "policy_sample":
+                row["target"] = row.pop("policy_target")
+    log.save(("approach", 2, 3))
+    with pytest.raises(ValueError):
+        log.data()
+
+
+def test_legacy_full_step_without_compensation_still_validates(log):
+    for row in log.events:
+        if row["event"] == "policy_sample":
+            assert row.pop("step_fraction") == 1.
+            assert abs(row.pop("pitch_sag_rad")) < 1e-10
+    log.save(("approach", 1, 2))
+    assert log.data()[0].shape == (2, 27)
 
 
 def test_reviewed_only_balanced_and_deduplicated_in_bundle(log):

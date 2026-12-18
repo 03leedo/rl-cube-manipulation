@@ -25,6 +25,16 @@ def load_single_model(path, config, metadata=None):
     return model
 
 
+def solve_single_step(arm, q, centre, command, pitch, roll, max_joint_step):
+    """Share the field IK reduction with offline validation, without changing the limit."""
+    for fraction in (1.0, .75, .5, .3, .15, 0.0):
+        desired = centre + fraction * (np.asarray(command.xyz) - centre)
+        solution = solve(q[:5], desired, pitch, offset=arm.offset, roll=roll)
+        if np.max(np.abs(solution - q[:5])) <= max_joint_step:
+            return solution, fraction
+    raise ValueError('single-policy IK exceeds maximum joint step')
+
+
 class SinglePolicy:
     """One inference per tick. No inferred attachment, phase, scripted offsets or hold."""
 
@@ -112,13 +122,7 @@ class SinglePolicy:
         # Near the stretched start pose a few mm need >0.2 rad, and real sag adds a pitch
         # correction. Shorten this tick's move instead of aborting; the joint step limit
         # itself is never relaxed. A pure pitch correction above the limit still stops.
-        for fraction in (1.0, .75, .5, .3, .15, 0.0):
-            desired = centre + fraction * (np.asarray(command.xyz) - centre)
-            solution = solve(q[:5], desired, pitch, offset=arm.offset, roll=roll)
-            if np.max(np.abs(solution - q[:5])) <= self.max_joint_step:
-                break
-        else:
-            raise ValueError('single-policy IK exceeds maximum joint step')
+        solution, fraction = solve_single_step(arm, q, centre, command, pitch, roll, self.max_joint_step)
         frame_xyz = tuple(forward_matrix(solution)[:3, 3])
         check_workspace(frame_xyz, pitch, arm.hardware['pose_range_limit'])
         grip = arm.limit('gripper', command.gripper_angle(arm.grip_angle(False), arm.grip_angle(True)))

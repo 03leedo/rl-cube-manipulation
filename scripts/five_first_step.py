@@ -33,6 +33,7 @@ AGE_S = .05
 
 
 def first_command(policy, q, fk, placement):
+    """Report the full request and the step accepted by the runtime separately."""
     x, y, yaw = placement
     cube = dict(x_m=x / 1000, y_m=y / 1000, yaw_rad=math.radians(yaw),
                 bottom_z_m=policy.arm.surface)
@@ -46,6 +47,7 @@ def first_command(policy, q, fk, placement):
             raise
         # A rejected command never returns a target. Recompute the deterministic
         # first action for diagnostics only, keeping the original rejection.
+        pitch = policy.arm.pitch - policy.sag
         policy.reset(q, fk, cube)
         arm = policy.arm
         centre = fk + forward_matrix(q[:5])[:3, :3] @ arm.offset
@@ -53,12 +55,22 @@ def first_command(policy, q, fk, placement):
                                       True, AGE_S, None)
         action, _ = policy.model.predict(obs, deterministic=True)
         goal = decode_action(action, centre, q[4], policy.spec)
-        solution = solve(q[:5], goal.xyz, arm.pitch, offset=arm.offset, roll=goal.roll)
+        solution = solve(q[:5], goal.xyz, pitch, offset=arm.offset, roll=goal.roll)
         return dict(ok=False, error=str(exc), action=action.tolist(),
-                    max_joint_delta_rad=float(max(abs(solution - q[:5]))))
+                    raw_max_joint_delta_rad=float(max(abs(solution - q[:5]))),
+                    max_joint_delta_rad=None, step_fraction=None)
+    fraction = sample['step_fraction']
     peak = max(abs(a - b) for a, b in zip(sample['ik_solution'], q[:5]))
+    raw_peak = peak
+    if fraction < 1:
+        # Compare against the same sag-corrected pitch, roll and calibrated tool.
+        full = solve(q[:5], sample['desired_centre'], target.pitch,
+                     offset=policy.arm.offset, roll=target.roll)
+        raw_peak = max(abs(full - q[:5]))
+    delta = [1000 * (a - b) for a, b in zip(sample['desired_centre'], sample['centre'])]
     return dict(ok=True, action=action.tolist(), max_joint_delta_rad=float(peak),
-                delta_xyz_mm=[1000 * (a - b) for a, b in zip(sample['desired_centre'], sample['centre'])],
+                raw_max_joint_delta_rad=float(raw_peak), step_fraction=fraction,
+                raw_delta_xyz_mm=delta, delta_xyz_mm=[v * fraction for v in delta],
                 delta_roll_rad=float(target.roll - q[4]), gripper_rad=target.gripper_rad,
                 opened=target.opened, wrist_xyz_m=target.frame_xyz)
 
@@ -72,7 +84,7 @@ def check(args):
     placements = dict(parse_placement(key) for key in args.placements)
     fk = forward_matrix(q[:5])[:3, 3]
     rows, hashes = [], {}
-    for name in POLICIES:
+    for name in getattr(args, 'policies', POLICIES):
         path = args.models / name / args.checkpoint
         try:
             policy = SinglePolicy(arm, path)
@@ -88,6 +100,7 @@ def check(args):
             rows.append(dict(policy=name, placement=key, **result))
     return dict(pose=str(args.ready_pose) if args.ready_pose else args.pose,
                 q_rad=q.tolist(), camera_age_s=AGE_S, placements_mm_deg=placements,
+                gripper_frame_to_grasp_center=cfg['real']['gripper_frame_to_grasp_center'],
                 model_sha256=hashes, checkpoint=args.checkpoint, max_joint_limit_rad=cfg['model']['max_joint_delta_rad'],
                 checked=len(rows), passed=sum(r['ok'] for r in rows), rows=rows)
 
@@ -96,6 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=ROOT / 'config.yaml')
     parser.add_argument('--models', type=Path, default=ROOT / 'runs/five')
+    parser.add_argument('--policies', nargs='+', choices=POLICIES, default=POLICIES)
     parser.add_argument('--checkpoint', default='policy.zip', help='5D SAC filename under each P1..P5')
     poses = parser.add_mutually_exclusive_group()
     poses.add_argument('--pose', choices=POSES, default='measured',
@@ -118,13 +132,14 @@ def main():
         pose = args.ready_pose or f'12/16 {args.pose}'
         print(f"{pose}  |  {args.checkpoint}  |  고정 입력, 가시 상태, 관측 지연 {AGE_S * 1000:.0f} ms")
         print(f"측정 자세 기울기 {sum(report['q_rad'][1:4]):.4f} rad")
-        print('정책 배치  행동 [X, Y, Z, 손목 회전, 집게]                최대 관절 변화')
+        print('정책 배치  행동 [X, Y, Z, 손목 회전, 집게]                최대 관절 변화(요청 → 적용)  XYZ 적용률')
         for row in report['rows']:
             label = f"{row['policy']}    {row['placement']}"
             if 'action' in row:
                 action = ', '.join(f'{x:+.3f}' for x in row['action'])
-                verdict = '통과' if row['ok'] else '거부 (관절 변화 한도 초과)'
-                print(f"{label}    [{action}]   {row['max_joint_delta_rad']:.4f} rad  {verdict}")
+                applied = (f"{row['max_joint_delta_rad']:.4f} rad  {row['step_fraction']:.0%}  통과"
+                           if row['ok'] else f"거부 ({row['error']})")
+                print(f"{label}    [{action}]   {row['raw_max_joint_delta_rad']:.4f} → {applied}")
             else:
                 print(f"{label}    실패  {row['error']}")
         print(f"첫 명령 IK 통과 {report['passed']}/{report['checked']}  |  "

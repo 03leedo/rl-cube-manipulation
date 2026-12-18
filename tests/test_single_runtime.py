@@ -299,10 +299,12 @@ def test_recorded_multiple_trials_join_samples_to_publishes_not_status(rig, monk
                 rig.tick(.05, visible=(i == 0))
                 t.stamps['fk'] = round(rig.clock.now * 1e9)
                 ticks[t.period]()
+                if real:
+                    assert len(t.pending) == 1
+                    t.feedback(dict(stamp_ns=next(iter(t.pending)), ok=True))
                 for _ in range(2):
                     ticks[1 / t.cfg['control']['real_publish_hz']]()
-                    if real:
-                        t.feedback(dict(stamp_ns=next(iter(t.pending)), ok=True))
+                    assert not t.pending
             t.stop('operator_stop')
 
     ns = SimpleNamespace
@@ -338,7 +340,8 @@ def test_recorded_multiple_trials_join_samples_to_publishes_not_status(rig, monk
             np.testing.assert_array_equal(sample['fk'], rig.fk)
             assert len(sample['centre']) == 3 and len(sample['ik_solution']) == 5
             commands = [r for r in run if r['event'] in ('published', 'planned') and r['step_index'] == k]
-            assert len(commands) == 2
+            assert len(commands) == 1
+            assert (sample['policy_target'] != sample['target']) == (real and k == 1)
             for sent in commands:
                 assert sent['event'] == ('published' if real else 'planned')
                 assert all(sent[key] == value for key, value in sample['target'].items())
@@ -348,6 +351,30 @@ def test_recorded_multiple_trials_join_samples_to_publishes_not_status(rig, monk
     public = [json.loads(call.args[0].data) for call in status.publish.call_args_list]
     assert any(r['event'] == 'step' for r in public)
     assert all(r['event'] not in ('policy_sample', 'ik_feedback') and 'observation' not in r for r in public)
+
+
+def test_compensated_target_rechecks_joint_step_and_falls_back(rig, monkeypatch):
+    from robot import adapter
+    t = rig.trial
+    t.start()
+    t.step()
+    initial = t.output()
+    solved = []
+
+    def overshoot(seed, xyz, pitch, roll):
+        solved.append(xyz.copy())
+        result = solve(seed, initial.frame_xyz, pitch, roll=roll)
+        if not np.array_equal(xyz, initial.frame_xyz):
+            result[0] = seed[0] + t.single.max_joint_step + .01
+        return result
+
+    monkeypatch.setattr(adapter, 'solve', overshoot)
+    command, lag = runner.single_lag_target(t.arm, initial, rig.fk, rig.q, rig.fk, np.ones(3)*.005)
+    assert len(solved) == 3 and command == initial
+    np.testing.assert_array_equal(lag, np.zeros(3))
+    monkeypatch.setattr(adapter, 'solve', lambda *args, **kwargs: rig.q[:5] + .25)
+    with pytest.raises(ValueError, match='wrist command'):
+        runner.single_lag_target(t.arm, initial, rig.fk, rig.q, None, np.zeros(3))
 
 
 def test_runtime_cannot_load_legacy_checkpoint():

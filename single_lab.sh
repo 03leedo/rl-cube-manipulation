@@ -10,7 +10,8 @@ case "$mode" in
   check)
     "$py" -c 'import sys, mujoco, numpy, torch, stable_baselines3 as sb3
 print(sys.executable, "MuJoCo", mujoco.__version__, "Torch", torch.__version__, "SB3", sb3.__version__)'
-    "$py" -m pytest -q tests/test_single*.py tests/test_lab_five.py tests/test_five*.py
+    "$py" -m pytest -q tests/test_single*.py tests/test_lab_five.py tests/test_five*.py \
+        tests/test_field_candidate.py tests/test_p5_field_report.py
     ;;
   smoke)
     out=${1:-runs/smoke_$(date +%Y%m%d_%H%M%S)}

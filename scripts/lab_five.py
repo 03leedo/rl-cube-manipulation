@@ -66,14 +66,17 @@ def plan(args):
     points = dict(placement(p) for p in args.placements)
     if len({p.lower() for p in points}) != len(args.placements) or args.repeats < 1:
         raise ValueError('서로 다른 배치 이름과 1 이상의 반복 수를 지정하세요.')
-    hashes = {p: model_path(args, p)[1] for p in POLICIES}
+    policies = getattr(args, 'policies', POLICIES)
+    if len(set(policies)) != len(policies):
+        raise ValueError('같은 정책은 한 번만 지정하세요. 반복 횟수는 --repeats로 지정합니다.')
+    hashes = {p: model_path(args, p)[1] for p in policies}
     if len(set(hashes.values())) != len(hashes):
         print('주의: 같은 파일 해시를 가진 후보가 있습니다.')
     entries = []
     for rep in range(1, args.repeats + 1):
         for j, (name, (x, y, yaw)) in enumerate(points.items()):
-            k = (rep - 1 + j) % len(POLICIES)
-            for p in POLICIES[k:] + POLICIES[:k]:
+            k = (rep - 1 + j) % len(policies)
+            for p in policies[k:] + policies[:k]:
                 entries.append(dict(trial_id=f'{name}-{p}-r{rep:02d}', policy=p, placement=name,
                                     x_mm=x, y_mm=y, yaw_deg=yaw, repeat=rep, model_sha256=hashes[p]))
     args.lab.mkdir(parents=True, exist_ok=False)
@@ -340,6 +343,8 @@ def report(args):
                                   'first_x_mm', 'first_y_mm', *LABELS, 'note'), trials)
     groups = []
     for p in POLICIES:
+        if not any(e['policy'] == p for e in entries):
+            continue
         rows = [r for r in trials if r['policy'] == p and r['mode'] == 'real']
         included = [r for r in rows if r['status'] in ('finished', 'interrupted')]
         finished = [r for r in included if r['status'] == 'finished']
@@ -365,7 +370,7 @@ def report(args):
 # Transfer only robot measurements, action evidence and explicit categorical reviews.
 # Strip free text, original machine paths, monitor dumps and arbitrary JSON fields.
 NUMERIC = ('stamp_ns', 'step_index', 'monotonic_s', 'elapsed_s', 'fk_stamp_ns', 'cube_age_s',
-           'frame_seq', 'frame_capture_stamp_sec', 'sample_monotonic_s',
+           'frame_seq', 'frame_capture_stamp_sec', 'sample_monotonic_s', 'pitch_sag_rad', 'step_fraction',
            'cube_yaw_rad', 'cube_capture_stamp_sec', 'cube_seq', 'pitch', 'roll', 'gripper_rad')
 VECTORS = {'observation': 27, 'action': 5, 'q': 6, 'fk': 3, 'centre': 3, 'desired_centre': 3,
            'cube_xy': 2, 'ik_solution': 5, 'frame_xyz': 3}
@@ -394,18 +399,20 @@ def clean_event(r, p):
         # Preserve the release, never a machine-specific prefix from the original log.
         model = r.get('model')
         suffix = model.replace('\\', '/').split('/')[-3:] if isinstance(model, str) else []
-        release = 'five_v2' if suffix == ['five_v2', p, 'policy.zip'] else 'five'
+        release = next((name for name in ('five_v2', 'field_1218')
+                        if suffix == [name, p, 'policy.zip']), 'five')
         out['model'] = f'runs/{release}/{p}/policy.zip'
     if kind == 'finished':
         reason = r.get('reason')
         out['reason'] = reason if reason in ('operator_stop', 'shutdown', 'time_limit',
             'IK feedback timeout', 'cube_stream_timeout', 'expired control command',
             'placement_observed_needs_review', 'missing or stale cube') else 'other'
-    if isinstance(r.get('target'), dict):
-        out['target'] = {k: v for k, v in r['target'].items()
-                         if (k in ('pitch', 'roll', 'gripper_rad') and number(v))
-                         or (k == 'frame_xyz' and vector(v, 3))
-                         or (k == 'opened' and isinstance(v, bool))}
+    for field in ('target', 'policy_target'):
+        if isinstance(r.get(field), dict):
+            out[field] = {k: v for k, v in r[field].items()
+                          if (k in ('pitch', 'roll', 'gripper_rad') and number(v))
+                          or (k == 'frame_xyz' and vector(v, 3))
+                          or (k == 'opened' and isinstance(v, bool))}
     return out
 
 
@@ -459,7 +466,7 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='cmd', required=True)
     for command, fn, help_text in [
-        ('plan', plan, '동일 배치로 5개 후보의 회차 계획 생성'),
+        ('plan', plan, '동일 배치로 정책별 회차 계획 생성'),
         ('next', next_command, '한 회차 명령 표시만 (기본 무구동)'),
         ('report', report, '로그를 읽어 3개 비교표 만들기'),
         ('review', review, '직접 관찰한 결과 입력'),
@@ -472,6 +479,7 @@ def main(argv=None):
         if command in ('plan', 'next'):
             p.add_argument('--models', type=Path, default=Path('runs/five'))
         if command == 'plan':
+            p.add_argument('--policies', nargs='+', choices=POLICIES, default=POLICIES)
             p.add_argument('--placements', nargs='+', default=list(DEFAULTS))
             p.add_argument('--repeats', type=int, default=1)
         if command == 'next':

@@ -1,0 +1,1336 @@
+{
+  "runs/five_v2/P5/policy.zip": {
+    "sha256": "c4944541f23e60bbffbd06566b8aa4dc7be633f44f32987a33374340c845baf0",
+    "replay": {
+      "single_real_P5_20261217_235408": {
+        "samples": 582,
+        "first_negative_grip": null,
+        "recorded_history_error_max": 2.384185791015625e-07,
+        "at_close": null,
+        "prefix_len": 582,
+        "recursive_negative_grip": 0,
+        "recursive_positive_z": 574,
+        "recursive_last": [
+          0.5713839530944824,
+          -0.22424829006195068,
+          0.7251713275909424,
+          0.06544721126556396,
+          0.9949629306793213
+        ]
+      },
+      "single_real_P5_20261217_235612": {
+        "samples": 557,
+        "first_negative_grip": 233,
+        "recorded_history_error_max": 2.980232238769531e-07,
+        "at_close": [
+          0.30956435203552246,
+          -0.13466697931289673,
+          0.374981164932251,
+          0.018910884857177734,
+          -0.561034619808197
+        ],
+        "prefix_len": 234,
+        "recursive_negative_grip": 1,
+        "recursive_positive_z": 229,
+        "recursive_last": [
+          0.30956411361694336,
+          -0.13466691970825195,
+          0.374981164932251,
+          0.018910765647888184,
+          -0.5610355734825134
+        ]
+      },
+      "single_real_P5_20261218_000000": {
+        "samples": 538,
+        "first_negative_grip": 231,
+        "recorded_history_error_max": 4.76837158203125e-07,
+        "at_close": [
+          0.3947770595550537,
+          -0.1387484073638916,
+          0.2966644763946533,
+          0.08676445484161377,
+          -0.4875401258468628
+        ],
+        "prefix_len": 232,
+        "recursive_negative_grip": 1,
+        "recursive_positive_z": 221,
+        "recursive_last": [
+          0.3947768211364746,
+          -0.13874828815460205,
+          0.2966647148132324,
+          0.08676433563232422,
+          -0.4875417947769165
+        ]
+      },
+      "single_real_P5_20261218_001507": {
+        "samples": 556,
+        "first_negative_grip": 299,
+        "recorded_history_error_max": 3.5762786865234375e-07,
+        "at_close": [
+          0.37028491497039795,
+          -0.05068737268447876,
+          0.7104108333587646,
+          0.15811443328857422,
+          -0.7827110886573792
+        ],
+        "prefix_len": 300,
+        "recursive_negative_grip": 1,
+        "recursive_positive_z": 300,
+        "recursive_last": [
+          0.3702850341796875,
+          -0.05068725347518921,
+          0.7104108333587646,
+          0.15811431407928467,
+          -0.7827093005180359
+        ]
+      }
+    },
+    "nominal": {
+      "trials": 20,
+      "grasped": 20,
+      "success": 19,
+      "results": [
+        {
+          "seed": 6200,
+          "first_close": {
+            "tick": 34,
+            "xy_mm": 1.2941736495122313,
+            "z_mm": 13.980366289615631
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 109
+        },
+        {
+          "seed": 6201,
+          "first_close": {
+            "tick": 22,
+            "xy_mm": 0.8777549955993891,
+            "z_mm": 14.015501365065575
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 95
+        },
+        {
+          "seed": 6202,
+          "first_close": {
+            "tick": 29,
+            "xy_mm": 2.4481015279889107,
+            "z_mm": 13.910673558712006
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 98
+        },
+        {
+          "seed": 6203,
+          "first_close": {
+            "tick": 21,
+            "xy_mm": 2.7792768087238073,
+            "z_mm": 13.47771193832159
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 95
+        },
+        {
+          "seed": 6204,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 1.9610789604485035,
+            "z_mm": 14.395419508218765
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 90
+        },
+        {
+          "seed": 6205,
+          "first_close": {
+            "tick": 23,
+            "xy_mm": 0.24069732171483338,
+            "z_mm": 14.610995538532734
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        },
+        {
+          "seed": 6206,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 1.5441038412973285,
+            "z_mm": 13.03339283913374
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6207,
+          "first_close": {
+            "tick": 14,
+            "xy_mm": 0.9459572029300034,
+            "z_mm": 14.857565984129906
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6208,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 0.8489970932714641,
+            "z_mm": 13.592922128736973
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6209,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 1.9501406932249665,
+            "z_mm": 15.421059913933277
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6210,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 2.0078462548553944,
+            "z_mm": 13.12294602394104
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6211,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 0.6147391395643353,
+            "z_mm": 13.52627482265234
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6212,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 0.9553242707625031,
+            "z_mm": 14.26457054913044
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 86
+        },
+        {
+          "seed": 6213,
+          "first_close": {
+            "tick": 16,
+            "xy_mm": 0.7589600281789899,
+            "z_mm": 14.739557169377804
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 91
+        },
+        {
+          "seed": 6214,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 0.43936193105764687,
+            "z_mm": 13.436196371912956
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 87
+        },
+        {
+          "seed": 6215,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 2.682579681277275,
+            "z_mm": 13.428980484604836
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        },
+        {
+          "seed": 6216,
+          "first_close": {
+            "tick": 15,
+            "xy_mm": 0.6693361210636795,
+            "z_mm": 14.905605465173721
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 89
+        },
+        {
+          "seed": 6217,
+          "first_close": {
+            "tick": 16,
+            "xy_mm": 2.1513341926038265,
+            "z_mm": 13.739416375756264
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 87
+        },
+        {
+          "seed": 6218,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 3.8027914706617594,
+            "z_mm": 13.545006513595581
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 91
+        },
+        {
+          "seed": 6219,
+          "first_close": {
+            "tick": 21,
+            "xy_mm": 0.43667599675245583,
+            "z_mm": 13.56565859168768
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        }
+      ]
+    },
+    "field_start_limited": {
+      "trials": 20,
+      "grasped": 11,
+      "success": 10,
+      "results": [
+        {
+          "seed": 6200,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6201,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6202,
+          "first_close": {
+            "tick": 46,
+            "xy_mm": 3.9162524044513702,
+            "z_mm": 13.99883534759283
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 118
+        },
+        {
+          "seed": 6203,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6204,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6205,
+          "first_close": {
+            "tick": 39,
+            "xy_mm": 0.933971896301955,
+            "z_mm": 15.298435464501381
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 112
+        },
+        {
+          "seed": 6206,
+          "first_close": {
+            "tick": 36,
+            "xy_mm": 1.301717828027904,
+            "z_mm": 14.149307273328304
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 110
+        },
+        {
+          "seed": 6207,
+          "first_close": {
+            "tick": 34,
+            "xy_mm": 3.382645780220628,
+            "z_mm": 11.410658247768879
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 74
+        },
+        {
+          "seed": 6208,
+          "first_close": {
+            "tick": 88,
+            "xy_mm": 5.2582453936338425,
+            "z_mm": 14.024347998201847
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 164
+        },
+        {
+          "seed": 6209,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 0.6052921526134014,
+            "z_mm": 14.197347685694695
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 109
+        },
+        {
+          "seed": 6210,
+          "first_close": {
+            "tick": 46,
+            "xy_mm": 4.106884356588125,
+            "z_mm": 16.535848379135132
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 119
+        },
+        {
+          "seed": 6211,
+          "first_close": {
+            "tick": 36,
+            "xy_mm": 1.371351070702076,
+            "z_mm": 13.629712164402008
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 112
+        },
+        {
+          "seed": 6212,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 1.0367955546826124,
+            "z_mm": 13.778275810182095
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 110
+        },
+        {
+          "seed": 6213,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6214,
+          "first_close": {
+            "tick": 34,
+            "xy_mm": 0.975286413449794,
+            "z_mm": 13.262438587844372
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 112
+        },
+        {
+          "seed": 6215,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6216,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6217,
+          "first_close": {
+            "tick": 33,
+            "xy_mm": 2.7911048382520676,
+            "z_mm": 12.148430570960045
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 118
+        },
+        {
+          "seed": 6218,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6219,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        }
+      ]
+    }
+  },
+  "runs/field_1218/P5/policy.zip": {
+    "sha256": "340f32356a2b9202105d3a337625fafca5b81dff52013a340fc6106cddbf1f84",
+    "replay": {
+      "single_real_P5_20261217_235408": {
+        "samples": 582,
+        "first_negative_grip": null,
+        "recorded_history_error_max": 0.7703567147254944,
+        "at_close": null,
+        "prefix_len": 582,
+        "recursive_negative_grip": 0,
+        "recursive_positive_z": 0,
+        "recursive_last": [
+          0.8770067691802979,
+          -0.43715333938598633,
+          -0.08477616310119629,
+          0.48223304748535156,
+          0.9994802474975586
+        ]
+      },
+      "single_real_P5_20261217_235612": {
+        "samples": 557,
+        "first_negative_grip": 233,
+        "recorded_history_error_max": 1.524466097354889,
+        "at_close": [
+          0.49346423149108887,
+          -0.2965325117111206,
+          0.03461337089538574,
+          -0.029626548290252686,
+          0.8762941360473633
+        ],
+        "prefix_len": 234,
+        "recursive_negative_grip": 0,
+        "recursive_positive_z": 126,
+        "recursive_last": [
+          0.7654891014099121,
+          -0.22322505712509155,
+          -0.0286940336227417,
+          0.04494333267211914,
+          0.9967861175537109
+        ]
+      },
+      "single_real_P5_20261218_000000": {
+        "samples": 538,
+        "first_negative_grip": 231,
+        "recorded_history_error_max": 1.6627509593963623,
+        "at_close": [
+          0.6721053123474121,
+          -0.2708733081817627,
+          -0.16113954782485962,
+          0.11740779876708984,
+          0.9662766456604004
+        ],
+        "prefix_len": 232,
+        "recursive_negative_grip": 0,
+        "recursive_positive_z": 10,
+        "recursive_last": [
+          0.7575712203979492,
+          -0.23116272687911987,
+          -0.25580912828445435,
+          0.19057118892669678,
+          0.9982454776763916
+        ]
+      },
+      "single_real_P5_20261218_001507": {
+        "samples": 556,
+        "first_negative_grip": 299,
+        "recorded_history_error_max": 1.6417410373687744,
+        "at_close": [
+          0.8430263996124268,
+          -0.1490919589996338,
+          0.0961233377456665,
+          0.298245906829834,
+          0.85903000831604
+        ],
+        "prefix_len": 300,
+        "recursive_negative_grip": 0,
+        "recursive_positive_z": 9,
+        "recursive_last": [
+          0.9410040378570557,
+          0.10249209403991699,
+          0.0009512901306152344,
+          0.06016671657562256,
+          0.9970958232879639
+        ]
+      }
+    },
+    "nominal": {
+      "trials": 20,
+      "grasped": 20,
+      "success": 18,
+      "results": [
+        {
+          "seed": 6200,
+          "first_close": {
+            "tick": 21,
+            "xy_mm": 0.8071433403529227,
+            "z_mm": 13.698117807507515
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6201,
+          "first_close": {
+            "tick": 23,
+            "xy_mm": 3.2410272397100925,
+            "z_mm": 12.870126403868198
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 97
+        },
+        {
+          "seed": 6202,
+          "first_close": {
+            "tick": 30,
+            "xy_mm": 3.3315876498818398,
+            "z_mm": 13.143342919647694
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 101
+        },
+        {
+          "seed": 6203,
+          "first_close": {
+            "tick": 24,
+            "xy_mm": 1.4129584887996316,
+            "z_mm": 13.269235379993916
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 98
+        },
+        {
+          "seed": 6204,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 2.1322546526789665,
+            "z_mm": 12.156857177615166
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 90
+        },
+        {
+          "seed": 6205,
+          "first_close": {
+            "tick": 23,
+            "xy_mm": 0.12940056330990046,
+            "z_mm": 14.008598402142525
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        },
+        {
+          "seed": 6206,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 2.2634670604020357,
+            "z_mm": 12.114124372601509
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6207,
+          "first_close": {
+            "tick": 14,
+            "xy_mm": 1.0943579254671931,
+            "z_mm": 14.647827483713627
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6208,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 0.7024438236840069,
+            "z_mm": 13.765880838036537
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6209,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 0.5520635168068111,
+            "z_mm": 14.237884432077408
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 89
+        },
+        {
+          "seed": 6210,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 1.658037886954844,
+            "z_mm": 12.932885438203812
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6211,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 0.5951299681328237,
+            "z_mm": 13.496631756424904
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6212,
+          "first_close": {
+            "tick": 19,
+            "xy_mm": 0.6300352979451418,
+            "z_mm": 13.88446893543005
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6213,
+          "first_close": {
+            "tick": 16,
+            "xy_mm": 1.004269695840776,
+            "z_mm": 14.416756108403206
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 91
+        },
+        {
+          "seed": 6214,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 0.5329891573637724,
+            "z_mm": 13.475139625370502
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 87
+        },
+        {
+          "seed": 6215,
+          "first_close": {
+            "tick": 20,
+            "xy_mm": 2.27626645937562,
+            "z_mm": 13.961708173155785
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        },
+        {
+          "seed": 6216,
+          "first_close": {
+            "tick": 15,
+            "xy_mm": 1.010969397611916,
+            "z_mm": 13.677634298801422
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 88
+        },
+        {
+          "seed": 6217,
+          "first_close": {
+            "tick": 16,
+            "xy_mm": 1.8377823289483786,
+            "z_mm": 14.582201838493347
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 87
+        },
+        {
+          "seed": 6218,
+          "first_close": {
+            "tick": 18,
+            "xy_mm": 3.544200211763382,
+            "z_mm": 14.18460626155138
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 91
+        },
+        {
+          "seed": 6219,
+          "first_close": {
+            "tick": 21,
+            "xy_mm": 0.34481656621210277,
+            "z_mm": 13.251661323010921
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 92
+        }
+      ]
+    },
+    "field_start_limited": {
+      "trials": 20,
+      "grasped": 12,
+      "success": 9,
+      "results": [
+        {
+          "seed": 6200,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6201,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 22
+        },
+        {
+          "seed": 6202,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6203,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 24
+        },
+        {
+          "seed": 6204,
+          "first_close": {
+            "tick": 37,
+            "xy_mm": 4.179675597697496,
+            "z_mm": 13.822933658957481
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 114
+        },
+        {
+          "seed": 6205,
+          "first_close": {
+            "tick": 38,
+            "xy_mm": 0.6222550291568041,
+            "z_mm": 13.6946402490139
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 111
+        },
+        {
+          "seed": 6206,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 2.720311051234603,
+            "z_mm": 12.809495441615582
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 109
+        },
+        {
+          "seed": 6207,
+          "first_close": {
+            "tick": 33,
+            "xy_mm": 5.284751765429974,
+            "z_mm": 9.905064478516579
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 74
+        },
+        {
+          "seed": 6208,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "cube_out_of_workspace",
+          "ticks": 233
+        },
+        {
+          "seed": 6209,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 3.5204668529331684,
+            "z_mm": 12.338747270405293
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6210,
+          "first_close": {
+            "tick": 38,
+            "xy_mm": 3.9326646365225315,
+            "z_mm": 12.778257951140404
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": false,
+          "success": false,
+          "termination_reason": "time_limit",
+          "ticks": 600
+        },
+        {
+          "seed": 6211,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 1.2938159052282572,
+            "z_mm": 12.331871315836906
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 112
+        },
+        {
+          "seed": 6212,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 1.454058801755309,
+            "z_mm": 13.941030018031597
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 110
+        },
+        {
+          "seed": 6213,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 27
+        },
+        {
+          "seed": 6214,
+          "first_close": {
+            "tick": 34,
+            "xy_mm": 1.1179193388670683,
+            "z_mm": 13.363733887672424
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 112
+        },
+        {
+          "seed": 6215,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 25
+        },
+        {
+          "seed": 6216,
+          "first_close": {
+            "tick": 35,
+            "xy_mm": 2.7722204104065895,
+            "z_mm": 12.233077548444271
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 127
+        },
+        {
+          "seed": 6217,
+          "first_close": {
+            "tick": 33,
+            "xy_mm": 2.5551740545779467,
+            "z_mm": 11.64886262267828
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 118
+        },
+        {
+          "seed": 6218,
+          "first_close": null,
+          "ever_grasped": false,
+          "lifted": false,
+          "carried": false,
+          "placed": false,
+          "success": false,
+          "termination_reason": "ik_failure",
+          "ticks": 21
+        },
+        {
+          "seed": 6219,
+          "first_close": {
+            "tick": 36,
+            "xy_mm": 2.3574628867208958,
+            "z_mm": 11.406978592276573
+          },
+          "ever_grasped": true,
+          "lifted": true,
+          "carried": true,
+          "placed": true,
+          "success": true,
+          "termination_reason": "success",
+          "ticks": 116
+        }
+      ]
+    }
+  }
+}

@@ -44,26 +44,43 @@ def fake_checkpoints(monkeypatch):
     return loads
 
 
-def test_full_grid_keeps_real_ik_rejections_and_hashes(fake_checkpoints, tmp_path, capsys):
+def test_full_grid_separates_requested_and_applied_joint_steps(fake_checkpoints, tmp_path, capsys):
     output = tmp_path / 'results' / 'checks.csv'
-    assert batch.main(['--models', str(tmp_path), '--out', str(output)]) == 1
+    assert batch.main(['--models', str(tmp_path), '--out', str(output)]) == 0
     assert fake_checkpoints == list(batch.POLICIES)
     with output.open(encoding='utf-8-sig', newline='') as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == len({(r['policy'], r['pose'], r['placement']) for r in rows}) == 80
     assert all(r['model_sha256'] == r['policy'][1] * 64 for r in rows)
     assert all(len([k for k in batch.ACTION_FIELDS if r[k]]) == 5 for r in rows)
-    rejected = [r for r in rows if not int(r['ok'])]
-    assert len(rejected) == 8
-    assert all(r['policy'] == 'P5' and r['pose'] == 'measured' for r in rejected)
-    for r in rejected:
-        assert 'exceeds maximum joint step' in r['error']
-        assert float(r['max_joint_delta_rad']) > float(r['max_joint_limit_rad'])
-    assert '72/80' in capsys.readouterr().out
+    assert all(r['ok'] == '1' and not r['error'] for r in rows)
+    assert all(float(r['max_joint_delta_rad']) <= float(r['max_joint_limit_rad']) == .22 for r in rows)
+    shortened = [r for r in rows if float(r['step_fraction']) < 1]
+    assert len(shortened) == 8
+    for r in shortened:
+        assert r['policy'] == 'P5' and r['pose'] == 'measured'
+        assert float(r['raw_max_joint_delta_rad']) == pytest.approx(.274739, abs=1e-5)
+        assert float(r['step_fraction']) == .5
+        assert float(r['max_joint_delta_rad']) == pytest.approx(.162303, abs=1e-5)
+    for r in rows:
+        if float(r['step_fraction']) == 1:
+            assert r['max_joint_delta_rad'] == r['raw_max_joint_delta_rad']
+    assert '80/80' in capsys.readouterr().out
     original = output.read_bytes()
     with pytest.raises(SystemExit):
         batch.main(['--out', str(output)])
     assert output.read_bytes() == original
+
+
+def test_pitch_correction_alone_can_reject_a_command(fake_checkpoints, tmp_path):
+    # Synthetic near-limit pose. Even a zero XYZ step exceeds 0.22 rad.
+    arm = batch.Arm(batch.read_yaml(batch.ROOT / 'config.yaml'))
+    policy = batch.SinglePolicy(arm, tmp_path / 'P5' / 'policy.zip')
+    q = arm.feedback([.15, -1.6, 1.4, .839, 1.5, .62])
+    result = batch.first_command(policy, q, batch.forward_matrix(q[:5])[:3, 3], PRESETS['D'])
+    assert not result['ok'] and 'exceeds maximum joint step' in result['error']
+    assert result['raw_max_joint_delta_rad'] == pytest.approx(.230569, abs=1e-5)
+    assert result['step_fraction'] is None and result['max_joint_delta_rad'] is None
 
 
 def test_missing_models_do_not_produce_fabricated_values(tmp_path, capsys):
@@ -73,3 +90,4 @@ def test_missing_models_do_not_produce_fabricated_values(tmp_path, capsys):
     assert len(rows) == 80 and '0/80' in captured.err
     assert all(row['ok'] == '0' and row['error'].startswith('model:') for row in rows)
     assert all(not row['max_joint_delta_rad'] and not row['model_sha256'] for row in rows)
+    assert all(not row['raw_max_joint_delta_rad'] and not row['step_fraction'] for row in rows)

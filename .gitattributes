@@ -1,0 +1,2 @@
+# Keep the lab entry point runnable in Ubuntu even with a Windows checkout.
+single_lab.sh text eol=lf

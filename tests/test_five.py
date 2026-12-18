@@ -66,14 +66,34 @@ def test_lab_pose_file_predictions_preserve_historical_rejections(tmp_path, rele
     path = tmp_path/'record.yaml'
     path.write_text(yaml.safe_dump(dict(joint_names=JOINTS,
                     ready_joint_positions_rad=list(five_first_step.POSES['measured']))))
-    result = five_first_step.check(SimpleNamespace(
-        config='config.yaml', models=release, checkpoint='policy.zip', ready_pose=path,
-        placements=['A','B','C']))
+    args = SimpleNamespace(config='config.yaml', models=release, checkpoint='policy.zip',
+                           ready_pose=path, placements=['A', 'B', 'C'])
+    field = five_first_step.check(args)
+    assert field['gripper_frame_to_grasp_center'] == [-.0296, .0019, -.0095]
+    assert field['max_joint_limit_rad'] == .22
+    assert field['passed'] == field['checked'] == 15
+    for row in field['rows']:
+        assert row['max_joint_delta_rad'] <= field['max_joint_limit_rad']
+        assert (row['step_fraction'] < 1) == (row['raw_max_joint_delta_rad'] > field['max_joint_limit_rad'])
+        np.testing.assert_allclose(row['delta_xyz_mm'], np.array(row['raw_delta_xyz_mm']) * row['step_fraction'])
+
+    # The archived decisions used the 12/16 calibration, no pitch correction
+    # and the full XYZ request. Compare those decisions before step shortening.
+    cfg = five_first_step.read_yaml(args.config)
+    cfg['real'].update(gripper_frame_to_grasp_center=[-.0384, -.0045, -.0226], single_pitch_sag_gain=0)
+    args.config = tmp_path / 'archived.yaml'
+    args.config.write_text(yaml.safe_dump(cfg))
+    result = five_first_step.check(args)
     reference = json.loads((release/'ik_measured.json').read_text(encoding='utf8'))
+    assert result['model_sha256'] == reference['model_sha256']
+    assert reference['passed'] == 9
     for row, old in zip(result['rows'], reference['rows'], strict=True):
-        assert (row['policy'], row['placement'], row['ok']) == (old['policy'], old['placement'], old['ok'])
+        assert (row['policy'], row['placement']) == (old['policy'], old['placement'])
         np.testing.assert_allclose(row['action'], old['action'], atol=1e-5)
-        assert row['ok'] == (row['max_joint_delta_rad'] <= result['max_joint_limit_rad'])
+        assert row['raw_max_joint_delta_rad'] == pytest.approx(old['max_joint_delta_rad'], abs=1e-5)
+        assert (row['raw_max_joint_delta_rad'] <= reference['max_joint_limit_rad']) == old['ok']
+        assert (row['step_fraction'] == 1) == old['ok']
+        assert row['ok'] and row['max_joint_delta_rad'] <= result['max_joint_limit_rad']
 
 
 def test_continue_from_packaged_sac(tmp_path, release):

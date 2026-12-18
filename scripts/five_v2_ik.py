@@ -33,7 +33,8 @@ for index, (dx, dy, dyaw) in enumerate(((-3, -3, 3), (-3, 3, -3), (3, -3, -3), (
 
 ACTION_FIELDS = ('action_x', 'action_y', 'action_z', 'action_roll', 'action_grip')
 FIELDS = ('policy', 'model_sha256', 'pose', 'pitch_rad', 'placement', 'x_mm', 'y_mm',
-          'yaw_deg', 'camera_age_s', 'ok', 'max_joint_delta_rad', 'max_joint_limit_rad',
+          'yaw_deg', 'camera_age_s', 'ok', 'raw_max_joint_delta_rad', 'step_fraction',
+          'max_joint_delta_rad', 'max_joint_limit_rad',
           *ACTION_FIELDS, 'gripper_rad', 'error')
 
 
@@ -62,6 +63,8 @@ def evaluate(models, config):
                                  pitch_rad=float(sum(q[1:4])), placement=label,
                                  x_mm=point[0], y_mm=point[1], yaw_deg=point[2],
                                  camera_age_s=AGE_S, ok=int(result['ok']),
+                                 raw_max_joint_delta_rad=result.get('raw_max_joint_delta_rad'),
+                                 step_fraction=result.get('step_fraction'),
                                  max_joint_delta_rad=result.get('max_joint_delta_rad'),
                                  max_joint_limit_rad=config['model']['max_joint_delta_rad'],
                                  gripper_rad=result.get('gripper_rad'), error=result.get('error', ''),
@@ -79,15 +82,19 @@ def summarize(rows, stream):
     def score(subset):
         return f"{sum(r['ok'] for r in subset)}/{len(subset)}"
 
-    print('정책   실측 자세   목표 자세   D   D 주변   최대 관절 변화(거부 포함)', file=stream)
+    def peak(group, field):
+        values = [r[field] for r in group if r[field] is not None]
+        return f'{max(values):.5f}' if values else '측정 불가'
+
+    print('정책   실측 자세   목표 자세   D   D 주변   XYZ 축소   최대 관절 변화(요청 → 적용, rad)', file=stream)
     for policy in (*POLICIES, '전체'):
         group = [r for r in rows if policy == '전체' or r['policy'] == policy]
-        values = [r['max_joint_delta_rad'] for r in group if r['max_joint_delta_rad'] is not None]
-        peak = f'{max(values):.5f} rad' if values else '측정 불가'
+        scaled = sum(r['ok'] and r['step_fraction'] < 1 for r in group)
+        peaks = f"{peak(group, 'raw_max_joint_delta_rad')} → {peak(group, 'max_joint_delta_rad')}"
         poses = [score([r for r in group if r['pose'] == pose]) for pose in ('measured', 'aligned')]
         centre = score([r for r in group if r['placement'] == 'D'])
         near = score([r for r in group if r['placement'] in ('D1', 'D2', 'D3', 'D4')])
-        print(f'{policy:<6} {poses[0]:<10} {poses[1]:<10} {centre:<5} {near:<8} {peak}', file=stream)
+        print(f'{policy:<6} {poses[0]:<10} {poses[1]:<10} {centre:<5} {near:<8} {scaled:<9} {peaks}', file=stream)
     print(f'첫 명령 통과 {score(rows)}. 실제 준비 자세와 후속 경로, 충돌, 파지 성공 여부는 검증하지 않습니다.',
           file=stream)
 

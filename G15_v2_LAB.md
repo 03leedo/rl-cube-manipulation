@@ -4,19 +4,18 @@
 
 ## 1. 두 장비에 v2 준비
 
-Jetson과 실습 PC에 아래 브랜치를 받는다. 학습된 모델이 포함되어 있어 재학습은 필요 없다. 기존 현장 보정 파일은 보존하고 오늘 장비에 맞는 파일을 사용한다. 다른 정책 실행기와 조이스틱을 종료하고 6절 중단 절차와 현장 비상정지 수단을 먼저 확인한다. 실물 구동은 아직 검증되지 않았다.
+[12/18 실물 분석과 비교 순서](P5_FIELD.md)를 먼저 읽는다. 이전 v2 사본과 기록을 보존한다. 아래 명령은 두 장비로 나눈 예시다. 12/18처럼 Jetson 한 대에서 전부 실행한다면 PC-A/B/C도 Jetson의 별도 터미널에서 연다. 실제 설치된 ROS와 정책용 가상환경 경로를 사용하고, 다른 장비에서 동시에 실행기를 켜지 않는다. 현장 보정 파일은 따로 보관한 뒤 현재 배치와 대조한다. 다른 정책 실행기와 조이스틱을 종료하고 6절 중단 절차와 현장 비상정지 수단을 먼저 확인한다. 수정본의 실물 구동은 아직 검증되지 않았다.
 
-### 1-1. 두 장비에서 각각 한 번씩
+### 1-1. 수정본 준비
 
-처음 받는 경우에만 새 폴더에 복제한다. 이미 v2 ZIP을 풀었거나 같은 브랜치를 받았다면 복제 명령을 생략하고 폴더부터 확인한다. 경로가 다르면 아래 경로도 함께 바꾼다.
+처음 받는 경우에만 각 장비의 홈에 `G15_P5_field_1218.zip`을 복사한 뒤 아래처럼 빈 경로에 푼다. 이미 이 수정본을 받은 경우 프로젝트 폴더에서 파일 확인부터 진행한다. 기존 v2 사본과 섞지 않는다.
 
 ```bash
-git clone --depth 1 --single-branch --branch feature/g15-single-policy-v2 \
-  https://github.com/03leedo/rl-cube-manipulation.git ~/g15-v2/g15
+mkdir ~/g15-field && unzip ~/G15_P5_field_1218.zip -d ~/g15-field
 ```
 
 ```bash
-cd ~/g15-v2/g15 && ls config.yaml docs/lab_v2.md runs/five_v2/P{1..5}/policy.zip
+cd ~/g15-field/g15 && ls config.yaml P5_FIELD.md runs/five_v2/P{1..5}/policy.zip runs/field_1218/P5/policy.zip
 ```
 
 Jetson에 같은 버전의 노드가 이미 실행 중이면 중복 실행하지 말고 3절에서 수신을 확인한다. 노드가 꺼져 있고 현재 소스로 빌드를 마쳤다면 2절부터 진행한다.
@@ -26,7 +25,7 @@ Jetson에 같은 버전의 노드가 이미 실행 중이면 중복 실행하지
 소스를 새로 받거나 변경한 뒤 한 번씩 실행한다. 카메라용 가상환경을 켜지 않은 새 터미널에서 시작한다.
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 command -v ros2 && command -v colcon &&
 python3 -c 'import rclpy, scservo_sdk, vassar_feetech_servo_sdk, yaml, numpy; from importlib.metadata import version; print("servo SDK", version("vassar-feetech-servo-sdk"))' &&
@@ -48,7 +47,7 @@ ros2 pkg executables week06_ee_control &&
 echo '팔 제어 패키지와 관절 설정 확인 완료'
 ```
 
-출력 경로가 `~/g15-v2/g15/ros2_ws/install` 아래이며 `arm_driver`, `fk_solver`, `ik_solver`가 모두 표시되는지 확인한다. 이어서 같은 빌드 터미널에서 비전 환경을 확인한다.
+출력 경로가 `~/g15-field/g15/ros2_ws/install` 아래이며 `arm_driver`, `fk_solver`, `ik_solver`가 모두 표시되는지 확인한다. 이어서 같은 빌드 터미널에서 비전 환경을 확인한다.
 
 ```bash
 source vision/install/setup.bash &&
@@ -56,7 +55,7 @@ source ~/week7/.venv/bin/activate &&
 python3 -c 'import cv2, rclpy, torch, torchvision, ultralytics; from cv_bridge import CvBridge; from perception.calibration import load_calibration; from week07_vision_control.vision_common import load_config, load_model; assert torch.cuda.is_available(); torchvision.ops.nms(torch.zeros((1,4),device="cuda"),torch.ones(1,device="cuda"),0.5); load_calibration("calibration.yaml"); c=load_config("vision/week07_vision_control/config/vision.yaml"); load_model("vision/week07_vision_control/models/vision_pose_best.pt",c); print("비전 설정 확인 완료", c.names)'
 ```
 
-`purple_cube`가 포함되어야 한다. 저장소의 보정 파일은 12월 12일 장비 배치용이다. 검사는 형식만 확인한다. 현장 배치가 달라졌다면 [practice.md](practice.md) 3절을 `~/g15-v2/g15` 경로에 맞춰 진행하고 J5에 실제 보정 파일을 지정한다. 설치가 필요한 경우 같은 문서의 1.4절을 참고한다. 카메라 모델을 다시 학습할 필요는 없다. 이 터미널은 닫아도 된다.
+`purple_cube`가 포함되어야 한다. 저장소의 보정 파일은 12월 12일 장비 배치용이다. 검사는 형식만 확인한다. 현장 배치가 달라졌다면 [practice.md](practice.md) 3절을 `~/g15-field/g15` 경로에 맞춰 진행하고 J5에 실제 보정 파일을 지정한다. 설치가 필요한 경우 같은 문서의 1.4절을 참고한다. 카메라 모델을 다시 학습할 필요는 없다. 이 터미널은 닫아도 된다.
 
 
 ## 2. Jetson 노드 시작
@@ -68,7 +67,7 @@ python3 -c 'import cv2, rclpy, torch, torchvision, ultralytics; from cv_bridge i
 팔을 지지한 상태에서 실행한다. [Vassar SDK의 연결 함수](https://github.com/vassar-robotics/feetech-servo-sdk/blob/main/vassar_feetech_servo_sdk/controller.py#L125-L145)는 Phase가 0이 아닌 서보에 0 설정을 시도한다. 이 절차는 기존 G15 장비처럼 6축 모두 Phase가 이미 0인 구성을 전제로 한다.
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 source ros2_ws/install/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
@@ -80,7 +79,7 @@ ros2 run week06_ee_control arm_driver
 ### J2 · 순기구학
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 source ros2_ws/install/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
@@ -90,7 +89,7 @@ ros2 run week06_ee_control fk_solver
 ### J3 · 역기구학
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 source ros2_ws/install/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
@@ -100,7 +99,7 @@ ros2 run week06_ee_control ik_solver
 ### J4 · 카메라
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 source vision/install/setup.bash &&
 source ~/week7/.venv/bin/activate &&
@@ -114,7 +113,7 @@ python3 -m week07_vision_control.top_camera_publisher --ros-args \
 ### J5 · 보라색 큐브 관측
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 source vision/install/setup.bash &&
 source ~/week7/.venv/bin/activate &&
@@ -127,7 +126,7 @@ python3 -m perception.vision --config config.yaml --calibration calibration.yaml
 ### J6 · 토크 요청용 터미널 준비
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source ~/ros2_base/install/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 topic info /safety/torque_enable
@@ -145,7 +144,7 @@ ros2 topic info /safety/torque_enable
 수업용 가상환경이 다른 위치에 있다면 해당 경로로 바꾼다. 새 실험 계획은 한 번만 만든다. PC-A는 닫지 않는다.
 
 ```bash
-cd ~/g15-v2/g15
+cd ~/g15-field/g15
 source /opt/ros/humble/setup.bash
 source ~/term_project_wen/.venv/bin/activate
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp
@@ -156,16 +155,16 @@ bash single_lab.sh check
 오류가 없으면 아래를 실행한다. 같은 폴더의 기록은 덮어쓰지 않는다. 이미 계획을 만든 경우 변수만 다시 설정하고 `plan`은 생략한다.
 
 ```bash
-LAB=records/lab_v2
-READY=records/ready_v2.yaml
+LAB=records/lab_field_v2
+READY=records/ready_field.yaml
 MODELS=runs/five_v2
-python3 scripts/lab_five.py plan "$LAB" --models "$MODELS" --placements D
+python3 scripts/lab_five.py plan "$LAB" --models "$MODELS" --policies P3 P2 P1 P4 P5 --placements D
 ```
 
 ### PC-B · 관측 확인과 시작·중지 서비스
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source /opt/ros/humble/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 timeout 10s ros2 topic echo /joint_states --once &&
@@ -178,7 +177,7 @@ timeout 10s ros2 topic echo /g15/cube_observation --once
 ### PC-C · 실행 상태 관찰
 
 ```bash
-cd ~/g15-v2/g15 &&
+cd ~/g15-field/g15 &&
 source /opt/ros/humble/setup.bash &&
 export ROS_DOMAIN_ID=15 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_fastrtps_cpp &&
 ros2 topic echo /g15/status std_msgs/msg/String
@@ -196,18 +195,18 @@ python3 -m robot.ready_pose --config config.yaml --seconds 2 --output "$READY"
 python3 scripts/five_first_step.py --models "$MODELS" --ready-pose "$READY" --placements D
 ```
 
-5개 모델의 D 배치 첫 목표 계산을 확인한다. 거부되면 준비 자세와 보정을 확인한다. 한도를 늘리거나 이전 목표 각도를 복사하지 않는다. 통과해도 전체 경로나 파지가 검증되는 것은 아니다.
+5개 모델의 D 배치 첫 목표 계산을 확인한다. 여기서 확인한 P5는 기존 v2다. 수정 P5는 [별도 계획](P5_FIELD.md)으로만 비교한다. 거부되면 준비 자세와 보정을 확인한다. 한도를 늘리거나 이전 목표 각도를 복사하지 않는다. 통과해도 전체 경로나 파지가 검증되는 것은 아니다.
 
 ## 4. 매 회차 무구동 확인 후 실물 시험
 
 ### PC-A · 모델 선택
 
 ```bash
-TRIAL=D-P1-r01
+TRIAL=D-P3-r01
 python3 scripts/lab_five.py next "$LAB" --models "$MODELS" --ready-pose "$READY" --trial "$TRIAL"
 ```
 
-위 명령은 두 줄을 **표시만** 한다. 출력에서 `--single-policy`와 `runs/five_v2/P1/policy.zip`을 확인한다. 첫 줄 `--check-start`를 복사해 실행한다. `G15 사전 점검 통과`가 나오면 두 번째 줄 `--dry-run`을 실행한다. 오류가 나면 여기서 멈춘다.
+위 명령은 두 줄을 **표시만** 한다. 출력에서 `--single-policy`와 `runs/five_v2/P3/policy.zip`을 확인한다. 첫 줄 `--check-start`를 복사해 실행한다. `G15 사전 점검 통과`가 나오면 두 번째 줄 `--dry-run`을 실행한다. 오류가 나면 여기서 멈춘다.
 
 ### PC-B · 무구동 시작과 종료
 
@@ -266,12 +265,12 @@ python3 scripts/lab_five.py review "$LAB" "$TRIAL" --pick yes --lift yes --carry
 python3 scripts/lab_five.py report "$LAB"
 ```
 
-다음에는 PC-A에서 4절의 `TRIAL` 값만 `D-P2-r01`, `D-P3-r01`, `D-P4-r01`, `D-P5-r01`로 바꿔 4~5절을 반복한다. `plan`은 다시 만들지 않는다. 실제 관측은 PC에 자동 저장되며 직접 확인한 항목만 review에 표시한다. 같은 회차의 기록 파일이 이미 있으면 다른 이름으로 새 실험을 만든다.
+다음에는 PC-A에서 4절의 `TRIAL` 값만 `D-P2-r01`, `D-P1-r01`, `D-P4-r01`, `D-P5-r01`로 바꿔 4~5절을 반복한다. `plan`은 다시 만들지 않는다. 실제 관측은 PC에 자동 저장되며 직접 확인한 항목만 review에 표시한다. 같은 회차의 기록 파일이 이미 있으면 다른 이름으로 새 실험을 만든다.
 
-실험 종료 후 PC-A에서 다음을 실행한다. `g15_lab_v2.zip`을 노트북으로 가져오고 현장에서 바꾼 `config.yaml`도 따로 보관한다. 영상과 메모는 ZIP에서 제외된다. 구간 선택은 나중에 할 수 있다.
+실험 종료 후 PC-A에서 다음을 실행한다. `g15_lab_field_v2.zip`을 노트북으로 가져오고 현장에서 바꾼 `config.yaml`도 따로 보관한다. 영상과 메모는 ZIP에서 제외된다. 구간 선택은 나중에 할 수 있다.
 
 ```bash
-python3 scripts/lab_five.py bundle "$LAB" --out g15_lab_v2.zip
+python3 scripts/lab_five.py bundle "$LAB" --out g15_lab_field_v2.zip
 ```
 
 ## 6. 중단과 토크 해제

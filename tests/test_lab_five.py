@@ -140,7 +140,22 @@ def test_mark_explicit_ranges_and_portable_bundle(session):
         go('bundle', session, '--out', 'result.zip')
 
 
-@pytest.mark.parametrize('release', ['five', 'five_v2'])
+def test_one_policy_retest_without_sibling_models(session, capsys):
+    from pathlib import Path
+    folder = Path('runs/field_1218')
+    folder.mkdir()
+    (Path('runs/five') / 'P5').rename(folder / 'P5')
+    go('plan', 'retry', '--models', folder, '--policies', 'P5', '--placements', 'D')
+    assert [r['trial_id'] for r in lab.load_plan(Path('retry'))] == ['D-P5-r01']
+    go('next', 'retry', '--models', folder, '--ready-pose', 'today.yaml')
+    text = capsys.readouterr().out
+    assert 'runs/field_1218/P5/policy.zip' in text.replace(chr(92), '/')
+    assert '--check-start' in text and '--dry-run' in text and '--real' not in text
+    with pytest.raises(SystemExit):
+        go('plan', 'again', '--models', folder, '--policies', 'P5', 'P5')
+
+
+@pytest.mark.parametrize('release', ['five', 'five_v2', 'field_1218'])
 def test_bundle_keeps_release_without_local_model_paths(session, release):
     path = log(session)
     records = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]

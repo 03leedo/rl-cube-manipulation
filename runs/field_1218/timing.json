@@ -1,0 +1,291 @@
+{
+  "files": 6,
+  "policy_runs": 4,
+  "trials": [
+    {
+      "record": "single_real_P5_20261217_234922",
+      "run_id": "9b67ed6b2d3b4f3b951e16670d4c34cf",
+      "finish_reason": "single-policy IK exceeds maximum joint step",
+      "policy_samples": 0,
+      "visible_samples": 0,
+      "policy_publishes": 0,
+      "published_steps": 0,
+      "duplicate_publishes": 0,
+      "duplicate_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "unpublished_samples": 0,
+      "step_finish_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "first_publish_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "centre_motion": {
+        "intervals": 0,
+        "zero_displacements": 0,
+        "median_mm": null
+      },
+      "first_negative_grip": null,
+      "motion_to_first_negative": null,
+      "motion_after_first_negative": null
+    },
+    {
+      "record": "single_real_P5_20261217_235408",
+      "run_id": "fa479f9b3f2349568369cefb241399b4",
+      "finish_reason": "time_limit",
+      "policy_samples": 582,
+      "visible_samples": 575,
+      "policy_publishes": 727,
+      "published_steps": 582,
+      "duplicate_publishes": 145,
+      "duplicate_intervals": {
+        "count": 144,
+        "median_ms": 200.024,
+        "p95_ms": 201.756
+      },
+      "unpublished_samples": 0,
+      "step_finish_intervals": {
+        "count": 581,
+        "median_ms": 49.99,
+        "p95_ms": 52.764
+      },
+      "first_publish_intervals": {
+        "count": 581,
+        "median_ms": 41.999,
+        "p95_ms": 76.923
+      },
+      "centre_motion": {
+        "intervals": 581,
+        "zero_displacements": 549,
+        "median_mm": 0.0
+      },
+      "first_negative_grip": null,
+      "motion_to_first_negative": null,
+      "motion_after_first_negative": null
+    },
+    {
+      "record": "single_real_P5_20261217_235612",
+      "run_id": "541160cc0c534a4b82fa37ec5f91ebd4",
+      "finish_reason": "time_limit",
+      "policy_samples": 557,
+      "visible_samples": 526,
+      "policy_publishes": 695,
+      "published_steps": 556,
+      "duplicate_publishes": 139,
+      "duplicate_intervals": {
+        "count": 138,
+        "median_ms": 200.026,
+        "p95_ms": 200.972
+      },
+      "unpublished_samples": 1,
+      "step_finish_intervals": {
+        "count": 556,
+        "median_ms": 49.95,
+        "p95_ms": 52.569
+      },
+      "first_publish_intervals": {
+        "count": 555,
+        "median_ms": 43.062,
+        "p95_ms": 74.792
+      },
+      "centre_motion": {
+        "intervals": 556,
+        "zero_displacements": 44,
+        "median_mm": 0.6919
+      },
+      "first_negative_grip": {
+        "step_index": 233,
+        "elapsed_s": 13.834,
+        "from_first_sample_s": 11.649,
+        "centre_mm": [
+          253.539,
+          1.681,
+          37.62
+        ],
+        "cube_xy_mm": [
+          264.975,
+          -1.31
+        ],
+        "cube_visible": true,
+        "xy_gap_mm": 11.821,
+        "action_z": 0.37498,
+        "grip_action": -0.56103,
+        "measured_gripper_rad": 0.59365,
+        "commanded_gripper_rad": 0.29438
+      },
+      "motion_to_first_negative": {
+        "intervals": 233,
+        "zero_displacements": 44,
+        "median_mm": 0.4193
+      },
+      "motion_after_first_negative": {
+        "intervals": 323,
+        "zero_displacements": 0,
+        "median_mm": 0.8547
+      }
+    },
+    {
+      "record": "single_real_P5_20261218_000000",
+      "run_id": "29d5340759e24d30bf592e95be765a0f",
+      "finish_reason": "time_limit",
+      "policy_samples": 538,
+      "visible_samples": 532,
+      "policy_publishes": 672,
+      "published_steps": 538,
+      "duplicate_publishes": 134,
+      "duplicate_intervals": {
+        "count": 133,
+        "median_ms": 199.989,
+        "p95_ms": 201.177
+      },
+      "unpublished_samples": 0,
+      "step_finish_intervals": {
+        "count": 537,
+        "median_ms": 50.065,
+        "p95_ms": 53.25
+      },
+      "first_publish_intervals": {
+        "count": 537,
+        "median_ms": 42.538,
+        "p95_ms": 74.906
+      },
+      "centre_motion": {
+        "intervals": 537,
+        "zero_displacements": 24,
+        "median_mm": 0.7086
+      },
+      "first_negative_grip": {
+        "step_index": 231,
+        "elapsed_s": 14.662,
+        "from_first_sample_s": 11.549,
+        "centre_mm": [
+          270.48,
+          -0.042,
+          34.209
+        ],
+        "cube_xy_mm": [
+          283.429,
+          -3.427
+        ],
+        "cube_visible": true,
+        "xy_gap_mm": 13.384,
+        "action_z": 0.29666,
+        "grip_action": -0.48754,
+        "measured_gripper_rad": 0.62126,
+        "commanded_gripper_rad": 0.31018
+      },
+      "motion_to_first_negative": {
+        "intervals": 231,
+        "zero_displacements": 22,
+        "median_mm": 0.6503
+      },
+      "motion_after_first_negative": {
+        "intervals": 306,
+        "zero_displacements": 2,
+        "median_mm": 0.7362
+      }
+    },
+    {
+      "record": "single_real_P5_20261218_001202",
+      "run_id": null,
+      "finish_reason": null,
+      "policy_samples": 0,
+      "visible_samples": 0,
+      "policy_publishes": 0,
+      "published_steps": 0,
+      "duplicate_publishes": 0,
+      "duplicate_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "unpublished_samples": 0,
+      "step_finish_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "first_publish_intervals": {
+        "count": 0,
+        "median_ms": null,
+        "p95_ms": null
+      },
+      "centre_motion": {
+        "intervals": 0,
+        "zero_displacements": 0,
+        "median_mm": null
+      },
+      "first_negative_grip": null,
+      "motion_to_first_negative": null,
+      "motion_after_first_negative": null
+    },
+    {
+      "record": "single_real_P5_20261218_001507",
+      "run_id": "f5a3eb54f47f45bfb7e0131b02e11076",
+      "finish_reason": "time_limit",
+      "policy_samples": 556,
+      "visible_samples": 556,
+      "policy_publishes": 695,
+      "published_steps": 556,
+      "duplicate_publishes": 139,
+      "duplicate_intervals": {
+        "count": 138,
+        "median_ms": 200.0,
+        "p95_ms": 200.976
+      },
+      "unpublished_samples": 0,
+      "step_finish_intervals": {
+        "count": 555,
+        "median_ms": 49.951,
+        "p95_ms": 52.756
+      },
+      "first_publish_intervals": {
+        "count": 555,
+        "median_ms": 44.896,
+        "p95_ms": 74.698
+      },
+      "centre_motion": {
+        "intervals": 555,
+        "zero_displacements": 139,
+        "median_mm": 0.3762
+      },
+      "first_negative_grip": {
+        "step_index": 299,
+        "elapsed_s": 17.16,
+        "from_first_sample_s": 14.952,
+        "centre_mm": [
+          273.122,
+          -7.284,
+          41.138
+        ],
+        "cube_xy_mm": [
+          296.469,
+          -13.884
+        ],
+        "cube_visible": true,
+        "xy_gap_mm": 24.262,
+        "action_z": 0.71041,
+        "grip_action": -0.78271,
+        "measured_gripper_rad": 0.56757,
+        "commanded_gripper_rad": 0.24672
+      },
+      "motion_to_first_negative": {
+        "intervals": 299,
+        "zero_displacements": 67,
+        "median_mm": 0.4594
+      },
+      "motion_after_first_negative": {
+        "intervals": 256,
+        "zero_displacements": 72,
+        "median_mm": 0.3114
+      }
+    }
+  ]
+}

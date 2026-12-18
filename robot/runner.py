@@ -14,6 +14,37 @@ from robot.control import Phase
 from robot import ready
 
 
+def single_lag_target(arm, target, fk, q, previous_fk, previous_lag):
+    """Recheck the compensated wrist command in joint space before publication.
+
+    A second IK solve is necessary because the controller receives a wrist target,
+    not the policy's off-axis grasp centre. Never accumulate a discarded correction.
+    """
+    from robot.adapter import check_workspace, forward_matrix, solve
+    gain = float(arm.real.get('xy_lag_gain') or 0.)
+    lag = np.zeros(3)
+    if gain > 0:
+        limit = positive(arm.real['xy_lag_limit_m'], 'xy_lag_limit_m')
+        stall = positive(arm.real.get('xy_lag_stall_m', .0005), 'xy_lag_stall_m')
+        if previous_fk is not None and np.linalg.norm(np.subtract(fk, previous_fk)) < stall:
+            lag = np.clip(previous_lag + gain * np.subtract(target.frame_xyz, fk), -limit, limit)
+        else:
+            lag = previous_lag * float(arm.real.get('xy_lag_decay', .8))
+    max_step = positive(arm.cfg['model']['max_joint_delta_rad'], 'max_joint_delta_rad')
+    for scale in ((1., .5, 0.) if lag.any() else (0.,)):
+        xyz = np.asarray(target.frame_xyz) + lag * scale
+        try:
+            check_workspace(xyz, target.pitch, arm.hardware['pose_range_limit'])
+            joints = solve(q[:5], xyz, target.pitch, roll=target.roll)
+        except ValueError:
+            continue
+        frame = forward_matrix(joints)
+        if (np.max(np.abs(joints - q[:5])) <= max_step
+                and (frame[:3, 3] + frame[:3, :3] @ arm.offset)[2] >= arm.surface):
+            return replace(target, frame_xyz=tuple(xyz)), lag * scale
+    raise ValueError('single-policy wrist command outside IK, joint or surface limits')
+
+
 class Trial:
     def __init__(self, args, config, report, ros_now_s=None):
         self.args = args
@@ -540,12 +571,16 @@ class Trial:
             self.check(now)
             if not target.opened:
                 self.single.interrupt_placement()
-            # Same real-only stall compensation as the phase policy (12/16): the policy
-            # observes the true FK, only the published wrist target carries the offset.
-            self.target = self.compensate_lag(target, fk, q)
+            self.target = target
+            if self.args.real:
+                self.target, self.xy_lag = single_lag_target(
+                    self.arm, target, fk, q, self.lag_fk, self.xy_lag)
+                self.lag_fk = np.asarray(fk).copy()
             self.generated = self.last_update = now
             fields['elapsed_s'] = now - self.started
             if sample is not None:
+                sample['policy_target'] = sample['target']
+                sample['target'] = asdict(self.target)
                 self.step_index = 0 if self.step_index is None else self.step_index + 1
                 fields.update(run_id=self.run_id, step_index=self.step_index)
                 self.report('policy_sample', real=self.args.real, **self.single.metadata, **sample, **fields)
@@ -815,10 +850,22 @@ def run(args):
                     trial.stop(str(exc))
             return invoke
 
+        def step_and_publish():
+            # In single-policy mode each fresh inference owns its publication.
+            # A ready -> policy handoff has no inference on that tick.
+            policy_tick = trial.single is not None and not trial.preparing and trial.started is not None
+            trial.step()
+            if policy_tick and trial.started is not None:
+                publish()
+
+        def periodic_publish():
+            if trial.single is None or trial.preparing:
+                publish()
+
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         hz = positive(config['control']['real_publish_hz'], 'real_publish_hz')
-        node.create_timer(trial.period, guarded(trial.step), clock=steady)
-        node.create_timer(1 / hz, guarded(publish), clock=steady)
+        node.create_timer(trial.period, guarded(step_and_publish), clock=steady)
+        node.create_timer(1 / hz, guarded(periodic_publish), clock=steady)
         node.create_timer(1.0, monitor, clock=steady)
         node.create_timer(.02, guarded(trial.watchdog), clock=steady)
         rclpy.spin(node)

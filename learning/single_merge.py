@@ -19,9 +19,11 @@ import torch
 
 from learning import single
 from learning.env import load_config, save_resolved
-from robot.adapter import forward_matrix
+from robot.adapter import Arm, Target, forward_matrix
+from robot.runner import single_lag_target
 from robot.single import (ACTION_SIZE, OBS_SIZE, SingleObserver, SingleSpec, decode_action,
                           validate_manifest)
+from robot.single_runtime import solve_single_step
 
 
 POLICIES = ("P1", "P2", "P3", "P4", "P5")
@@ -133,7 +135,61 @@ def _stamp(event, key):
     return value
 
 
-def _read_sample(event, observer, previous, trial, config):
+def _check_target(record, expected):
+    _require(isinstance(record, dict)
+             and record.get("opened") is expected.opened
+             and np.allclose(_vector(record, "frame_xyz", 3), expected.frame_xyz, atol=1e-7, rtol=0)
+             and all(math.isclose(_scalar(record, field), getattr(expected, field), abs_tol=1e-7)
+                     for field in ("pitch", "roll", "gripper_rad")),
+             "target differs from action or calibration")
+
+
+class _TargetReplay:
+    """Reconstruct both targets from measurements, including ticks outside the selected span."""
+
+    def __init__(self, config):
+        self.arm = Arm(config)
+        self.arm.configure_calibration()
+        self.sag = 0.
+        self.previous_fk = None
+        self.lag = np.zeros(3)
+        self.schema = None
+
+    def check(self, event, q, fk, centre, command):
+        arm = self.arm
+        # Older recordings had only an uncompensated target. Treat that as
+        # the actual command, so differing publications still fail the join.
+        fields = ("step_fraction", "pitch_sag_rad", "policy_target")
+        schema = tuple(k for k in fields if k in event)
+        if self.schema is None:
+            self.schema = schema
+        _require(self.schema == schema and schema == fields[:len(schema)],
+                 "inconsistent compensation records")
+        if "pitch_sag_rad" in event:
+            gain = float(arm.real.get("single_pitch_sag_gain") or 0)
+            limit = float(arm.real.get("single_pitch_sag_max_rad") or 0)
+            if gain > 0:
+                self.sag = float(np.clip(self.sag + gain * (sum(q[1:4]) - arm.pitch), -limit, limit))
+            _require(math.isclose(_scalar(event, "pitch_sag_rad"), self.sag, abs_tol=1e-7),
+                     "pitch compensation mismatch")
+        pitch = arm.pitch - self.sag
+        solution, fraction = solve_single_step(arm, q, centre, command, pitch, command.roll,
+                                               arm.cfg["model"]["max_joint_delta_rad"])
+        recorded = _scalar(event, "step_fraction") if "step_fraction" in event else 1.
+        _require(recorded == fraction and
+                 np.allclose(solution, _vector(event, "ik_solution", 5), atol=1e-7, rtol=0),
+                 "IK solution or step fraction mismatch")
+        grip = command.gripper_angle(arm.grip_angle(False), arm.grip_angle(True))
+        target = Target(tuple(forward_matrix(solution)[:3, 3]), pitch, command.roll,
+                        bool(grip >= arm.open_min), grip)
+        if "policy_target" in event:
+            _check_target(event["policy_target"], target)
+            target, self.lag = single_lag_target(arm, target, fk, q, self.previous_fk, self.lag)
+            self.previous_fk = fk
+        _check_target(event.get("target"), target)
+
+
+def _read_sample(event, observer, previous, trial, replay):
     """Recreate the history from reset for validation, including unselected ticks."""
     _require(event.get("real") is True and event.get("model_sha256") == trial.sha,
              "non-real or mismatched sample")
@@ -141,28 +197,17 @@ def _read_sample(event, observer, previous, trial, config):
     action = _vector(event, "action", ACTION_SIZE)
     _require(np.max(np.abs(obs)) <= 1 and np.max(np.abs(action)) <= 1, "out-of-range sample")
     q, centre = _vector(event, "q", 6), _vector(event, "centre", 3)
-    offset = np.asarray(config["real"]["gripper_frame_to_grasp_center"])
-    measured = _vector(event, "fk", 3) + forward_matrix(q[:5])[:3, :3] @ offset
+    fk = _vector(event, "fk", 3)
+    measured = fk + forward_matrix(q[:5])[:3, :3] @ replay.arm.offset
     _require(np.allclose(measured, centre, atol=1e-7, rtol=0), "grasp-centre calibration mismatch")
     _require(type(event.get("cube_visible")) is bool, "invalid cube visibility")
     expected = observer.observe(q, centre, _vector(event, "cube_xy", 2), _scalar(event, "cube_yaw_rad"),
                                 event["cube_visible"], _scalar(event, "cube_age_s"), previous)
     _require(np.allclose(obs, expected, atol=2e-6, rtol=0), "observation history mismatch")
     command = decode_action(action, centre, q[4], observer.spec)
-    target = event.get("target")
-    _require(isinstance(target, dict) and type(target.get("opened")) is bool, "invalid target")
-    solution = _vector(event, "ik_solution", 5)
-    wrist = forward_matrix(solution)[:3, 3]
-    grip = command.gripper_angle(observer.spec.closed_rad, observer.spec.open_rad)
-    real = config["real"]
-    open_min = observer.spec.open_rad - real.get("gripper_open_tolerance_rad", real["joint_tolerance_rad"])
-    _require(np.allclose(command.xyz, _vector(event, "desired_centre", 3), atol=1e-7, rtol=0)
-             and np.allclose(wrist, _vector(target, "frame_xyz", 3), atol=1e-7, rtol=0)
-             and target["opened"] == (grip >= open_min)
-             and math.isclose(_scalar(target, "roll"), command.roll, abs_tol=1e-7)
-             and math.isclose(_scalar(target, "gripper_rad"), grip, abs_tol=1e-7)
-             and math.isclose(_scalar(target, "pitch"), real["tool_pitch_rad"], abs_tol=1e-7),
+    _require(np.allclose(command.xyz, _vector(event, "desired_centre", 3), atol=1e-7, rtol=0),
              "target differs from action or calibration")
+    replay.check(event, q, fk, centre, command)
     return obs, action
 
 
@@ -173,6 +218,7 @@ def _validated_run(trial, config):
     the Jetson clock and can demonstrate that a new measurement has arrived.
     """
     observer = SingleObserver(SingleSpec.from_config(config, real=True))
+    replay = _TargetReplay(config)
     samples, steps, sent, replies = {}, {}, {}, {}
     previous = None
     for order, event in enumerate(_run_events(trial)):
@@ -191,7 +237,7 @@ def _validated_run(trial, config):
         if kind == "policy_sample":
             _require(idx == len(samples), "missing or duplicate policy_sample")
             _require(idx == 0 or samples[idx-1][4] <= fk, "out-of-order FK stamp")
-            obs, previous = _read_sample(event, observer, previous, trial, config)
+            obs, previous = _read_sample(event, observer, previous, trial, replay)
             samples[idx] = (obs, previous, event["target"], order, fk)
         elif kind == "step":
             _require(idx in samples and idx not in steps and
