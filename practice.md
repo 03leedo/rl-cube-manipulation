@@ -280,7 +280,7 @@ python3 -m robot.control --mode manual --config config.yaml --dry-run \
 | 무엇을 측정하나 | 설정 키 | 판정에 쓰이는 방식 |
 |---|---|---|
 | 빈 그리퍼 준비 자세와 편차 | `real.ready_joint_positions_rad`, `real.ready_tolerance_rad`, `real.joint_tolerance_rad` | 앞 5개는 팔 관절이다. 현재 준비 자세 허용 오차는 0.08 rad, 경유점 도착 기준은 0.10 rad다. 여섯째 값은 기록용이다. |
-| 그리퍼 개폐 각도와 큐브를 물었을 때의 각도 범위 | `real.gripper_open_rad`, `real.gripper_open_tolerance_rad`, `real.gripper_closed_rad`, `real.grasp_gripper_range_rad` | 현재는 0.58 rad 이상을 열림으로 본다. 이미 열린 경우에는 개방각을 유지하고 파지 각도 범위에서는 자동 개방을 거부한다. |
+| 그리퍼 개폐 각도와 큐브를 물었을 때의 각도 범위 | `real.gripper_open_rad`, `real.gripper_open_tolerance_rad`, `real.gripper_closed_rad`, `real.grasp_gripper_range_rad` | 기본 준비 이동 전에 0.58 rad 미만이면 파지 각도에서도 0.63 rad까지 연다. 0.58 rad 이상이면 그 각도를 유지한다. 정책 실행 중에는 기존 파지 범위를 사용한다. |
 | 손목 프레임 원점에서 실제 파지 중심까지의 XYZ, 잡는 방향의 로컬 축, 사용할 고정 pitch | `real.gripper_frame_to_grasp_center`, `real.wrist_yaw_mapping`, `real.tool_pitch_rad` | IK가 파지 중심의 목표를 손목 프레임의 목표로 바꾼다. |
 | 작업면의 실제 Z, 작업면·상승 상태의 큐브 윗면 면적과 높이 차이 | `real.surface_z_m`, `real.top_face_height_calibration`의 `table_area_px2`, `raised_area_px2`, `raise_m` | 같은 카메라에서 수평인 윗면을 측정한다. 상승 면적이 작업면 면적보다 커야 현재 환산식을 쓸 수 있다. |
 | 촬영부터 PC 사용까지 지연, 수동 이동·손목 회전 허용량 | `real.observation_timeout_s`, `real.manual_step_limit_m`, `real.manual_roll_limit_rad` | 전자는 관측 만료, 나머지 둘은 수동 명령 한 번의 크기를 제한한다. |

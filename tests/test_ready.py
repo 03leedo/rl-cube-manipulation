@@ -103,7 +103,7 @@ class ReadyTest(unittest.TestCase):
 
     def test_auto_open_before_arm_motion(self):
         self.args.open_empty_gripper = True
-        self.start[5] = .472466
+        self.start[5] = .31
         self.sample(self.start)
         t = self.t
         t.start()
@@ -127,7 +127,7 @@ class ReadyTest(unittest.TestCase):
 
     def test_auto_open_stalled(self):
         self.args.open_empty_gripper = True
-        self.start[5] = .2
+        self.start[5] = .31
         self.sample(self.start)
         t = self.t
         t.start()
@@ -175,13 +175,22 @@ class ReadyTest(unittest.TestCase):
 
     def test_auto_open_guards(self):
         self.args.open_empty_gripper = True
-        for axis, angle in [(5, .31), (1, -1.87)]:
+        for axis, angle in [(5, -.18), (1, -1.87)]:
             q = self.start.copy()
             q[axis] = angle
             self.sample(q)
             with self.assertRaises(ValueError):
                 self.t.start()
             self.assertIsNone(self.t.output())
+
+    def test_auto_open_rejects_invalid_grasp_range(self):
+        self.args.open_empty_gripper = True
+        self.cfg['real']['grasp_gripper_range_rad'] = [.36, .23]
+        self.start[5] = .31
+        self.sample(self.start)
+        with self.assertRaisesRegex(ValueError, 'invalid grasp_gripper_range_rad'):
+            self.t.start()
+        self.assertIsNone(self.t.output())
 
     def test_partial_open_rejected(self):
         self.start[5] = .495476

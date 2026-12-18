@@ -38,8 +38,9 @@ def plan(arm, start, fk, period, *, open_empty_gripper=False):
     opening = []
     if open_empty_gripper and start[5] < arm.open_threshold():
         low, high = vector(arm.real.get('grasp_gripper_range_rad'), 2, 'grasp_gripper_range_rad')
-        if low >= high or low <= start[5] <= high:
-            raise ValueError('ready: cannot confirm empty gripper from grasp range')
+        if low >= high:
+            raise ValueError('ready: invalid grasp_gripper_range_rad')
+        # At startup even a jaw in the grasp band opens. The operator checks for a load.
         angle = arm.grip_angle(True)
         increment = min(tol, .1 * period * positive(arm.hardware['max_vel_rad_s']['gripper'], 'gripper'))
         count = math.ceil((angle - start[5]) / increment)

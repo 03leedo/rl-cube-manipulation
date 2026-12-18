@@ -76,6 +76,7 @@ def check_start(node, trial, ros):
     # Strict: the first target must be reachable, not a held or shortened fallback.
     first = trial.arm.target(command, goal, strict=True)
     return dict(model=str(trial.args.model), ready_points=len(path), gripper_rad=float(q[5]),
+                ready_gripper_rad=float(goal[5]),
                 cube_xy_m=[cube['x_m'], cube['y_m']], max_cube_rx_ms=round(max_rx * 1000, 1),
                 max_cube_age_ms=round(max_age * 1000, 1), first_wrist_xyz_m=first.frame_xyz,
                 policy_phases=[p.name for p in controller.config.policy_phases])

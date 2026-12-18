@@ -4,7 +4,7 @@
 
 ## G15 실물 실행 · grasp_place_sac
 
-**[Jetson·PC 터미널별 실행 안내서](docs/g15_quickstart_grasp_place.md)** 한 곳에서 `codex/arm-rl-retrain`의 빌드, 사전 점검, 회차 시작과 중단, 토크 해제를 확인한다. 준비 이동 전에 빈 집게를 자동으로 열므로 시작 요청 전에 집게가 비었는지 직접 확인한다.
+**[Jetson·PC 터미널별 실행 안내서](docs/g15_quickstart_grasp_place.md)** 한 곳에서 `codex/arm-rl-retrain`의 빌드, 사전 점검, 회차 시작과 중단, 토크 해제를 확인한다. 기본 실행은 파지 각도에서도 집게를 먼저 열므로 시작 요청 전에 집게가 비었는지 직접 확인한다.
 
 [실물용 모델](policies/grasp_place_sac/policy_final.zip)은 접근·하강 정렬·운반·내려놓기의 XY를 결정한다. 하강 보정은 축별 ±2 mm, 내려놓기 보정은 축별 ±4 mm다. [학습과 평가 기록](records/grasp_place_sac/README.md)에 실험 조건과 결과를 정리했다.
 

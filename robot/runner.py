@@ -671,6 +671,8 @@ def run(args):
             from robot.preflight import check_start
             result = check_start(node, trial, rclpy)
             report('preflight', **result)
+            if result['ready_gripper_rad'] > result['gripper_rad']:
+                print('주의: 시작 시 집게가 열립니다. 물체가 떨어질 수 있으니 집게가 비었는지 확인하세요.')
             print('G15 사전 점검 통과', json.dumps(result, ensure_ascii=False))
             return
         if args.real and log and (args.mode == 'ready' or trial.prepare_first):
@@ -680,6 +682,8 @@ def run(args):
                            stamp_ns=msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
             node.create_subscription(JointState, '/joint_targets', record_ik_target, depth)
         if args.real:
+            if getattr(args, 'open_empty_gripper', False):
+                print('자동 개방 켜짐: 파지 각도에서도 집게가 열립니다. 시작 요청 전에 집게가 비었는지 확인하세요.', flush=True)
             pose_pub = node.create_publisher(PoseStamped, topics['target_pose_topic'], 10)
             roll_pub = node.create_publisher(Float32, topics['wrist_roll_topic'], 10)
             grip_pub = node.create_publisher(Bool, topics['gripper_open_topic'], 10)

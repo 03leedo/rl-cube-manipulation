@@ -501,7 +501,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=['manual', 'policy', 'ready'], required=True)
     parser.add_argument('--open-empty-gripper', action=argparse.BooleanOptionalAction,
-                        help='준비 이동 전 빈 집게 자동 개방 (기본 켜짐). 시작 전에 빈 상태를 확인하세요. '
+                        help='준비 이동 전에 파지 각도에서도 집게를 엽니다 (기본 켜짐). 시작 전에 빈 상태를 확인하세요. '
                              '--no-open-empty-gripper는 이미 열린 집게만 허용')
     parser.add_argument('--prepare-first', action='store_true',
                         help='정책 시작 요청 시 준비 자세로 먼저 이동하고 실측 도착 후 정책 실행')

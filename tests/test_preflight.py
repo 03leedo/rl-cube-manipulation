@@ -19,7 +19,7 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, 
     now = [0.]
     q = (np.array([2059, 997, 3092, 2493, 2954, 2451]) - 2048) * np.pi / 2048
     if start_option is None:
-        q[5] = .20  # Empty closed jaw. Preview the opening without publishing a command.
+        q[5] = .31  # Preview opening from the grasp band without publishing a command.
     if start_option == '--start-here':
         # 12/18 --start-here: 손으로 정책 자세(기울기 0.56, 접근 높이)에 맞춰 둔 팔
         arm = Arm(runner.read_yaml(ROOT / 'config.yaml'))
@@ -79,11 +79,14 @@ def test_preflight_reads_only_and_solves_first_policy_goal(monkeypatch, capsys, 
     monkeypatch.setattr(sys, 'argv', ['robot.control', '--mode', 'policy', '--check-start', *options,
                                      '--model', 'policies/grasp_place_sac/policy_final.zip'])
     control.main()
-    assert '점검 통과' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert '점검 통과' in output
+    assert ('시작 시 집게가 열립니다' in output) == (start_option is None)
     if start_option is None:
         goal, result = published
         assert goal['event'] == 'from_current_goal'
-        assert result['event'] == 'preflight' and result['gripper_rad'] == .20
+        assert result['event'] == 'preflight' and result['gripper_rad'] == .31
+        assert result['ready_gripper_rad'] == .63
         assert result['ready_points'] > 1 and 'LOWER_RELEASE' in result['policy_phases']
         return
     if start_option == '--start-here':
@@ -164,11 +167,16 @@ def test_auto_open_only_for_ready_paths(options, expected):
 
 @pytest.mark.parametrize('angle,extra,error', [
     (.20, [], None),
+    (.472466, [], None),
     (.20, ['--no-open-empty-gripper'], 'empty open gripper required'),
-    (.23, [], 'cannot confirm empty gripper'),
-    (.31, [], 'cannot confirm empty gripper'),
-    (.36, [], 'cannot confirm empty gripper'),
+    (.23, [], None),
+    (.31, [], None),
+    (.31, ['--no-open-empty-gripper'], 'empty open gripper required'),
+    (.36, [], None),
+    (.579, [], None),
+    (.58, [], None),
     (.62, [], None),
+    (.70, [], None),
 ])
 def test_policy_start_with_measured_gripper(angle, extra, error):
     model = 'policies/grasp_place_sac/policy_final.zip'
@@ -197,6 +205,7 @@ def test_policy_start_with_measured_gripper(angle, extra, error):
         opening = trial.path[:trial.opening_end + 1]
         assert opening[0][1].gripper_rad == angle
         assert opening[-1][1].gripper_rad == trial.arm.grip_angle(True)
+        assert np.all(np.diff([point[5] for point, _ in opening]) > 0)
         for point, target in opening:
             np.testing.assert_array_equal(point[:5], q[:5])
             assert target.gripper_rad == point[5]
