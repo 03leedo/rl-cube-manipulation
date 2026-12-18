@@ -48,6 +48,8 @@ def collect(job):
                     action = learner.predict(obs, deterministic=not noisy)[0].astype(np.float64)
                 elif noisy:
                     action[:3] = np.clip(action[:3] + rng.normal(0, noise_std, 3), -1, 1)
+                    if len(action) == 5:
+                        action[4] = np.clip(action[4] + rng.normal(0, noise_std), -1, 1)
                 next_obs, reward, done, truncated, info = env.step(action)
                 for key, value in zip(rows, (obs, label, action, reward, next_obs, done)):
                     rows[key].append(value)
@@ -139,8 +141,8 @@ def main():
     parser.add_argument("--dagger-rounds", type=int, default=3)
     parser.add_argument("--dagger-episodes", type=int, default=200)
     parser.add_argument("--bc-weight", type=float, default=2.0)
-    parser.add_argument("--gripper", choices=("rule", "policy"), default="rule",
-                        help="rule: SAC는 XYZ만(강의 구성), policy: 집게 개폐 시점까지 SAC")
+    parser.add_argument("--gripper", choices=("rule", "policy", "policy_yaw", "policy_all"), default="rule",
+                        help="rule: SAC는 XYZ만(강의 구성), policy: 집게 개폐 시점까지 SAC, policy_yaw: 손목 회전까지 SAC, policy_all: 후퇴와 유지도 정책 제어")
     parser.add_argument("--seed", type=int, default=31)
     args = parser.parse_args()
     cfg = full_config(gripper=args.gripper)

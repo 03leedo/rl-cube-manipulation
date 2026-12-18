@@ -15,8 +15,9 @@ import numpy as np
 
 from learning.env import PickPlaceEnv, action_change, load_config, resolve_path
 from robot.control import Phase
-from robot.full_control import (FULL_ACTION_SIZE, FULL_OBSERVATION_SIZE, FULL_OBSERVATION_VERSION,
+from robot.full_control import (ALL_PHASES_SIZE, ALL_PHASES_VERSION, FULL_ACTION_SIZE, FULL_OBSERVATION_SIZE, FULL_OBSERVATION_VERSION,
                                 XYZ_ACTION_SIZE, XYZ_OBSERVATION_SIZE, XYZ_OBSERVATION_VERSION,
+                                YAW_ACTION_SIZE, YAW_OBSERVATION_SIZE, YAW_OBSERVATION_VERSION,
                                 FullController, build_full_observation)
 
 ENV_VERSION = "g15_full_xyzg_env_v1"
@@ -26,27 +27,35 @@ SOURCE_CONFIG = "policies/descend_xy_sac/config_resolved.yaml"
 def full_config(source: dict | None = None, gripper: str = "policy") -> dict:
     """12/16 실물 정책과 같은 장면·높이·허용값에 full 모드 행동·관측을 붙인다.
 
+    gripper="policy_yaw"이면 행동 5개: 집게와 손목 회전까지 SAC가 정한다.
     gripper="rule"이면 행동 3개(XYZ)만 SAC, 집게 개폐는 규칙(강의 Week 11~12 구성).
     """
-    if gripper not in ("policy", "rule"):
-        raise ValueError("gripper must be policy or rule")
-    rule = gripper == "rule"
+    sizes = {"policy_all": (YAW_ACTION_SIZE, ALL_PHASES_VERSION, ALL_PHASES_SIZE),
+             "rule": (XYZ_ACTION_SIZE, XYZ_OBSERVATION_VERSION, XYZ_OBSERVATION_SIZE),
+             "policy": (FULL_ACTION_SIZE, FULL_OBSERVATION_VERSION, FULL_OBSERVATION_SIZE),
+             "policy_yaw": (YAW_ACTION_SIZE, YAW_OBSERVATION_VERSION, YAW_OBSERVATION_SIZE)}
+    if gripper not in sizes:
+        raise ValueError("gripper must be rule, policy, policy_yaw or policy_all")
+    action_size, obs_version, obs_size = sizes[gripper]
     source = load_config(resolve_path(SOURCE_CONFIG)) if source is None else source
     cfg = {k: copy.deepcopy(source[k]) for k in ("task", "model", "control")}
     control = cfg["control"]
     for key in ("policy_phases", "descend_residual_scale_m", "place_residual_scale_m"):
         control.pop(key, None)
-    control.update(policy_mode="full", action_size=XYZ_ACTION_SIZE if rule else FULL_ACTION_SIZE,
+    control.update(policy_mode="full", action_size=action_size,
                    full={"action_scale_m": 0.008,
                          "min_height_m": control["grasp_height_m"] - control["z_tolerance_m"],
                          "max_height_m": control["transport_height_m"] + 0.04})
-    cfg["observation"] = {"version": XYZ_OBSERVATION_VERSION if rule else FULL_OBSERVATION_VERSION,
-                          "size": XYZ_OBSERVATION_SIZE if rule else FULL_OBSERVATION_SIZE,
+    if action_size == YAW_ACTION_SIZE:
+        control["full"]["yaw_scale_rad"] = 0.2
+    cfg["observation"] = {"version": obs_version, "size": obs_size,
                           "stage_order": source["observation"]["stage_order"],
                           "error_scale_m": 0.15, "fine_scale_m": 0.01}
     cfg["reward"] = {"progress_weight": 1.0, "success_bonus": 10.0, "failure_penalty": 5.0,
                      "baseline_action_change_weight": 0.0, "smooth_action_change_weight": 0.02,
                      "time_penalty": 0.01, "drift_weight": 20.0}
+    if action_size == YAW_ACTION_SIZE:
+        cfg["reward"]["yaw_weight"] = 0.5     # 손목 오차(rad) 퍼텐셜
     training = source.get("training") or {}
     noise = load_config(resolve_path("policies/descend_ftpc_n_s12/config_resolved.yaml"))["training"]
     cfg["training"] = {"observation_noise": noise["observation_noise"],
@@ -65,11 +74,12 @@ class FullEnv(PickPlaceEnv):
     def _configure_policy(self, variant):
         self.variant = variant
         self.environment_version = ENV_VERSION
-        self.observation_version = FULL_OBSERVATION_VERSION
+        self.observation_version = self.config["observation"]["version"]
         reward = self.config["reward"]
         self.change_weight = float(reward["smooth_action_change_weight"])
         self.time_penalty = float(reward.get("time_penalty", 0.0))
         self.drift_weight = float(reward.get("drift_weight", 0.0))
+        self.yaw_weight = float(reward.get("yaw_weight", 0.0))
         self.success_bonus = float(reward["success_bonus"])
         self.failure_penalty = float(reward["failure_penalty"])
         self.action_size = int(self.config["control"]["action_size"])
@@ -101,21 +111,26 @@ class FullEnv(PickPlaceEnv):
         c, ctrl = self.controller, self.config["control"]
         status, cube, ee = m["status"], m["pose"], m["eef"]
         goal = np.asarray(self.config["task"]["goal_center_xy_m"])
+        yaw = self.yaw_weight * abs(c.yaw_error(self._controller_state(m))) if self.yaw_weight else 0.0
         if c._lifted and status.released:
             score = 14.0 - 60.0 * float(np.linalg.norm(cube.center[:2] - goal))
+            if c.all_phases:
+                # Potential for clearing the released cube. This does not set commands.
+                score -= 15.0 * abs(ee[2] - ctrl["transport_height_m"])
+                score += min(1.0, float(np.linalg.norm(ee[:2] - goal)) / 0.06)
             return score + 2.0 * bool(status.bottom_inside) + 2.0 * min(1.0, c.hold_elapsed_s / 2.0)
         if m["grasped"]:
             if not c._lifted:
-                return 6.0 - 15.0 * abs(ee[2] - ctrl["transport_height_m"])
+                return 6.0 - 15.0 * abs(ee[2] - ctrl["transport_height_m"]) - yaw
             place = np.asarray(c.place_xy)
             dxy = float(np.linalg.norm(ee[:2] - place))
             z_goal = ctrl["place_height_m"] + (ctrl["transport_height_m"] - ctrl["place_height_m"]) * min(1.0, dxy / 0.02)
-            return 8.0 - 15.0 * dxy - 15.0 * abs(ee[2] - z_goal)
+            return 8.0 - 15.0 * dxy - 15.0 * abs(ee[2] - z_goal) - yaw
         seen = m["seen_cube"][0]
         dxy = float(np.linalg.norm(ee[:2] - seen[:2]))
         z_goal = ctrl["grasp_height_m"] + (ctrl["approach_height_m"] - ctrl["grasp_height_m"]) * min(1.0, dxy / 0.02)
         drift = float(np.linalg.norm(cube.center[:2] - np.asarray(self.initial_placement[:2])))
-        return 2.0 - 15.0 * dxy - 15.0 * abs(ee[2] - z_goal) - self.drift_weight * drift
+        return 2.0 - 15.0 * dxy - 15.0 * abs(ee[2] - z_goal) - self.drift_weight * drift - yaw
 
     def _apply_command(self, command, m):
         if command.target_position_m[2] < self.reach_floor:

@@ -31,6 +31,27 @@ def _arrived(controller, eef_z, goal_z):
 
 
 def expert_action(controller, state, config) -> np.ndarray:
+    """행동 4개, 손목까지 정책이면 5개(마지막이 손목 회전)."""
+    if controller.all_phases:
+        # Only the demonstration generator uses these targets.
+        phase = controller.phase
+        if phase == Phase.LOWER_RELEASE:
+            return np.array([0., 0., 0., 1., 0.])
+        if phase in (Phase.RETREAT, Phase.HOLD):
+            ee = state.eef_position_m
+            target = (*ee[:2], config["control"]["transport_height_m"])
+            if phase == Phase.HOLD:
+                x, y = controller.place_xy
+                target = (x - 0.06, y, target[2])
+            return np.r_[_toward(ee, target, controller.scale), 1., 0.]
+    action = _move_and_grip(controller, state, config)
+    if not controller.yaw_policy:
+        return action
+    turn = 0.0 if controller.phase == Phase.CLOSE else controller.yaw_error(state) / controller.yaw_scale
+    return np.r_[action, np.clip(turn, -1.0, 1.0)]
+
+
+def _move_and_grip(controller, state, config) -> np.ndarray:
     ctrl = config["control"]
     scale = controller.scale
     eef = np.asarray(state.eef_position_m)
@@ -62,7 +83,8 @@ def expert_action(controller, state, config) -> np.ndarray:
         if not lifted or (dxy > xy_tol and eef[2] < ctrl["transport_height_m"] - 0.004 and dxy > 0.006):
             target = (*eef[:2], ctrl["transport_height_m"]) if not lifted or dxy > 0.006 else (*place, eef[2])
             return np.r_[_toward(eef, target, scale), -1.0]
-        if dxy > xy_tol:
+        turning = controller.yaw_policy and abs(controller.yaw_error(state)) > ctrl["yaw_tolerance_rad"]
+        if dxy > xy_tol or (turning and eef[2] > ctrl["transport_height_m"] - 0.01):
             return np.r_[_toward(eef, (*place, ctrl["transport_height_m"]), scale), -1.0]
         if not _arrived(controller, eef[2], ctrl["place_height_m"]):
             return np.r_[_toward(eef, (*place, ctrl["place_height_m"]), scale), -1.0]

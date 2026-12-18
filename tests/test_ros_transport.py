@@ -355,6 +355,8 @@ class TransportTests(unittest.TestCase):
         full = cfg['control'].get('policy_mode') == 'full'
         expected = (['APPROACH', 'CLOSE', 'LIFT', 'TRANSPORT'] if full
                     else cfg['control'].get('policy_phases', ['APPROACH', 'TRANSPORT']))
+        if full and cfg['observation']['version'] == 'g15_xyz_grip_yaw_all_v2':
+            expected = expected + ['LOWER_RELEASE', 'RETREAT', 'HOLD']
         assert sequence[1]['policy_phases'] == expected
         # The first post-arrival image needs one frame period plus delivery time.
         assert sequence[3]['monotonic_s'] - sequence[2]['monotonic_s'] >= .14 - 1e-9
