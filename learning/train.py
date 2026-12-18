@@ -369,6 +369,13 @@ def main(argv=None, env_factory=None) -> Path:
         else:
             model.policy.load_state_dict(source.policy.state_dict())
         print(f"[train] init policy ← {args.init_policy}", flush=True)
+        if training.get("init_keep_ent_coef") and getattr(source, "log_ent_coef", None) is not None \
+                and getattr(model, "log_ent_coef", None) is not None:
+            # 12/19: 이어 학습이 엔트로피 계수를 auto 초기값(0.1)부터 다시 시작하면, 다 배운 정책(약 0.009)을
+            # 10배 넘게 무작위 쪽으로 밀어 처음 2.5~5만 Step 성공률이 0~50%로 무너졌다(학습률을 낮추면 더 오래).
+            with torch.no_grad():
+                model.log_ent_coef.copy_(source.log_ent_coef.detach().to(model.log_ent_coef.device))
+            print(f"[train] init ent_coef ← {float(torch.exp(model.log_ent_coef)):.4f}", flush=True)
     demo_episodes = int(training.get("demo_episodes") or 0)
     if demo_episodes > 0:
         # full 모드(#73): 스크립트 시연 전이를 리플레이 버퍼에 미리 넣는다. 정책 코드에는 들어가지 않는다.
