@@ -57,8 +57,10 @@ class Trial:
         self.occluded_since = None
         if getattr(args, 'single_policy', False):
             from robot.single_runtime import SinglePolicy
-            if args.mode != 'policy' or getattr(args, 'from_current', False) or getattr(args, 'hover', False):
-                raise ValueError('single policy requires an aligned ready pose, no hover or from-current')
+            # --from-current re-solves the current wrist at the real tool pitch before handoff,
+            # so a recorded ready pose is optional.
+            if args.mode != 'policy' or getattr(args, 'hover', False):
+                raise ValueError('single policy requires --mode policy without hover')
             self.single = SinglePolicy(self.arm, Path(args.model))
         elif args.mode == 'policy':
             self.arm.configure_policy()
@@ -538,7 +540,9 @@ class Trial:
             self.check(now)
             if not target.opened:
                 self.single.interrupt_placement()
-            self.target = target
+            # Same real-only stall compensation as the phase policy (12/16): the policy
+            # observes the true FK, only the published wrist target carries the offset.
+            self.target = self.compensate_lag(target, fk, q)
             self.generated = self.last_update = now
             fields['elapsed_s'] = now - self.started
             if sample is not None:

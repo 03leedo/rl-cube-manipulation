@@ -1,0 +1,30 @@
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen/ros2_ws/build/week06_ee_control/week06_ee_control/ik_solver.py", line 128, in main
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 621, in _wait_for_ready_callbacks
+    wait_set = _rclpy.WaitSet(
+rclpy._rclpy_pybind11.RCLError: failed to initialize wait set: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/wait.c:130
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen/ros2_ws/install/week06_ee_control/lib/week06_ee_control/ik_solver", line 33, in <module>
+    sys.exit(load_entry_point('week06-ee-control', 'console_scripts', 'ik_solver')())
+  File "/home/wen/term_project_wen/ros2_ws/build/week06_ee_control/week06_ee_control/ik_solver.py", line 133, in main
+    rclpy.shutdown()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 130, in shutdown
+    _shutdown(context=context)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/utilities.py", line 58, in shutdown
+    return context.shutdown()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/context.py", line 102, in shutdown
+    self.__context.shutdown()
+rclpy._rclpy_pybind11.RCLError: failed to shutdown: rcl_shutdown already called on the given context, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/init.c:241
+[ros2run]: Process exited with failure 1

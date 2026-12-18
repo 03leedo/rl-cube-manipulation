@@ -39,6 +39,11 @@ class SinglePolicy:
         self.metadata = {}
         self.model = load_single_model(model_path, arm.cfg, self.metadata)
         self.previous_action = None
+        # Real-only integral pitch-sag compensation: the loaded wrist settles above the
+        # commanded tool pitch, so command a lower pitch until the measured one matches.
+        self.sag_gain = float(arm.real.get('single_pitch_sag_gain') or 0.0)
+        self.sag_max = float(arm.real.get('single_pitch_sag_max_rad') or 0.0)
+        self.sag = 0.0
 
     def check_pitch(self, q):
         tolerance = positive(self.arm.real.get('ready_tolerance_rad', self.arm.real['joint_tolerance_rad']),
@@ -60,6 +65,7 @@ class SinglePolicy:
             raise ValueError('initial cube support unconfirmed: check height evidence')
         self.observer.reset()
         self.previous_action = None
+        self.sag = 0.0
         self.interrupt_placement()
 
     def interrupt_placement(self):
@@ -98,19 +104,31 @@ class SinglePolicy:
         command = decode_action(action, centre, q[4], self.spec)
         if command.xyz[2] < arm.surface:
             raise ValueError('grasp centre below work surface')
+        if self.sag_gain > 0:
+            error = float(sum(q[1:4])) - arm.pitch
+            self.sag = float(np.clip(self.sag + self.sag_gain * error, -self.sag_max, self.sag_max))
+        pitch = arm.pitch - self.sag
         roll = arm.limit('wrist_roll', command.roll)
-        solution = solve(q[:5], command.xyz, arm.pitch, offset=arm.offset, roll=roll)
-        if np.max(np.abs(solution - q[:5])) > self.max_joint_step:
+        # Near the stretched start pose a few mm need >0.2 rad, and real sag adds a pitch
+        # correction. Shorten this tick's move instead of aborting; the joint step limit
+        # itself is never relaxed. A pure pitch correction above the limit still stops.
+        for fraction in (1.0, .75, .5, .3, .15, 0.0):
+            desired = centre + fraction * (np.asarray(command.xyz) - centre)
+            solution = solve(q[:5], desired, pitch, offset=arm.offset, roll=roll)
+            if np.max(np.abs(solution - q[:5])) <= self.max_joint_step:
+                break
+        else:
             raise ValueError('single-policy IK exceeds maximum joint step')
         frame_xyz = tuple(forward_matrix(solution)[:3, 3])
-        check_workspace(frame_xyz, arm.pitch, arm.hardware['pose_range_limit'])
+        check_workspace(frame_xyz, pitch, arm.hardware['pose_range_limit'])
         grip = arm.limit('gripper', command.gripper_angle(arm.grip_angle(False), arm.grip_angle(True)))
         # The ROS cycle carries both an open flag and the continuous servo goal.
-        target = Target(frame_xyz, arm.pitch, roll, bool(grip >= arm.open_min), grip)
+        target = Target(frame_xyz, pitch, roll, bool(grip >= arm.open_min), grip)
         if sample is not None:
             # Capture the original network input. A second observe() would alter
             # the velocity estimate and the last visible cube history.
             sample.update(observation=obs.tolist(), centre=centre.tolist(),
-                          desired_centre=command.xyz.tolist(), ik_solution=solution.tolist())
+                          desired_centre=command.xyz.tolist(), ik_solution=solution.tolist(),
+                          step_fraction=fraction, pitch_sag_rad=self.sag)
         self.previous_action = action.copy()
         return target, action

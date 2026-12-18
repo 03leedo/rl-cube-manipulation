@@ -493,8 +493,8 @@ def main():
     mode.add_argument('--check-start', action='store_true',
                       help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
     args = parser.parse_args()
-    if args.single_policy and (args.mode != 'policy' or args.hover or args.from_current):
-        parser.error('--single-policy requires --mode policy without --hover or --from-current')
+    if args.single_policy and (args.mode != 'policy' or args.hover):
+        parser.error('--single-policy requires --mode policy without --hover')
     if args.hover and args.mode != 'policy':
         parser.error('--hover requires --mode policy')
     if args.from_current:

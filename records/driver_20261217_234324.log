@@ -1,0 +1,162 @@
+[WARN] [1797569007.437385457] [arm_driver]: Servo torque disabled on startup
+[INFO] [1797569007.447525697] [arm_driver]: STS (mode, torque, previous goal, actual) {'shoulder_pan': (0, 0, 0, 2115), 'shoulder_lift': (0, 0, 0, 1045), 'elbow_flex': (0, 0, 0, 3077), 'wrist_flex': (0, 0, 0, 2531), 'wrist_roll': (0, 0, 0, 3040), 'gripper': (0, 0, 0, 2181)}
+[ERROR] [1797569341.164019461] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2038
+[ERROR] [1797569347.143011819] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2038
+[WARN] [1797569351.650733096] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797569468.832423337] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797569468.842875396] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2043 goal=2043 actual=2039 error_ticks=4
+[INFO] [1797569468.844039769] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1456 goal=1456 actual=1455 error_ticks=1
+[INFO] [1797569468.844923681] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2981 goal=2981 actual=3005 error_ticks=-24
+[INFO] [1797569468.845701444] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2071 goal=2071 actual=2084 error_ticks=-13
+[INFO] [1797569468.846419813] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3040 goal=3040 actual=3040 error_ticks=0
+[INFO] [1797569468.847160327] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2459 goal=2459 actual=2456 error_ticks=3
+[WARN] [1797569689.311443357] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797569689.326519473] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2091 goal=2091 actual=2086 error_ticks=5
+[INFO] [1797569689.327394195] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1620 goal=1620 actual=1622 error_ticks=-2
+[INFO] [1797569689.328111689] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3044 goal=3044 actual=3058 error_ticks=-14
+[INFO] [1797569689.329012654] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1845 goal=1845 actual=1851 error_ticks=-6
+[INFO] [1797569689.329769575] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3069 goal=3069 actual=3065 error_ticks=4
+[INFO] [1797569689.330561987] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2458 goal=2458 actual=2456 error_ticks=2
+[WARN] [1797569810.831931501] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797569810.844276387] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2277 goal=2277 actual=2277 error_ticks=0
+[INFO] [1797569810.845297392] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1133 goal=1133 actual=1132 error_ticks=1
+[INFO] [1797569810.846072169] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=3084 goal=3084 actual=3084 error_ticks=0
+[INFO] [1797569810.846809380] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=2292 goal=2292 actual=2289 error_ticks=3
+[INFO] [1797569810.847679800] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3302 goal=3302 actual=3297 error_ticks=5
+[INFO] [1797569810.848557868] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2178 goal=2178 actual=2181 error_ticks=-3
+[WARN] [1797570041.464014446] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797570041.477949105] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2136 goal=2136 actual=2136 error_ticks=0
+[INFO] [1797570041.479476558] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1712 goal=1712 actual=1713 error_ticks=-1
+[INFO] [1797570041.480907112] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2995 goal=2995 actual=2997 error_ticks=-2
+[INFO] [1797570041.482253249] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1776 goal=1776 actual=1790 error_ticks=-14
+[INFO] [1797570041.483630299] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=2966 goal=2966 actual=2969 error_ticks=-3
+[INFO] [1797570041.485025653] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2179 goal=2179 actual=2181 error_ticks=-2
+[WARN] [1797570321.896220463] [arm_driver]: Servo torque disabled
+[ERROR] [1797570697.723185341] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2136
+[ERROR] [1797570702.649230131] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2136
+[ERROR] [1797570707.318562251] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2136
+[WARN] [1797570711.819211000] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797570866.967906329] [arm_driver]: Servo torque disabled
+[ERROR] [1797570899.189297010] [arm_driver]: 토크 요청 처리 실패: invalid hold state: shoulder_pan mode=0 enabled=0 actual=2135
+[WARN] [1797570904.137228831] [arm_driver]: Servo torque enabled; current pose is the initial hold target
+[WARN] [1797570946.043863449] [arm_driver]: Joint target timeout: no further targets sent
+[INFO] [1797570946.054788195] [arm_driver]: STS hold shoulder_pan: mode=0 torque=1 sent=2106 goal=2106 actual=2111 error_ticks=-5
+[INFO] [1797570946.056204903] [arm_driver]: STS hold shoulder_lift: mode=0 torque=1 sent=1578 goal=1578 actual=1587 error_ticks=-9
+[INFO] [1797570946.058761493] [arm_driver]: STS hold elbow_flex: mode=0 torque=1 sent=2943 goal=2943 actual=2948 error_ticks=-5
+[INFO] [1797570946.060239800] [arm_driver]: STS hold wrist_flex: mode=0 torque=1 sent=1960 goal=1960 actual=1973 error_ticks=-13
+[INFO] [1797570946.061575933] [arm_driver]: STS hold wrist_roll: mode=0 torque=1 sent=3191 goal=3191 actual=3191 error_ticks=0
+[INFO] [1797570946.062734023] [arm_driver]: STS hold gripper: mode=0 torque=1 sent=2178 goal=2178 actual=2181 error_ticks=-3
+[WARN] [1797570977.612569961] [arm_driver]: Servo torque disabled on shutdown
+Failed to publish log message to rosout: publisher's context is invalid, at /home/soda/ros2_base/src/ros2/rcl/rcl/src/rcl/publisher.c:389
+Checking servo phase values...
+Motor 1: Phase already 0 ✓
+Motor 2: Phase already 0 ✓
+Motor 3: Phase already 0 ✓
+Motor 4: Phase already 0 ✓
+Motor 5: Phase already 0 ✓
+Motor 6: Phase already 0 ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+
+Disabling all servos...
+Motor 1: Disabled ✓
+Motor 2: Disabled ✓
+Motor 3: Disabled ✓
+Motor 4: Disabled ✓
+Motor 5: Disabled ✓
+Motor 6: Disabled ✓
+Traceback (most recent call last):
+  File "/home/wen/term_project_wen/ros2_ws/install/week06_ee_control/lib/week06_ee_control/arm_driver", line 33, in <module>
+    sys.exit(load_entry_point('week06-ee-control', 'console_scripts', 'arm_driver')())
+  File "/home/wen/term_project_wen/ros2_ws/build/week06_ee_control/week06_ee_control/arm_driver.py", line 314, in main
+    rclpy.spin(node)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 776, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 765, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 748, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/home/wen/ros2_base/install/local/lib/python3.10/dist-packages/rclpy/executors.py", line 649, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException
+[ros2run]: Process exited with failure 1

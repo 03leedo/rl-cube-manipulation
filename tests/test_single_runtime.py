@@ -371,7 +371,8 @@ def test_rejects_incompatible_model_before_motion(monkeypatch):
 
 @pytest.mark.parametrize('options', [['--mode', 'manual'], ['--mode', 'policy'],
                                       ['--mode', 'policy', '--model', 'test.zip', '--hover'],
-                                      ['--mode', 'policy', '--model', 'test.zip', '--from-current']])
+                                      ['--mode', 'policy', '--model', 'test.zip', '--from-current',
+                                       '--ready-pose', 'r.yaml']])
 def test_cli_rejects_incompatible_modes_before_ros(monkeypatch, options):
     run = Mock()
     monkeypatch.setattr(runner, 'run', run)
