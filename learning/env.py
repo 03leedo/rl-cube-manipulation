@@ -162,6 +162,9 @@ class RewardConfig:
     # 정책이 잡기 전 손목을 거의 안 돌렸다(오프셋 ±10도, 필요 회전 최대 45도). 닫기 명령 틱에
     # 어긋난 각(90도 주기) / 45도 × -w. 보상만이고 제어 규칙은 아니다. 기본 0(끔).
     grasp_align_weight: float = 0.0
+    # pitch_reach_weight: 정책이 고른 손목 기울기로 IK가 안 닿아 대체 기울기를 쓴 틱마다 -w × 차이/0.6 rad.
+    # 12/18 실물: 몸통 가까운 곳에서 닿지 않는 기울기(0.5)를 계속 요청해 대체 기울기 탐색이 제어 주기를 넘겨 멈췄다.
+    pitch_reach_weight: float = 0.0
     # full 모드(#73) 12/17 영상 확인:
     # grasp_valid_radius_m: 잡힘·들림 보너스와 기울기 보너스는 잡는 중심과 큐브 중심 거리가 이 안일 때만.
     #   집게가 큐브 모서리에 걸친 가짜 잡힘(중심에서 2~6 cm, 쥐는 힘 0)에도 보너스를 주고 있었다. 0이면 검사 안 함.
@@ -216,6 +219,7 @@ class RewardConfig:
             drag_in_hold=bool(reward.get("drag_in_hold", False)),
             time_weight=float(reward.get("time_weight") or 0.0),
             grasp_align_weight=float(reward.get("grasp_align_weight") or 0.0),
+            pitch_reach_weight=float(reward.get("pitch_reach_weight") or 0.0),
             grasp_valid_radius_m=float(reward.get("grasp_valid_radius_m") or 0.0),
             drag_weight=float(reward.get("drag_weight") or 0.0),
             jaw_hit_weight=float(reward.get("jaw_hit_weight") or 0.0),
@@ -239,6 +243,7 @@ class RewardStep:
     place_offset_m: float | None = None  # 놓기→물러나기 전환 틱의 큐브 중심과 목표 중심 XY 거리 (아니면 None)
     released_outside: bool = False       # full 모드: 이 틱에 목표 밖에서 놓았다 (#73)
     release_drop_m: float = 0.0          # full 모드: 들고 있다 열기 시작한 틱의 큐브 밑면 높이 (#73)
+    pitch_fallback_rad: float = 0.0      # full 모드: 정책이 고른 기울기로 IK가 안 닿아 대체 기울기로 푼 차이
     close_misalign_rad: float = 0.0      # full 모드: 닫기 명령 틱의 jaw-큐브 변 어긋난 각 (90도 주기, 절댓값)
     dragging: bool = False               # full 모드: 운반 중 큐브를 바닥에 끌고 있다 (#73)
     jaw_hit: bool = False                # full 모드: 닫기 전 열린 집게가 큐브에 닿았다 (#73)
@@ -287,6 +292,7 @@ def compute_reward(step: RewardStep, config: RewardConfig) -> tuple[float, dict[
         "grasp_pitch": float(pitch),
         "time": -config.time_weight * float(step.policy_active),
         "grasp_align": -config.grasp_align_weight * float(step.close_misalign_rad) / (np.pi / 4),
+        "pitch_reach": -config.pitch_reach_weight * float(step.pitch_fallback_rad) / 0.6,
     }
     return float(sum(terms.values())), terms
 
@@ -528,6 +534,7 @@ class IKResult:
     position_error: float    # m
     pitch: float             # rad, 접근축이 수직 아래에서 기운 각도
     ok: bool
+    joint_pitch: float | None = None   # 기울기 고정 IK가 실제로 푼 관절 기울기 (대체 기울기면 요청과 다름)
 
 
 class SimRobot:
@@ -640,7 +647,7 @@ class SimRobot:
         pos_err, pitch = self._pose_error(target_world, down_world)
         pitch_err = abs(float(joints[1:4].sum()) - joint_pitch)
         ok = pos_err <= cfg.max_position_error_m and pitch_err <= cfg.joint_pitch_tolerance_rad
-        return IKResult(joints, pos_err, pitch, ok)
+        return IKResult(joints, pos_err, pitch, ok, joint_pitch)
 
     def _solve_pose(self, target_world: np.ndarray, down_world: np.ndarray, roll: float,
                     start: np.ndarray, weight: float, iterations: int,
@@ -1184,6 +1191,10 @@ class PickPlaceEnv(gym.Env):
             goal = np.array([self.np_random.uniform(*r["x_m"]), self.np_random.uniform(*r["y_m"]),
                              self.np_random.uniform(*r["z_m"])])
             pitch = None if self.initial_pitch_range is None else float(self.np_random.uniform(*self.initial_pitch_range))
+            # 12/18 실물: 조교가 몸통 가까이 낮게(z 0.01~0.05) 시작시키기도 한다. 낮은 시작은 큐브 위만 피한다
+            # (집게가 큐브를 뚫고 시작할 수는 없다). 추출 횟수는 그대로라 같은 seed의 배치는 바뀌지 않는다.
+            if goal[2] < 0.06 and float(np.hypot(goal[0] - x, goal[1] - y)) < 0.08:
+                goal[2] = 0.06
             self._start_from(goal, pitch)
         if self.vision is not None or self.command_delay_range is not None or self.command_lowpass_range is not None:
             # 시작 자세 추출 뒤 별도 RNG → 같은 seed면 배치·노이즈·마찰·시작 자세는 이 설정과 무관하게 같다.
@@ -1241,7 +1252,7 @@ class PickPlaceEnv(gym.Env):
         self._last_action = np.zeros(2)
         self._last_previous_action = np.zeros(2)
         self._last_terms = {k: 0.0 for k in ("progress", "phase", "success", "failure", "action_change",
-                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit", "time", "grasp_align")}
+                                             "grasp_center", "place_center", "cube_push", "grasp_quality", "grasp_pitch", "release", "drag", "jaw_hit", "time", "grasp_align", "pitch_reach")}
         self._last_ik_rejected = False
         self._measured = self._measure()
         self._emit_tick()
@@ -1397,6 +1408,7 @@ class PickPlaceEnv(gym.Env):
                 step.dragging = True
             if phase_before == Phase.APPROACH and phase == Phase.APPROACH and after["contacts"].any_jaw:
                 step.jaw_hit = True
+            step.pitch_fallback_rad = float(getattr(self, "_last_pitch_fallback", 0.0))
             if phase == Phase.CLOSE and phase_before == Phase.APPROACH:
                 step.close_misalign_rad = abs(float(wrap_angle(m["pose"].yaw - m["jaw_yaw"], 0.5 * np.pi)))
             if phase == Phase.LOWER_RELEASE and phase_before in (Phase.LIFT, Phase.TRANSPORT):
@@ -1523,11 +1535,15 @@ class PickPlaceEnv(gym.Env):
         roll = q[ROLL] + np.clip(roll - q[ROLL], -self.max_joint_delta, self.max_joint_delta)
 
         joints = None
+        self._last_pitch_fallback = 0.0
         for scale in (1.0, 0.5, 0.25, 0.125):                    # 11주차 IK 재시도 방식
             result = self.robot.solve_ik(grip + scale * (target - grip), roll, seed=previous,
                                          joint_pitch=getattr(command, "pitch_rad", None))
             if result.ok:
                 joints = previous + np.clip(result.joints - previous, -self.max_joint_delta, self.max_joint_delta)
+                requested = getattr(command, "pitch_rad", None)
+                if requested is not None and result.joint_pitch is not None:
+                    self._last_pitch_fallback = abs(float(result.joint_pitch) - float(requested))
                 break
         self._last_ik_rejected = joints is None
         if joints is None:
