@@ -123,6 +123,7 @@ vision:  # 박한별: Jetson 모델·보정·검출 설정
   max_frame_age_s: 0.30  # Jetson 촬영부터 추론 완료까지
   side_tolerance_ratio: 0.22  # 큐브 윗면을 변환한 뒤 변 길이의 상대 오차 허용
   model_path: vision/week07_vision_control/models/vision_pose_best.pt
+  pose_model_path: vision/cube_net/cube_top.pt  # 큐브 위치·각도를 구하는 신경망. null이면 이전 계산식
   image_width: 640
   image_height: 480
   confidence_threshold: null

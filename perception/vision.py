@@ -71,13 +71,21 @@ def run(config_path, calibration_path, image_path):
         raise ValueError("Set vision.model_path to the trained team model")
     model = load_model(project_path(vision["model_path"]), course)
 
+    pose_model = None
+    if vision.get("pose_model_path"):
+        if target != "purple_cube":
+            raise ValueError("vision.pose_model_path is trained for purple_cube only")
+        from .cube_net import CubeNet
+        pose_model = CubeNet(project_path(vision["pose_model_path"]), matrix, side)
+
     def observe(frame, seq, stamp):
         if frame.shape != (IMAGE_SIZE[1], IMAGE_SIZE[0], 3):
             from .observation import invalid_packet
             return invalid_packet(seq, stamp, "image_format")
         detection = predict(model, frame, course).get(target)
         return build_cube_packet(frame, detection, matrix, seq, stamp, confidence_threshold=threshold,
-                                 side_m=side, side_tolerance=tolerance, target_class=target)
+                                 side_m=side, side_tolerance=tolerance, target_class=target,
+                                 pose_model=pose_model)
 
     if image_path:
         frame = cv2.imread(str(project_path(image_path)))

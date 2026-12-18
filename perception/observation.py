@@ -180,7 +180,7 @@ def estimate_pose(frame, bbox, matrix, side_m, side_tolerance, *, purple=False):
 
 
 def build_cube_packet(frame, detection, matrix, seq, stamp_sec, *, confidence_threshold,
-                      side_m, side_tolerance, target_class=None):
+                      side_m, side_tolerance, target_class=None, pose_model=None):
     packet = invalid_packet(seq, stamp_sec, "no_target")
     if detection is None:
         return packet
@@ -191,7 +191,10 @@ def build_cube_packet(frame, detection, matrix, seq, stamp_sec, *, confidence_th
     if (not confidence_threshold <= score <= 1 or bbox.shape != (4,)
             or not np.isfinite(bbox).all()):
         return {**packet, "reason": "invalid_detection"}
-    pose = estimate_pose(frame, bbox, matrix, side_m, side_tolerance, purple=target_class == "purple_cube")
+    if pose_model is not None:                  # trained network; no contour or colour rules
+        pose = pose_model(frame, bbox)
+    else:
+        pose = estimate_pose(frame, bbox, matrix, side_m, side_tolerance, purple=target_class == "purple_cube")
     if pose is None:
         return {**packet, "reason": "unreliable_face"}
     (x, y), yaw, area_px2 = pose
