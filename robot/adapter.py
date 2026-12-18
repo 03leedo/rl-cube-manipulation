@@ -260,7 +260,10 @@ class Arm:
             bottom = self.bottom_z(cube)
             if bottom is None and self.area_reference is None:
                 bottom = self.surface
-        if (self.real.get('self_align_grasp') and self.held is None
+        # 손목까지 정책이 정하면(행동 5개) 측정한 큐브 XY·yaw를 그대로 준다. 아래 보정은 큐브 각도를 항상
+        # self_align_heading_rad로 바꿔 알려 정책이 손목을 돌릴 수 없게 한다 (12/18: 12~16도 돌아간 큐브 잡기 실패).
+        if (self.real.get('self_align_grasp') and not getattr(self.controller, 'yaw_policy', False)
+                and self.held is None
                 and self.controller.phase <= Phase.CLOSE):
             # Real arm only: keep the calibrated jaw orientation for every cube.
             # The jaws open wide enough for a turned cube, which squares up against
