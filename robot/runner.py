@@ -40,6 +40,8 @@ class Trial:
         self.cube_session = None
         self.retired_cube_sessions = set()
         self.started = None
+        self.task_started = None
+        self.lead_anchor = None
         self.target = None
         self.predict = None
         self.preparing = False
@@ -231,6 +233,9 @@ class Trial:
             self.check_policy_start(fk, joints, cube)
             self.target = None
         self.started = self.last_update = self.generated = now
+        # 정책 모드에서 준비 경로가 있으면 정책 시작(_handoff) 때 과제 시간을 새로 잰다.
+        self.task_started = None if self.preparing else now
+        self.lead_anchor = None
         self.plan_done = time.monotonic() if self.preparing else 0.0
         if self.preparing:
             # The first waypoint is generated when planning finishes.
@@ -299,8 +304,9 @@ class Trial:
 
     def check(self, now):
         values = self.snapshot(now)
-        if now - self.started > self.limit:
-            raise ValueError('time_limit')
+        # 과제 30 s는 정책 시작부터 센다. 준비 자세 이동은 같은 길이의 별도 제한을 받는다.
+        if now - (self.task_started or self.started) > self.limit:
+            raise ValueError('time_limit' if self.task_started else 'ready_time_limit')
         if self.ik_expired(now):
             raise ValueError('IK feedback timeout')
         if (self.preparing and self.args.real and self.arrival_time is None
@@ -387,9 +393,39 @@ class Trial:
             return
         self.check_cube_stream(now)
         self.check_policy_start(fk, q, cube)
-        self.last_update = self.generated = now
+        self.last_update = self.generated = self.task_started = now
         self.preparing = False
-        self.report('policy_started', cube_seq=self.seq)
+        self.report('policy_started', cube_seq=self.seq, ready_s=round(now - self.started, 3))
+
+    def lead_target(self, controller, state, cmd):
+        """Real arm only: let policy XY steps accumulate on the previous target.
+
+        In APPROACH/TRANSPORT the policy target is the measured grasp centre plus one
+        step (8 mm). The sim arm follows within a tick; the low-gain real servos do not,
+        so every new target restarted from the lagging measurement and the arm crept
+        (12/18 trial: time limit just above the goal). Here the step is added to the
+        last target instead. The lead over the measured point is capped by
+        real.policy_target_lead_m and by the distance to the phase goal, so the
+        target never runs past the cube or the place point. 0 or missing: off.
+        """
+        lead = float(self.arm.real.get('policy_target_lead_m') or 0.0)
+        if (not self.args.real or lead <= 0.0 or not cmd.policy_used
+                or cmd.phase not in (Phase.APPROACH, Phase.TRANSPORT)):
+            self.lead_anchor = None
+            return cmd
+        measured = np.asarray(state.eef_position_m[:2], float)
+        step = np.asarray(cmd.target_position_m[:2], float) - measured
+        anchor = self.lead_anchor
+        base = measured if anchor is None or anchor[0] != cmd.phase else anchor[1]
+        ahead = base + step - measured
+        goal = np.asarray(controller.goal_xy(state), float)
+        cap = max(min(lead, float(np.linalg.norm(goal - measured))), float(np.linalg.norm(step)))
+        size = float(np.linalg.norm(ahead))
+        if size > cap:
+            ahead *= cap / size
+        xy = measured + ahead
+        self.lead_anchor = (cmd.phase, xy)
+        return replace(cmd, target_position_m=(float(xy[0]), float(xy[1]), cmd.target_position_m[2]))
 
     def compensate_lag(self, target, fk, q=None):
         """Real arm only: integrate the XYZ gap between the wrist target and FK so
@@ -492,6 +528,7 @@ class Trial:
             self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
             self.stop('hover_reached', True)
             return
+        cmd = self.lead_target(controller, state, cmd)
         self.target = self.compensate_lag(self.arm.target(cmd, q), fk, q)
         self.generated = now
 
