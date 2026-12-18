@@ -67,7 +67,17 @@ def full_config(source: dict | None = None, gripper: str = "policy") -> dict:
     return cfg
 
 
+PAN_AXIS_X_M = 0.0388          # 어깨 회전축의 base_link X
+
+
+def arm_heading(x, y):
+    """팔이 점 (x, y)로 뻗을 때 어깨가 도는 각도(rad)."""
+    return math.atan2(y, x - PAN_AXIS_X_M)
+
+
 class FullEnv(PickPlaceEnv):
+    _shift, _twist = np.zeros(3), 0.0       # training.mismatch
+
     def __init__(self, config: dict | None = None, render_mode=None):
         super().__init__(config=full_config() if config is None else config,
                          render_mode=render_mode, variant="smooth")
@@ -100,6 +110,8 @@ class FullEnv(PickPlaceEnv):
             low = self.controller.min_height
             self.reach_floor = low + float(self.np_random.uniform(0.0, training.get("reach_floor_max_m", 0.0)))
         self._start_delay()
+        self._start_mismatch()
+        self._start_servo_response()
         self._stage_entry = {"APPROACH": 0.0}
         self._last_terms = dict.fromkeys(("progress", "success", "failure", "action_change", "time"), 0.0)
         self._measured = self._measure()
@@ -162,6 +174,51 @@ class FullEnv(PickPlaceEnv):
         ticks = (self.config.get("training") or {}).get("command_delay_ticks")
         self.command_delay = int(self.np_random.integers(ticks[0], ticks[1] + 1)) if ticks else 0
         self._pending = deque(maxlen=self.command_delay + 1)
+
+    def _start_mismatch(self):
+        """training.mismatch: 팔 위치와 손목 방향의 측정이 실제와 어긋난 정도를 회차마다 한 번 뽑는다(학습 전용).
+
+        실물은 관절 영점, 잡는 중심 보정, 처짐 때문에 계산한 위치와 실제 집게가 몇 mm 다르다. 정책은 어긋난 값을
+        보고 명령하고, 보상과 성공 판정은 참값을 쓴다. 없으면 난수도 뽑지 않아 기존 회차와 같다.
+        """
+        mismatch = (self.config.get("training") or {}).get("mismatch")
+        self._shift, self._twist = np.zeros(3), 0.0
+        if mismatch:
+            size, angle = self.np_random.uniform(0, mismatch["xy_m"]), self.np_random.uniform(-math.pi, math.pi)
+            height = self.np_random.uniform(-mismatch["z_m"], mismatch["z_m"])
+            self._shift = np.array([size * math.cos(angle), size * math.sin(angle), height])
+            self._twist = float(self.np_random.uniform(-mismatch["yaw_rad"], mismatch["yaw_rad"]))
+
+    def _start_servo_response(self):
+        """training.servo_response: 실물 서보처럼 관절 목표가 늦게, 천천히 전달되게 한다.
+
+        12/18 실물 기록 5회의 명령과 측정 관절을 맞추면 지연 0.06~0.09초, 1차 응답 0.08~0.12초, 처짐 약 0.017 rad이고
+        남는 오차는 0.004~0.013 rad이다. 회차마다 범위에서 하나씩 뽑는다. 없으면 기존과 같다.
+        """
+        response = (self.config.get("training") or {}).get("servo_response")
+        self._response = None
+        if response:
+            dt = float(self.model.opt.timestep)
+            delay, tau = (float(self.np_random.uniform(*response[k])) for k in ("delay_s", "tau_s"))
+            start = self.data.ctrl[self.robot.actuators].copy()
+            self._response = [deque([start] * (int(round(delay / dt)) + 1)), start.copy(), 1 - math.exp(-dt / tau)]
+
+    def _advance_physics(self, before):
+        if getattr(self, "_response", None) is None:
+            return super()._advance_physics(before)
+        waiting, moved, rate = self._response
+        ids = self.robot.actuators
+        target = self.data.ctrl[ids].copy()
+        for _ in range(self.frame_skip):
+            waiting.append(target)
+            moved += (waiting.popleft() - moved) * rate
+            self.data.ctrl[ids] = moved
+            self._mj.mj_step(self.model, self.data)
+        self._mj.mj_forward(self.model, self.data)
+        self.data.ctrl[ids] = target                  # 다음 명령은 실물처럼 직전에 보낸 목표에서 이어 간다
+        self._ticks += 1
+        self._measured = self._measure()
+        return self._measured
 
     def _start_miss(self):
         """training.miss_probability: 첫 잡기를 헛잡게 큐브 위치를 틀리게 보여 준다(학습 전용).
@@ -251,7 +308,13 @@ class FullEnv(PickPlaceEnv):
     def _free_score(self, m):
         """단계 없는 정책의 상태 가치(보상 전용). 큐브와 집게의 측정 상태만 본다."""
         c, ctrl, status, cube, ee = self.controller, self.config["control"], m["status"], m["pose"], m["eef"]
-        yaw = self.yaw_weight * abs(c.yaw_error(self._controller_state(m)))
+        turn = c.yaw_error(self._controller_state(m))
+        if self.config["reward"].get("yaw_along_arm"):
+            # 손목을 한 방향으로 고정하면 팔이 옆으로 뻗을 때 집게가 기울어 큐브를 밀어낸다 (12/19, y -50 mm).
+            # 보상만 팔이 뻗은 방향을 기준으로 바꾼다. 관측과 명령은 그대로다.
+            point = ee if m["grasped"] else m["seen_cube"][0]
+            turn = math.remainder(turn + arm_heading(point[0], point[1]), 2 * math.pi)
+        yaw = self.yaw_weight * abs(turn)
         place = np.asarray(c.place_xy)
         if m["grasped"]:
             off = float(np.linalg.norm(ee[:2] - place))
@@ -269,6 +332,10 @@ class FullEnv(PickPlaceEnv):
     def _controller_state(self, m):
         """단계 없는 정책: 잡은 동안 탑뷰가 큐브를 못 보므로 실물 어댑터처럼 큐브가 잡는 중심에 있다고 본다."""
         state = super()._controller_state(m)
+        if self._twist or self._shift.any():
+            seen = np.asarray(state.eef_position_m) - self._shift
+            state = replace(state, eef_position_m=tuple(float(v) for v in seen),
+                            gripper_yaw_rad=state.gripper_yaw_rad - self._twist)
         if getattr(self.controller, "free", False) and m["grasped"]:
             x, y, _ = state.eef_position_m
             state = replace(state, cube_position_m=(x, y, state.cube_position_m[2]))
@@ -279,7 +346,12 @@ class FullEnv(PickPlaceEnv):
         if command.target_position_m[2] < self.reach_floor:
             x, y, _ = command.target_position_m
             command = replace(command, target_position_m=(x, y, self.reach_floor))
-        super()._apply_command(self._runner_compensation(command, m), m)
+        command = self._runner_compensation(command, m)
+        if self._twist or self._shift.any():
+            goal = np.asarray(command.target_position_m) + self._shift
+            command = replace(command, target_position_m=tuple(float(v) for v in goal),
+                              grasp_yaw_rad=command.grasp_yaw_rad + self._twist)
+        super()._apply_command(command, m)
 
     def _runner_compensation(self, command, m):
         """실물 runner.lead_target·compensate_sag와 같은 추종 보정 (real_servo에 값이 있을 때만).
