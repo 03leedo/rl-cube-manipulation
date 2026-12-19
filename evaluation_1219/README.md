@@ -49,7 +49,7 @@ GA3F는 GA3B와 같은 가중치, 목표 보정 (−12,+4)mm, 같은 낮은 준�
 
 | 용도 | 명령 | 큐브 시작 위치 |
 |---|---|---|
-| 정규 | `bash ~/arm50-1219/session.sh ga3b` | 27 < X < 33cm, 좌우 6cm 미만 |
+| 정규 | `bash ~/arm50-1219/session.sh ga3b` | 27 ≤ X ≤ 33 cm, −6 ≤ Y ≤ 6 cm (큐브 중심) |
 | 두 칸 확장 | `bash ~/arm50-1219/session_wide.sh ga3b` | X 15~45cm, 좌우 18cm 이내에서 추가 검사 |
 | 도달 범위 | `bash ~/arm50-1219/session_full.sh ga3b` | 시작 사각형 제한 없이 전방에서 추가 검사 |
 
