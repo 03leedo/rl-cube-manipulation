@@ -2,11 +2,17 @@
 
 002분반 15조 · 이도헌, 박한별, 곽동헌
 
-## final · 12월 18일 실물 시험과 YOLO 추가 학습
+## 12월 19일 최종 평가 · GA3B
+
+[평가 기록 및 모델](evaluation_1219/) · [Jetson 실행 매뉴얼](evaluation_1219/jetson/Jetson_Evaluation.md) · [Seed 0~9 영상](evaluation_1219/video/G15_Advanced_GA3B_Seed0-9.mp4) · [실물 기록](evaluation_1219/results/GA3_comparison.csv)
+
+기존 실습 Jetson에서 기본 GA3B를 선택하는 명령은 `bash ~/arm50-1219/session.sh ga3b`입니다. 아래는 이전 개발 기록입니다.
+
+## 12월 18일 실물 시험과 YOLO 추가 학습
 
 [실험 보고서](docs/final.md) · [실물 성공 설정과 후속 후보](policies/final/) · [실물 로그](records/final/) · [새 YOLO 모델](vision/experiments/g15_joint253_v1/candidate/) · [253장 데이터셋](vision/datasets/g15_253/)
 
-마지막 실물 성공 설정은 **fine9**입니다. **fine10**은 사전 점검에서 멈췄습니다. 실물 성공 회차에 사용한 기존 YOLO와 추가 학습한 후보를 별도 경로로 구분했습니다. 아래 설명에는 이전 실험의 내용도 포함됩니다.
+12월 18일의 실물 성공 설정은 **fine9**입니다. **fine10**은 사전 점검에서 멈췄습니다. 실물 성공 회차에 사용한 기존 YOLO와 추가 학습한 후보를 별도 경로로 구분했습니다. 아래 설명에는 이전 실험의 내용도 포함됩니다.
 
 ## 12월 16일 G15 이동 절차를 유지한 하강 XY 보정
 
