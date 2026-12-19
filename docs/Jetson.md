@@ -33,7 +33,7 @@ bash lab.sh status
 | 6 | `bash lab.sh status` 및 `bash lab.sh cube` | 노드 중복, 좌표, 드라이버 상태를 확인한다. |
 | 7 | `bash session.sh ga3b` | 아래 점검을 마친 뒤 한 번만 로딩한다. |
 
-5번 창의 이번 시작 로그에서 `Servo torque disabled on startup` 또는 `Servo torque disabled`를 확인한다. 토크 해제 후 빈 집게를 열고 팔을 안정된 시작 자세로 둔다. 큐브 관측은 `valid: true`, `0.27 < x_m < 0.33`, `-0.06 < y_m < 0.06`인지 확인한다. 모델 로딩 전에는 `/g15_control`이 없어야 하며 `/target_pose` 발행자 수가 0이어야 한다. 로딩 후에는 1이다.
+5번 창의 이번 시작 로그에서 `Servo torque disabled on startup` 또는 `Servo torque disabled`를 확인한다. 토크 해제 후 빈 집게를 열고 팔을 안정된 시작 자세로 둔다. 큐브 관측이 `valid: true`이며 큐브 중심이 `0.27 ≤ x_m ≤ 0.33`, `−0.06 ≤ y_m ≤ 0.06` 범위에 있는지 확인한다. 양쪽 경계값을 포함하며, 실제 시작은 반올림 전 좌표의 연속 표본으로 검사한다. 모델 로딩 전에는 `/g15_control`이 없어야 하며 `/target_pose` 발행자 수가 0이어야 한다. 로딩 후에는 1이다.
 
 ## 반복 및 종료
 

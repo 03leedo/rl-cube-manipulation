@@ -42,7 +42,7 @@ def current(trial):
     require(np.isfinite(xy).all() and np.isfinite(c['yaw_rad']), 'invalid cube coordinates')
     msg = f"X {xy[0]*100:.1f} cm Y {xy[1]*100:+.1f} cm"
     if zone == 'strict':
-        require(.27 < xy[0] < .33 and abs(xy[1]) < .06, msg+' | outside official start area')
+        require(.27 <= xy[0] <= .33 and abs(xy[1]) <= .06, msg+' | outside official start area')
     else:
         from robot.adapter import forward_matrix
         from types import SimpleNamespace
