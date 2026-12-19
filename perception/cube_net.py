@@ -2,7 +2,7 @@
 
 YOLO 상자 중심 둘레 64 mm를 카메라 보정으로 1 mm/px 평면으로 펴서 넣는다.
 출력 5개: 중심까지 거리 2개(10 mm 단위), 각도 2개(cos 4θ, sin 4θ), 잘 보이는지(로짓).
-다시 학습: vision/cube_net/README.md
+원본 학습 기록은 저장소 README의 개발 보관본 링크에서 확인한다.
 """
 import math
 

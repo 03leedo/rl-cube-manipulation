@@ -2,7 +2,7 @@
 
 단계(접근·닫기·들기…)를 나누지 않고, 관측에도 명령에도 보정에도 쓰지 않는다. 모든 순간에 같은 식 하나만 쓴다:
     새 목표 = 직전 목표 + 정책 행동 x 한 걸음 (측정 위치에서 lead 이상 앞서지 않게)
-여기 남은 코드는 작업 범위 제한, 전체 제한 시간, 성공 판정뿐이고 정책의 행동을 바꾸지 않는다.
+GA3B는 Z 이동량에 실물 배율을 적용한다. 작업 범위 제한과 성공 판정은 제어기가 맡는다.
 """
 import math
 
@@ -27,6 +27,9 @@ class FreeController(FullController):
         if min(self.lead) <= 0:
             raise ValueError('lead limits must be positive')
         self.axis_yaw = float(config['control']['grasp_axis_yaw_rad'])
+        self.z_gain = _number(config.get('real', {}).get('free_z_gain', 1.0), 'free_z_gain')
+        if not 0 < self.z_gain <= 1:
+            raise ValueError('free_z_gain must be in (0, 1]')
 
     def reset(self):
         super().reset()
@@ -85,6 +88,8 @@ class FreeController(FullController):
             self.open_command, self.command_age_s = opened, 0.0
         base = self.target or measured
         ahead = [base[i] + action[i] * self.scale - measured[i] for i in range(3)]
+        # Uniform vertical gain, independent of gripper and task state.
+        ahead[2] = base[2] + action[2] * self.scale * self.z_gain - measured[2]
         lead_xy, lead_z, lead_yaw = self.lead
         size = math.hypot(*ahead[:2])
         if size > lead_xy:
@@ -116,7 +121,10 @@ def build_free_observation(controller, state, config):
     coarse, fine = float(obs_cfg['error_scale_m']), float(obs_cfg['fine_scale_m'])
     clip = lambda v: max(-1.0, min(1.0, float(v)))
     eef, cube, place, out = state.eef_position_m, state.cube_position_m, controller.place_xy, []
-    for point in ((*cube[:2], control['grasp_height_m']), (*place, control['place_height_m'])):
+    # Constant shift of the two grasp-X features only. Keep sensed cube and scoring intact.
+    dx = _number((config.get('real') or {}).get('grasp_input_x_offset_m', 0.0), 'grasp_input_x_offset_m')
+    grasp = (cube[0] + dx, cube[1], control['grasp_height_m'])
+    for point in (grasp, (*place, control['place_height_m'])):
         d = [point[i] - eef[i] for i in range(3)]
         out += [clip(v / coarse) for v in d] + [clip(v / fine) for v in d]
     goal = config['task']['goal_center_xy_m']

@@ -360,66 +360,26 @@ class Arm:
 
 
 def policy_config(config, config_path, model_path):
-    """Apply only declared phase settings for the explicitly selected checkpoint."""
-    overrides = config['real'].get('policy_control_overrides', {})
-    for path, values in overrides.items():
-        if (Path(config_path).parent / path).resolve() == Path(model_path).resolve():
-            if set(values) - {'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m'}:
-                raise ValueError('unsupported policy control override')
-            config = {**config, 'control': {**config['control'], **values}}
-            break
-    snapshot_path = Path(model_path).with_name('config_resolved.yaml')
-    if snapshot_path.is_file():
-        from robot.full_control import OBSERVATION_SIZES
-        snapshot = read_yaml(snapshot_path)
-        if snapshot.get('observation', {}).get('version') in OBSERVATION_SIZES:
-            # full 모드(#73): 관측 계약과 행동 크기·높이 한계는 학습 스냅샷을 따른다.
-            # 나머지 control(높이·허용값·시간)은 load_policy가 스냅샷과 같은지 확인한다.
-            control = {k: v for k, v in config['control'].items() if k not in (
-                'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m')}
-            control.update({k: snapshot['control'][k] for k in ('policy_mode', 'action_size', 'full')})
-            config = {**config, 'observation': snapshot['observation'], 'control': control}
-    return config
+    """GA3B uses the saved observation contract and the Jetson control limits."""
+    snapshot = read_yaml(Path(model_path).with_name('config_resolved.yaml'))
+    obs = snapshot['observation']
+    ctrl = snapshot['control']
+    if (obs.get('version') != 'g15_free_v2' or obs['size'] != 34
+            or ctrl['policy_mode'] != 'full' or ctrl['action_size'] != 5):
+        raise ValueError('expected the GA3B 34-input, 5-action policy')
+    control = {k: v for k, v in config['control'].items() if k not in (
+        'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m')}
+    control.update({k: ctrl[k] for k in ('policy_mode', 'action_size', 'full')})
+    return {**config, 'observation': obs, 'control': control}
 
 
 def load_policy(model_path, config_path, config):
-    from learning.env import build_observation
-    from stable_baselines3 import SAC
-
-    model_path = Path(model_path)
-    snapshot_path = model_path.with_name('config_resolved.yaml')
-    if not snapshot_path.is_file():
-        default_model = config_path.parent / config['real']['model_path']
-        if model_path.resolve() != default_model.resolve():
-            raise ValueError(f'missing matching policy config: {snapshot_path}')
-        snapshot_path = config_path.parent / config['real']['policy_config_path']
-    snapshot = read_yaml(snapshot_path)
+    """Reject mismatched settings before running the policy."""
+    snapshot = read_yaml(Path(model_path).with_name('config_resolved.yaml'))
     for section in ('task', 'observation', 'control'):
         if snapshot[section] != config[section]:
             raise ValueError(f'policy config mismatch: {section}')
-    if config['control'].get('policy_mode') == 'full':
-        return _load_full(model_path, config)
-    build_observation(0, (0, 0), (0, 0), config)
-    model = SAC.load(model_path, device='cpu')
-    if model.observation_space.shape != (12,) or model.action_space.shape != (2,):
-        raise ValueError('policy requires observation[12] and action[2]')
-    if not (np.all(model.action_space.low == -1) and np.all(model.action_space.high == 1)):
-        raise ValueError('unexpected SAC action bounds')
-
-    def predict(controller, state):
-        goal = controller.goal_xy(state)
-        error = np.subtract(goal, state.eef_position_m[:2])
-        obs = build_observation(controller.phase, error, controller.previous_action_xy, config)
-        action, _ = model.predict(obs, deterministic=True)
-        return vector(action, 2, 'policy action')
-
-    return predict
-
-
-def _load_full(model_path, config):
-    """full 모드 SAC: 관측 25개 -> 행동 4개(dx·dy·dz·집게)."""
     from stable_baselines3 import SAC
-
     from robot.full_control import build_full_observation
 
     obs_size, act_size = int(config['observation']['size']), int(config['control']['action_size'])

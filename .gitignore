@@ -13,26 +13,15 @@ build/
 install/
 log/
 
-# RL outputs (commit only final policies under policies/)
+# Local runs, scene exports and verification copies
+records/
+delivery/
+out/
 runs/
-tb_logs/
-checkpoints/
-videos/
-*.mp4
-
-# misc
+.pytest_cache/
 .vscode/
 .idea/
 .DS_Store
-
-# Local course archives and submission copies
-imports/
-delivery/
 .env
 .env.*
-!.env.example
 *.pem
-
-# Generated training data under the copied vision tools
-vision/datasets/
-vision/runs/

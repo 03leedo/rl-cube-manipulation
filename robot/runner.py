@@ -14,14 +14,64 @@ from robot.control import Phase
 from robot import ready
 
 
+GA3B_POSE = Path(__file__).resolve().parents[1] / 'policies/ga3b/join_low.yaml'
+
+
+def is_ga3b_pose(args):
+    path = getattr(args, 'ready_pose', None)
+    return bool(path) and Path(path).resolve() == GA3B_POSE
+
+
+def blend_target(previous, current, fraction):
+    """One policy interval of linear interpolation, never extrapolate."""
+    if (previous is None or current is None or previous.fallback or current.fallback
+            or previous.opened != current.opened or previous.gripper_rad != current.gripper_rad):
+        return current
+    if fraction >= 1:
+        return current
+    k = max(0., fraction)
+    def mix(a, b):
+        return a + (b - a) * k
+    return replace(current, frame_xyz=tuple(map(mix, previous.frame_xyz, current.frame_xyz)),
+                   pitch=mix(previous.pitch, current.pitch), roll=mix(previous.roll, current.roll))
+
+
+def smooth_pose(history, target, now):
+    """Causal 50 Hz FIR. Never replay stale, fallback or pre-grip samples."""
+    if target is None or target.fallback:
+        history.clear()
+        return target
+    if history:
+        stamp, last = history[-1]
+        if (not 0 < now - stamp <= .04 or now - history[0][0] > .06
+                or last.opened != target.opened or last.gripper_rad != target.gripper_rad):
+            history.clear()
+    history.append((now, target))
+    if len(history) == 1:
+        return target
+    previous, older = history[-2][1], history[0][1]
+    del history[:-2]
+    def average(a, b, c):
+        return .4*a + .4*b + .2*c
+    return replace(target, frame_xyz=tuple(map(average, target.frame_xyz, previous.frame_xyz, older.frame_xyz)),
+                   pitch=average(target.pitch, previous.pitch, older.pitch),
+                   roll=average(target.roll, previous.roll, older.roll))
+
+
 class Trial:
-    def __init__(self, args, config, report, ros_now_s=None):
+    def __init__(self, args, config, report, ros_now_s=None, cached_predict=None):
         self.args = args
         self.cfg = config
         self.report = report
         self.ros_now_s = ros_now_s
         self.arm = Arm(config)
         self.period = positive(config['control']['policy_period_s'], 'policy_period_s')
+        self.sync_ready = (is_ga3b_pose(args) and getattr(args, 'standby', False)
+                           and args.real and config['control']['real_publish_hz'] == 50)
+        if self.sync_ready:
+            self.arm.ready_tick_s = .035
+            self.arm.ready_half = False
+        self.midpoint_stamp = None
         self.limit = positive(config['task']['time_limit_s'], 'time_limit_s')
         # Monitoring can precede /start. A null timeout is still refused on a real start.
         timeout = config['real']['observation_timeout_s']
@@ -55,7 +105,7 @@ class Trial:
         self.occluded_since = None
         if args.mode == 'policy':
             self.arm.configure_policy()
-            self.predict = load_policy(args.model, Path(args.config), config)
+            self.predict = cached_predict if cached_predict is not None else load_policy(args.model, Path(args.config), config)
 
     def stop(self, reason, success=False):
         if self.started is not None:
@@ -237,6 +287,8 @@ class Trial:
             self.arm.ready(joints)
             self.check_policy_start(fk, joints, cube)
             self.target = None
+        self.pose_history = []
+        self.previous_policy_target = None
         self.started = self.last_update = self.generated = now
         self.lead_anchor = None
         self.plan_done = time.monotonic() if self.preparing else 0.0
@@ -264,7 +316,41 @@ class Trial:
         as this trial's ready goal: only the wrist turns into the policy posture."""
         self.align_ready(joints, from_current=True)
 
+    def joined_low(self):
+        return getattr(self.args, 'configured_ready', False) and is_ga3b_pose(self.args)
+
+    def checked_first(self, cmd, q):
+        from robot.adapter import solve
+        u = self.arm.target(cmd, q, strict=True)
+        if cmd.done or not u.opened or u.fallback:
+            raise ValueError('invalid initial command')
+        sol = solve(q[:5], u.frame_xyz, u.pitch, roll=float(np.float32(u.roll)))
+        tick = self.arm.encoder_tick
+        ticks = np.rint(sol / tick) * tick
+        delta = np.max(np.abs(ticks - q[:5]))
+        if not (np.linalg.norm(forward_matrix(ticks)[:3, 3] - u.frame_xyz) < .001
+                and abs(sum(ticks[1:4]) - u.pitch) < .005 and delta < .08):
+            raise ValueError(f'initial IK or joint step outside bounds: {delta}')
+        ready.check_pose(self.arm, np.r_[ticks, u.gripper_rad])
+        return u
+
     def align_ready(self, joints, from_current=False):
+        if self.joined_low():
+            # Free policy predicts its own first target. Validate that exact target.
+            if from_current or not self.free() or 'cube' not in self.samples:
+                raise ValueError('joined start needs live cube and free policy')
+            cube, stamp = self.samples['cube']
+            if max(time.monotonic() - stamp, self.capture_age(cube)) > self.timeout:
+                raise ValueError('stale cube before preparation')
+            q = self.arm.ready_goal()
+            ready.check_pose(self.arm, q)
+            state = self.check_policy_start(forward_matrix(q[:5])[:3, 3], q, cube)
+            ctrl = self.arm.controller
+            cmd, _ = ctrl.update(state, self.predict(ctrl, state), 0.)
+            self.checked_first(cmd, q)
+            ctrl.reset()
+            self.arm.reset_held()
+            return
         try:
             target = ready.align_for_policy(self.arm, joints, from_current=from_current)
         except ValueError as error:
@@ -299,7 +385,7 @@ class Trial:
             self.stop('IK: ' + str(payload.get('reason', 'rejected')))
         else:
             self.ack_at = now
-            if self.preparing and self.first_ack is None:
+            if self.preparing and self.first_ack is None and stamp != getattr(self,'midpoint_stamp',None):
                 self.first_ack = self.ack_at
             self.pending = {k: v for k, v in self.pending.items() if k > stamp}
 
@@ -359,7 +445,12 @@ class Trial:
             self.generated = sample
             if self.index == self.opening_end and q[5] < self.arm.open_threshold():
                 return
-            if error > self.arm.real['joint_tolerance_rad']:
+            tolerance = self.arm.real['joint_tolerance_rad']
+            if self.index == len(self.path) - 1:
+                # Let the final waypoint settle under the existing absolute deadline.
+                tolerance = min(tolerance, positive(self.arm.real.get('ready_tolerance_rad', tolerance),
+                                                    'ready_tolerance_rad'))
+            if error > tolerance:
                 self.settled = 0
                 return
             if self.index == len(self.path) - 1:
@@ -542,7 +633,8 @@ class Trial:
         now = time.monotonic()
         q, fk, cube = self.check(now)
         if self.preparing:
-            self.ready_step(now, q, fk)
+            if not self.sync_ready or self.arrival_time is not None:
+                self.ready_step(now, q, fk)
             return
         if self.predict is None:
             if self.ack_at is not None or not self.args.real:
@@ -595,7 +687,12 @@ class Trial:
             return
         if self.free():
             # 목표 누적은 제어기가 모든 순간에 같은 식으로 한다. 단계별 추종 보정은 쓰지 않는다.
-            self.target = self.arm.target(cmd, q)
+            self.previous_policy_target = self.target
+            if self.target is None and self.joined_low():
+                self.arm.ready(q)
+                self.target = self.checked_first(cmd, q)
+            else:
+                self.target = self.arm.target(cmd, q)
             self.generated = now
             return
         cmd = self.lead_target(controller, state, cmd)
@@ -617,12 +714,24 @@ class Trial:
                 raise ValueError('ready tracking error')
         if self.target is not None and now - self.generated > self.ik_timeout:
             raise ValueError('expired control command')
+        if (self.preparing and self.target is not None and self.first_sent is None
+                and self.index > 0 and getattr(self.arm,'ready_half',False)):
+            return self.arm.ready_midpoints[self.index]
+        if (not self.preparing and self.args.real and self.predict is not None
+                and self.free() and self.cfg['control']['real_publish_hz'] == 50
+                and self.cfg['real'].get('interpolate_policy_targets', False)):
+            target = blend_target(self.previous_policy_target, self.target, (now - self.generated) / self.period)
+            if self.cfg['real'].get('smooth_pose_50hz', False):
+                return smooth_pose(self.pose_history, target, now)
+            return target
         return self.target
 
     def sent(self, stamp):
         now = time.monotonic()
         if self.first_sent is None:
             self.first_sent = now
+            if self.preparing and self.index > 0 and getattr(self.arm,'ready_half',False):
+                self.midpoint_stamp = stamp
         self.pending[stamp] = now
 
 
@@ -755,13 +864,20 @@ def run(args):
                 response.success, response.message = False, str(exc)
             return response
 
+        repeat = getattr(args, 'standby', False)
+        cancelled = False
+
         def stop(request, response):
+            nonlocal cancelled
+            if repeat and trial.started is None:
+                cancelled = True
             trial.stop('operator_stop')
             response.success, response.message = True, 'stopped'
             return response
 
         start_name = '/g15/ready/start' if args.mode == 'ready' else topics['start_service']
-        node.create_service(Trigger, start_name, start)
+        if not repeat:
+            node.create_service(Trigger, start_name, start)
         node.create_service(Trigger, '/g15/stop', stop)
 
         def publish():
@@ -771,6 +887,14 @@ def run(args):
                         topics['gripper_open_topic'], '/g15/command_cycle')):
                     trial.stop('conflicting command publisher')
                     return
+            # Advance only at publish boundaries, after the original matched IK + fresh FK
+            # checks. No skipped points or catch-up bursts after a delayed callback.
+            if (trial.sync_ready and trial.started is not None and trial.preparing
+                    and trial.arrival_time is None and trial.first_sent is not None):
+                now = time.monotonic()
+                if now - trial.first_sent >= trial.arm.ready_tick_s:
+                    q, fk, _ = trial.check(now)
+                    trial.ready_step(now, q, fk)
             target = trial.output()
             if target is None:
                 return
@@ -816,6 +940,63 @@ def run(args):
 
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         hz = positive(config['control']['real_publish_hz'], 'real_publish_hz')
+        if repeat:
+            from robot import standby as sb
+            from robot.preflight import check_start
+            from std_msgs.msg import Bool
+            import sys
+            sb.require(sys.stdin.isatty() and trial.joined_low() and trial.free()
+                       and args.real and args.record and trial.prepare_first
+                       and not args.open_empty_gripper, 'invalid session options')
+            torque = node.create_publisher(Bool, '/safety/torque_enable', 1)
+            model = trial.predict
+            discovery_end = time.monotonic()+6
+            while time.monotonic() < discovery_end:
+                rclpy.spin_once(node, timeout_sec=.02)
+                try:
+                    sb.graph(node,config)
+                    if torque.get_subscription_count() == 1:
+                        break
+                except ValueError:
+                    pass
+            else:
+                raise ValueError('ROS graph unavailable')
+            count = 0
+            while rclpy.ok() and not cancelled:
+                sb.release(node,trial,rclpy,torque,Bool)
+                if cancelled:
+                    break
+                if count:
+                    log.close()
+                    log = (path / f'control_{count+1:03d}.jsonl').open('x', encoding='utf-8')
+                    joint_history.clear()
+                    fk_history.clear()
+                    trial = Trial(args, config, report, cached_predict=model)
+                count += 1
+                sb.wait_for_setup(node,trial,rclpy,lambda: cancelled)
+                try:
+                    result = check_start(node,trial,rclpy,graph_check=sb.graph)
+                    report('preflight',**result)
+                    start_time = sb.standby(node,trial,rclpy,torque,Bool,result['cube_xy_m'],lambda: cancelled)
+                    if start_time is None:
+                        continue
+                except ValueError as exc:
+                    if cancelled or trial.started is not None or not sb.is_off() or str(exc)=='cancelled':
+                        raise
+                    print('무동작 재점검:',exc,flush=True)
+                    continue
+                timers = [node.create_timer(trial.period, guarded(trial.step), clock=steady),
+                          node.create_timer(1/hz, guarded(publish), clock=steady),
+                          node.create_timer(1., monitor, clock=steady),
+                          node.create_timer(.02, guarded(trial.watchdog), clock=steady)]
+                try:
+                    while rclpy.ok() and trial.started is not None:
+                        rclpy.spin_once(node, timeout_sec=.02)
+                finally:
+                    for timer in timers:
+                        node.destroy_timer(timer)
+                print('go부터 종료까지 %.3f초 | 토크 유지 중' % (time.monotonic()-start_time),flush=True)
+            return
         node.create_timer(trial.period, guarded(trial.step), clock=steady)
         node.create_timer(1 / hz, guarded(publish), clock=steady)
         node.create_timer(1.0, monitor, clock=steady)

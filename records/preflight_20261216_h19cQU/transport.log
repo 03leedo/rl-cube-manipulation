@@ -1,8 +1,0 @@
-................                                                         [100%]
-=============================== warnings summary ===============================
-tests/test_sim_real_parity.py::test_real_adapter_follows_sim_phases[0]
-tests/test_sim_real_parity.py::test_real_adapter_follows_sim_phases[0]
-  Warning: The value of the smallest subnormal for <class 'numpy.float32'> type is zero.
-
--- Docs: https://docs.pytest.org/en/stable/warnings.html
-16 passed, 2 warnings in 22.71s

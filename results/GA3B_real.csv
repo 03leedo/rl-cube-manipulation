@@ -1,0 +1,25 @@
+file,model,reason,runtime_s,close_commands,start_monotonic
+records/session_63pRSJrl/control.jsonl,ga3b,success,12.234069985999668,1,11160.204297446
+records/session_63pRSJrl/control_002.jsonl,ga3b,success,12.392281438998907,1,11191.362278906
+records/session_63pRSJrl/control_003.jsonl,ga3b,success,12.437650548999954,1,11219.813017801
+records/session_63pRSJrl/control_004.jsonl,ga3b,success,13.249847450000743,1,11253.805611237
+records/session_63pRSJrl/control_005.jsonl,ga3b,success,24.1809414140007,5,11288.637748638
+records/session_63pRSJrl/control_006.jsonl,ga3b,success,12.597603951000565,1,11332.372759295
+records/session_63pRSJrl/control_012.jsonl,ga3b,success,21.429980557000817,3,11390.947366132
+records/session_63pRSJrl/control_014.jsonl,ga3b,success,12.183609760999389,1,11439.661755949
+records/session_63pRSJrl/control_016.jsonl,ga3b,success,14.034323199999562,1,11489.302192847
+records/session_63pRSJrl/control_018.jsonl,ga3b,success,12.682271825000498,1,11523.143178686
+records/session_63pRSJrl/control_019.jsonl,ga3b,success,12.233819225999468,1,11571.617118986
+records/session_5I6FzpSh/control.jsonl,ga3b,success,14.870968407998589,1,11608.65093884
+records/session_5I6FzpSh/control_004.jsonl,ga3b,success,16.494041050000305,1,11647.110245502
+records/session_5I6FzpSh/control_006.jsonl,ga3b,success,14.662953764000122,1,11693.196402202
+records/session_5I6FzpSh/control_007.jsonl,ga3b,success,14.510830322999027,1,11728.570495898
+records/session_5I6FzpSh/control_008.jsonl,ga3b,success,20.331075154001155,2,11795.91186708
+records/session_OPjdfmoY/control.jsonl,ga3b,initial IK or joint step outside bounds: 0.08743690490948164,0.8396815809992404,0,13540.933043496
+records/session_OPjdfmoY/control_003.jsonl,ga3b,success,13.069761472999744,1,13570.310824533
+records/session_OPjdfmoY/control_004.jsonl,ga3b,success,12.482134152000071,1,13594.994807671
+records/session_OPjdfmoY/control_005.jsonl,ga3b,success,12.755840267000167,1,13622.057491984
+records/session_fSpsf0gC/control.jsonl,ga3b,success,11.996519512000305,1,13743.702403153
+records/session_fSpsf0gC/control_002.jsonl,ga3b,success,15.421799026000372,1,13767.065131836
+records/session_fSpsf0gC/control_003.jsonl,ga3b,success,12.74793815799967,1,13797.180874944
+records/session_fSpsf0gC/control_004.jsonl,ga3b,success,12.433448454999962,1,13833.793108451

@@ -1,5 +1,0 @@
-runs/lagged/policy_80000.zip steps 80000 updates 35000
-n 48 succ 22 good 21 place 24 stay 21 rec 22 TV 24.3 22.9 backtrack 11.6 steady 44 0.4 11.9 time 11.3 sag 13.8 Counter({'limit': 26, 'success': 22})
-n 6 succ 4 good 4 place 4 stay 4 rec 2 TV 22.9 15.8 backtrack 8.7 steady 6 0.5 12.4 time 11.2 sag 12.1 Counter({'success': 4, 'limit': 2})
-n 32 succ 25 good 0 place 6 stay 0 rec 19 TV 100.8 15.4 backtrack 0.0 steady 19 5.0 42.8 time 11.2 sag 14.7 Counter({'success': 25, 'cube_out_of_workspace': 5, 'limit': 1, 'ik_failure': 1})
-n 24 succ 20 good 20 place 20 stay 20 rec 0 TV 33.5 29.2 backtrack 9.3 steady 20 2.8 10.7 time 7.0 sag 0.0 Counter({'success': 20, 'time_limit': 3, 'ik_failure': 1})

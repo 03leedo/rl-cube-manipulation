@@ -1,6 +1,0 @@
-policy phases None
-Traceback (most recent call last):
-  File "<stdin>", line 5, in <module>
-  File "/home/wen/term_project_wen/robot/adapter.py", line 289, in load_policy
-    raise ValueError(f'policy config mismatch: {section}')
-ValueError: policy config mismatch: control

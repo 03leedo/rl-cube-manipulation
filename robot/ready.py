@@ -54,6 +54,8 @@ def plan(arm, start, fk, period, *, open_empty_gripper=False):
     # Do not reposition an already open jaw to match a recorded sixth angle.
     goal[5] = start[5]
     check_pose(arm, goal)
+    # Use the same bounded interval during preflight and live path generation.
+    period = min(period, getattr(arm, 'ready_tick_s', period))
     # Use ready_speed_fraction (default 10%) of the per-joint driver speed.
     speed = np.array([positive(arm.hardware['max_vel_rad_s'][name], name) for name in JOINTS])
     fraction = float(arm.real.get('ready_speed_fraction') or .1)
@@ -64,7 +66,10 @@ def plan(arm, start, fk, period, *, open_empty_gripper=False):
         raise ValueError('ready path exceeds trial time limit')
     path = []
     seed = start
-    for q in np.linspace(start, goal, steps + 1):
+    half = getattr(arm,'ready_half',False)
+    if half and len(opening):
+        raise ValueError('midpoint mode requires an already open gripper')
+    for q in np.linspace(start, goal, steps * (2 if half else 1) + 1):
         xyz, pitch = check_pose(arm, q)
         roll = float(np.float32(q[4]))
         angles = solve(seed[:5], xyz, pitch, roll=roll)
@@ -77,6 +82,10 @@ def plan(arm, start, fk, period, *, open_empty_gripper=False):
                         for point in opening)
         path.append((q, Target(tuple(xyz), pitch, roll, True, float(q[5]))))
     arm.ready(seed)
+    if half:
+        # All midpoints undergo the same workspace, IK and encoder checks.
+        arm.ready_midpoints = [None] + [target for _,target in path[1::2]]
+        path = path[::2]
     return path
 
 

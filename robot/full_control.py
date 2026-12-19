@@ -279,6 +279,8 @@ class FullController(PhaseController):
 def make_controller(config):
     """관측 계약에 맞는 제어기. 단계 없는 계약이면 FreeController."""
     from robot.free_control import FREE_VERSION, FreeController
+    if (config.get('real') or {}).get('free_refactor_74ee8a3'):
+        from robot.free_refactor import FreeController
     free = config.get('observation', {}).get('version') == FREE_VERSION
     return (FreeController if free else FullController)(config)
 
@@ -328,7 +330,10 @@ def build_full_observation(controller: FullController, state: ControllerState, c
     마지막 최근 5틱(0.25 s) 높이 변화 (1 cm 단위): 내려가라는데 멈췄으면 더 못 내려가는 것
     """
     if getattr(controller, 'free', False):
-        from robot.free_control import build_free_observation
+        if (config.get('real') or {}).get('free_refactor_74ee8a3'):
+            from robot.free_refactor import build_free_observation
+        else:
+            from robot.free_control import build_free_observation
         return build_free_observation(controller, state, config)
     obs_cfg, control = config['observation'], config['control']
     if obs_cfg.get('version') not in OBSERVATION_SIZES or obs_cfg.get('size') != OBSERVATION_SIZES[obs_cfg['version']]:

@@ -514,7 +514,14 @@ def main():
     mode.add_argument('--real', action='store_true')
     mode.add_argument('--check-start', action='store_true',
                       help='정책 실행 전 ROS 연결·수신·준비 경로·첫 SAC 목표만 확인하고 종료')
+    parser.add_argument('--standby', action='store_true')
+    parser.add_argument('--split-start', action='store_true',
+                        help='In standby, use on for torque hold, then go for one trial')
     args = parser.parse_args()
+    if args.split_start and not args.standby:
+        parser.error('--split-start requires --standby')
+    if args.standby and not (args.real and args.prepare_first and args.configured_ready and args.record):
+        parser.error('standby requires real configured preparation and recording')
     if args.hover and args.mode != 'policy':
         parser.error('--hover requires --mode policy')
     if args.configured_ready and (args.mode != 'policy' or args.from_current):

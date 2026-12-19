@@ -1,4 +1,0 @@
-[demo] 25621 transitions, script success 209/400
-[dagger 1] 11013 transitions, success 133/200
-[dagger 2] 10355 transitions, success 166/200
-[dagger 3] 10234 transitions, success 155/200

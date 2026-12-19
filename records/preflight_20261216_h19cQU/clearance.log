@@ -1,4 +1,0 @@
-grav [-1.22950099e-16 -7.93249325e-03 -4.15618075e-01 -8.16031263e-02
- -2.50325247e-03  6.29074164e-04]
-joint ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper', 'object_cube_free']
-147 {}

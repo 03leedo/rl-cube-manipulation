@@ -25,7 +25,7 @@ def check_graph(node, config):
         raise ValueError(', '.join(problems))
 
 
-def check_start(node, trial, ros):
+def check_start(node, trial, ros, graph_check=None):
     """Allow discovery, then require two continuous seconds under the live input limits."""
     deadline = time.monotonic() + 10.
     since = None
@@ -35,7 +35,7 @@ def check_start(node, trial, ros):
         now = time.monotonic()
         try:
             if since is None or now - since >= 2.:
-                check_graph(node, trial.cfg)
+                (graph_check or check_graph)(node, trial.cfg)
             if trial.input_errors:
                 raise ValueError(str(trial.input_errors))
             q, fk, cube = trial.snapshot(now)

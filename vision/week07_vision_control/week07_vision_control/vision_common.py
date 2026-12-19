@@ -113,7 +113,7 @@ def load_model(path, config):
     os.environ["YOLO_AUTOINSTALL"] = "false"
     path = Path(path)
     if not path.is_file():
-        raise FileNotFoundError(f"학습 모델이 없습니다: {path}. yolo_finetune.py를 먼저 실행하세요.")
+        raise FileNotFoundError(f"학습 모델이 없습니다: {path}. 배포본의 모델 경로를 확인하세요.")
     check_contract(model_contract_path(path), config)
     from ultralytics import YOLO
     model = YOLO(str(path), task="pose")

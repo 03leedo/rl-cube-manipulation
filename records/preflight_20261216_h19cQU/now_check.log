@@ -1,1 +1,0 @@
-G15 사전 점검 통과 {"model": "policies/descend_ftpc_n_s12/policy.zip", "ready_points": 164, "gripper_rad": 0.47093210188089185, "cube_xy_m": [0.26460835109830527, -0.002505224138215717], "max_cube_rx_ms": 148.0, "max_cube_age_ms": 203.9, "first_wrist_xyz_m": [0.2049079751584914, -0.005359717743291123, 0.051243301524821996], "policy_phases": ["APPROACH", "ALIGN_DESCEND", "TRANSPORT"]}

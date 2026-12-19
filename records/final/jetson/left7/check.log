@@ -1,1 +1,0 @@
-G15 사전 점검 통과 {"model": "runs/codex_mix_01a28953/left7/policy_final.zip", "ready_points": 46, "gripper_rad": 0.619728238305799, "cube_xy_m": [0.3058649515495424, 0.027067345235619614], "max_cube_rx_ms": 61.2, "max_cube_age_ms": 104.2, "first_wrist_xyz_m": [0.2469727717978882, -0.03707203482357205, 0.05730046230202699], "policy_phases": ["APPROACH", "CLOSE", "LIFT", "TRANSPORT"]}

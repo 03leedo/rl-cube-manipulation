@@ -1,5 +1,0 @@
-runs/long/policy_100000.zip steps 100000 updates 40000
-n 48 succ 26 good 21 place 25 stay 21 rec 24 TV 85.6 167.1 backtrack 66.4 steady 46 23.2 26.4 time 9.5 sag 10.8 Counter({'success': 26, 'limit': 21, 'ik_failure': 1})
-n 6 succ 5 good 5 place 5 stay 5 rec 0 TV 80.6 143.8 backtrack 53.8 steady 5 23.1 27.5 time 9.2 sag 8.3 Counter({'success': 5, 'limit': 1})
-n 32 succ 31 good 1 place 14 stay 2 rec 17 TV 127.5 64.8 backtrack 32.5 steady 16 17.5 51.5 time 4.1 sag 3.0 Counter({'success': 31, 'limit': 1})
-n 24 succ 10 good 6 place 8 stay 6 rec 5 TV 247.6 165.1 backtrack 231.5 steady 11 35.2 22.6 time 6.2 sag 0.0 Counter({'success': 10, 'time_limit': 8, 'ik_failure': 6})
