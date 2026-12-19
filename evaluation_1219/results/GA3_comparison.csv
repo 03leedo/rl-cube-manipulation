@@ -1,0 +1,39 @@
+﻿file,model,reason,runtime_s,close_commands
+last/records/session_63pRSJrl/control.jsonl,ga3b,success,12.234069985999668,1
+last/records/session_63pRSJrl/control_002.jsonl,ga3b,success,12.392281438998907,1
+last/records/session_63pRSJrl/control_003.jsonl,ga3b,success,12.437650548999954,1
+last/records/session_63pRSJrl/control_004.jsonl,ga3b,success,13.249847450000743,1
+last/records/session_63pRSJrl/control_005.jsonl,ga3b,success,24.1809414140007,5
+last/records/session_63pRSJrl/control_006.jsonl,ga3b,success,12.597603951000565,1
+last/records/session_63pRSJrl/control_012.jsonl,ga3b,success,21.429980557000817,3
+last/records/session_63pRSJrl/control_014.jsonl,ga3b,success,12.183609760999389,1
+last/records/session_63pRSJrl/control_016.jsonl,ga3b,success,14.034323199999562,1
+last/records/session_63pRSJrl/control_018.jsonl,ga3b,success,12.682271825000498,1
+last/records/session_63pRSJrl/control_019.jsonl,ga3b,success,12.233819225999468,1
+last/records/session_5I6FzpSh/control.jsonl,ga3b,success,14.870968407998589,1
+last/records/session_5I6FzpSh/control_004.jsonl,ga3b,success,16.494041050000305,1
+last/records/session_5I6FzpSh/control_006.jsonl,ga3b,success,14.662953764000122,1
+last/records/session_5I6FzpSh/control_007.jsonl,ga3b,success,14.510830322999027,1
+last/records/session_5I6FzpSh/control_008.jsonl,ga3b,success,20.331075154001155,2
+records/session_atHtzd9f/control.jsonl,ga3f,success,14.995583712001462,1
+records/session_atHtzd9f/control_003.jsonl,ga3f,success,23.362922299000275,2
+records/session_atHtzd9f/control_004.jsonl,ga3f,success,15.032955428001515,1
+records/session_atHtzd9f/control_005.jsonl,ga3f,success,14.99987211000007,1
+records/session_atHtzd9f/control_007.jsonl,ga3f,success,12.605337044000407,1
+records/session_atHtzd9f/control_008.jsonl,ga3f,success,12.487561950001691,1
+records/session_atHtzd9f/control_009.jsonl,ga3f,success,12.814675939000153,1
+records/practice_wide_MjhjiZsR/control_002.jsonl,ga3f_wide,time_limit,30.01404165799977,2
+records/session_WCe6PVNR/control.jsonl,ga3f,success,13.223775513999499,1
+records/session_WCe6PVNR/control_002.jsonl,ga3f,success,17.763520896000045,2
+records/session_WCe6PVNR/control_003.jsonl,ga3f,success,12.856571727999835,1
+records/session_WCe6PVNR/control_004.jsonl,ga3f,success,13.904796901000736,1
+records/session_IaC5h2qc/control.jsonl,ga3f,time_limit,30.000328506999722,6
+records/session_IaC5h2qc/control_002.jsonl,ga3f,success,12.391780658001153,1
+records/session_SkDaSyxn/control.jsonl,ga3g,success,12.720954866999818,1
+records/session_nExfRfjJ/control.jsonl,ga3g,success,12.456034871000156,1
+records/session_nExfRfjJ/control_002.jsonl,ga3g,initial IK or joint step outside bounds: 0.08590292412159584,1.6610014190009679,0
+records/session_nExfRfjJ/control_003.jsonl,ga3g,initial IK or joint step outside bounds: 0.08130098175793898,0.9500586449994444,0
+records/session_nExfRfjJ/control_004.jsonl,ga3g,initial IK or joint step outside bounds: 0.08436894333371026,0.8948939319998317,0
+records/session_Z9f1kfB1/control.jsonl,ga3f,success,20.57692414899975,2
+records/session_Z9f1kfB1/control_002.jsonl,ga3f,initial IK or joint step outside bounds: 0.08130098175793898,1.601064253000004,0
+records/session_Z9f1kfB1/control_003.jsonl,ga3f,success,12.547077281000384,1

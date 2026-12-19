@@ -1,9 +1,25 @@
 # G15 Advanced · 12월 19일 평가 보관본
 
-[보고서 작성용 PDF](G15_Research_Notes.pdf) · [편집용 원고](G15_Research_Notes.md) · [실물 최신 집계](results/G15_latest_sessions.csv) · [실물 원본 로그](real_logs.zip) · [야간 학습 기록](night/policies/night/README.md)
+[보고서 작성용 PDF](G15_Research_Notes.pdf) · [편집용 원고](G15_Research_Notes.md) · [이전 실물 집계](results/G15_latest_sessions.csv) · [실물 원본 로그](real_logs.zip) · [야간 학습 기록](night/policies/night/README.md)
 
-## 마지막 업데이트
+## 평가용 GA3F와 비교 실험
 
+[실물 실행별 결과](results/GA3_comparison.csv) · [GA3F·GA3G 종료 로그](GA3FG_completed.zip) · [GA3G 영상](video/G15_Advanced_GA3G_Seed0-9.mp4) · [GA3G 시뮬 기록](results/GA3G.csv) · [GA3G 재현 ZIP](G15_GA3G_Replay.zip)
+
+| 설정 | 시뮬 Seed 0~9 | 실물 성공/종료 | 한 번 닫고 성공 | 성공 시간 중앙값(초) |
+|---|---:|---:|---:|---:|
+| GA3B | 10/10 | 16/16 | 13 | 13.64 |
+| GA3F | 10/10 | 14/16 | 11 | 13.56 |
+| GA3G | 8/10 | 2/5 | 2 | 12.59 |
+| GA3F_WIDE | — | 0/1 | 0 | — |
+
+평가용으로 GA3F를 유지한다. GA3B와 GA3F는 가중치, 놓기 보정 (−12, +4)mm와 시뮬 결과가 같다. GA3F는 실물 준비 이동의 속도 계수를 0.30에서 0.36으로 바꾸고 중간점을 발행한다. 실물 성공 비율은 GA3B가 가장 높았다. 배치와 초기 관절 상태가 통제되지 않았고 GA3B는 준비 이동 수정 전후를 합산해 우열을 단정하기 어렵다.
+
+GA3G는 동일 가중치에 놓기 보정을 (−15, +4)mm로 바꾼 비교용 설정이다. 시뮬 Seed 3은 마지막에 목표 밖에 놓였고 Seed 6은 마지막까지 큐브를 쥔 채 각각 30초가 지났다. 실물에서는 (305, +37)mm 부근에서 세 번 모두 첫 명령 관절 변화량이 0.0813~0.0859rad로 제한 0.08rad를 넘었다. 놓기까지 진행한 두 번은 성공했다. 이 기록만으로 보정이 중지 원인인지 판단할 수 없다.
+
+실물은 finished 이벤트가 있는 정규 구동을 집계했고 wide 연습은 분리했다. GA3F에서는 session_IaC5h2qc의 시간 초과와 session_Z9f1kfB1의 첫 명령 제한 초과도 관찰됐다. 한 번 닫기는 명령 기록의 열림→닫힘 전환 횟수다. GA3B 상세 로그는 아래 이전 보관본에 있다. 이전 집계와 이번 집계는 중복되므로 합산하지 않는다.
+
+## 이전 집계 (106개 파일)
 실물 개발 시험 기록 106개 중 성공 67, 중지 4, 미완결 1, 빈 파일 20, 사전 점검만 14개다. 전체 로그에는 이전 실험도 섞여 있다. 보고서 초안은 앞선 87개 파일 분석 시점에 고정했다. 아래 수치는 이후 구동까지 포함한다.
 
 | 모델 | 성공 / 구동 | 한 번 닫고 성공 | 비고 |
@@ -18,7 +34,7 @@ GA3F는 GA3B와 같은 가중치, 목표 보정 (−12,+4)mm, 같은 낮은 준�
 - [GA3B 영상](video/G15_Advanced_GA3B_Seed0-9.mp4) · [기록](results/GA3B.csv) · [재현 ZIP](G15_GA3B_Replay.zip)
 - [GA3 영상](video/G15_Advanced_GA3_Seed0-9.mp4) · [XY5Z 영상](video/G15_Advanced_XY5Z_Seed0-9.mp4) · [두 모델 재현](G15_Seed0-9_Replay.zip)
 
-각각 10/10 성공했다. Seed 3의 반복 동작까지 포함했다. 압축 해제 후 VIDEO_README.md를 따른다. 최종 제출은 실물에서 채택한 설정에 맞는 한 편만 선택한다.
+위 네 설정은 위 네 설정은 위 네 설정은 각각 10/10 성공했다. Seed 3의 반복 동작까지 포함했다. 압축 해제 후 VIDEO_README.md를 따른다. 최종 제출은 실물에서 채택한 설정에 맞는 한 편만 선택한다.
 
 ## Jetson에서 GA3F 선택
 
