@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from robot.control import ControllerState, Phase, PhaseController, _number
+from robot.control import ControllerState, _number
 from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import (
     check_workspace, heading, solve, unit_axis, vector,
 )
@@ -169,16 +169,13 @@ class Arm:
                                    'surface_z_m', 'tool_pitch_rad') if self.real.get(key) is None]
         if missing:
             raise ValueError('missing real policy calibration: ' + ', '.join(missing))
-        # Real-arm-only tolerances for phase transitions (never the policy's observation).
+        # Real-arm-only tolerances (never the policy's observation).
         overrides = self.real.get('controller_tolerance_overrides') or {}
         if set(overrides) - {'z_tolerance_m', 'xy_tolerance_m'}:
             raise ValueError('unsupported controller_tolerance_overrides')
         merged = {**self.cfg, 'control': {**self.cfg['control'], **overrides}}
-        if merged['control'].get('policy_mode') == 'full':
-            from robot.full_control import make_controller
-            self.controller = make_controller(merged)
-        else:
-            self.controller = PhaseController(merged)
+        from robot.full_control import make_controller
+        self.controller = make_controller(merged)
         self.held = None
         self.last_target = None
         self.reject_streak = 0
@@ -237,25 +234,14 @@ class Arm:
     def state(self, frame_xyz, q, cube):
         rotation = forward_matrix(q[:5])[:3, :3]
         centre = frame_xyz + rotation @ self.offset
-        correction = self.real.get('place_correction_xy_m')
-        if correction and self.controller.phase in (Phase.TRANSPORT, Phase.LOWER_RELEASE):
-            # Real arm only: report the carried point shifted so that the controller
-            # sets the cube down where it was measured to land short (12/16 trials).
-            centre = centre + np.array([float(correction[0]), float(correction[1]), 0.0])
         xy, yaw = (cube['x_m'], cube['y_m']), cube['yaw_rad']
         capture = cube.get('capture_stamp_sec')
         in_band = self.grasp_range[0] <= q[5] <= self.grasp_range[1]
-        # #53: 잡은 뒤에는 탑뷰가 큐브 윗면을 가리고 면적 높이 추정도 잡음보다 작다.
-        # 들기·운반·내리기에서 잡힘 각도면 큐브가 잡는 중심과 같이 움직인다고 본다.
-        attached = in_band and self.controller.phase in (Phase.LIFT, Phase.TRANSPORT, Phase.LOWER_RELEASE)
-        if getattr(self.controller, 'free', False):
-            # 단계 없는 정책: 집게 각도와 위치 측정만으로 판단한다. 이미 물고 있었거나 큐브 자리에서 물었을 때.
-            attached = in_band and (self.held is not None or math.dist(centre[:2], xy) <= self.grasp_xy_tolerance)
+        attached = in_band and (self.held is not None or math.dist(centre[:2], xy) <= self.grasp_xy_tolerance)
         if attached:
             xy = (float(centre[0]), float(centre[1]))
-            if getattr(self.controller, 'free', False):
-                # 닫히는 집게가 큐브를 나란히 돌린다. 가려진 동안 잡기 전 각도를 계속 주면 바르게 놓고도 다시 잡는다 (12/18).
-                yaw = math.remainder(heading(rotation, self.axis), math.pi / 2)
+            # 닫히는 집게가 큐브를 나란히 돌린다. 가려진 동안 잡기 전 각도를 계속 주면 바르게 놓고도 다시 잡는다 (12/18).
+            yaw = math.remainder(heading(rotation, self.axis), math.pi / 2)
             bottom = self.surface + float(centre[2]) - self.control['grasp_height_m']
             self.held = (xy, yaw, bottom, capture)
         elif self.held is not None and (capture is None or capture <= self.held[3]):
@@ -266,24 +252,6 @@ class Arm:
             bottom = self.bottom_z(cube)
             if bottom is None and self.area_reference is None:
                 bottom = self.surface
-        # 손목까지 정책이 정하면(행동 5개) 측정한 큐브 XY·yaw를 그대로 준다. 아래 보정은 큐브 각도를 항상
-        # self_align_heading_rad로 바꿔 알려 정책이 손목을 돌릴 수 없게 한다 (12/18: 12~16도 돌아간 큐브 잡기 실패).
-        if (self.real.get('self_align_grasp') and not getattr(self.controller, 'yaw_policy', False)
-                and self.held is None
-                and self.controller.phase <= Phase.CLOSE):
-            # Real arm only: keep the calibrated jaw orientation for every cube.
-            # The jaws open wide enough for a turned cube, which squares up against
-            # the fixed jaw as they close. Tell the controller the cube is square to
-            # the jaw axis, and move the target off the fixed jaw by the extra
-            # half-width a turned cube has along that axis.
-            # The jaw heading is the one measured in the hand-posed calibration grasp,
-            # so the arm reproduces that posture and its offset holds exactly.
-            axis = float(self.real.get('self_align_heading_rad', self.control['grasp_axis_yaw_rad']))
-            turn = math.remainder(yaw - axis, math.pi / 2)
-            half = self.cfg['task']['cube_size_m'] / 2
-            extra = half * (abs(math.cos(turn)) + abs(math.sin(turn))) - half
-            xy = (xy[0] + extra * math.cos(axis), xy[1] + extra * math.sin(axis))
-            yaw = math.remainder(axis, math.pi / 2)
         opened = q[5] >= self.open_min
         grasped = in_band and math.dist(centre[:2], xy) <= self.grasp_xy_tolerance
         supported = (bottom is not None
@@ -321,12 +289,6 @@ class Arm:
         than real.max_ik_reject_s (default 1 s, the sim's ik_valid limit) stops the trial.
         """
         position = np.asarray(command.target_position_m, float)
-        correction = self.real.get('place_correction_xy_m')
-        if correction and command.phase in (Phase.TRANSPORT, Phase.LOWER_RELEASE):
-            # state() reported the carried point shifted by the correction, so the
-            # command is in that shifted frame: undo it for the real grasp centre.
-            # Without this the arm drifts backwards by the correction every step.
-            position = position - np.array([float(correction[0]), float(correction[1]), 0.0])
         grip = self.grip_angle(command.gripper_open)
         if strict or float(self.real.get('max_ik_reject_s', 1.0)) <= 0:
             # max_ik_reject_s: 0 keeps the 12/16 behaviour (stop on the first refusal).
@@ -367,8 +329,7 @@ def policy_config(config, config_path, model_path):
     if (obs.get('version') != 'g15_free_v2' or obs['size'] != 34
             or ctrl['policy_mode'] != 'full' or ctrl['action_size'] != 5):
         raise ValueError('expected the GA3B 34-input, 5-action policy')
-    control = {k: v for k, v in config['control'].items() if k not in (
-        'policy_phases', 'descend_residual_scale_m', 'place_residual_scale_m')}
+    control = dict(config["control"])
     control.update({k: ctrl[k] for k in ('policy_mode', 'action_size', 'full')})
     return {**config, 'observation': obs, 'control': control}
 

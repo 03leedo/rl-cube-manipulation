@@ -55,7 +55,7 @@ def check_start(node, trial, ros, graph_check=None):
 
     # This is a calculation at the planned end pose. Never mark the robot as arrived.
     # Same ready goal as the real start: re-solved at the policy pitch if needed.
-    trial.align_ready(q, from_current=getattr(trial.args, 'from_current', False))
+    trial.align_ready(q)
     path = ready.plan(trial.arm, q, fk, trial.period,
                       open_empty_gripper=getattr(trial.args, 'open_empty_gripper', False))
     if time.monotonic() - now > min(trial.timeout, trial.feedback_timeout):
@@ -72,4 +72,4 @@ def check_start(node, trial, ros, graph_check=None):
     return dict(model=str(trial.args.model), ready_points=len(path), gripper_rad=float(q[5]),
                 cube_xy_m=[cube['x_m'], cube['y_m']], max_cube_rx_ms=round(max_rx * 1000, 1),
                 max_cube_age_ms=round(max_age * 1000, 1), first_wrist_xyz_m=first.frame_xyz,
-                policy_phases=[p.name for p in getattr(controller, 'POLICY_PHASES', controller.config.policy_phases)])
+                policy_phases=['POLICY'])

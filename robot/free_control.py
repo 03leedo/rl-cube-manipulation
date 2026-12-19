@@ -6,7 +6,7 @@ GA3B는 Z 이동량에 실물 배율을 적용한다. 작업 범위 제한과 �
 """
 import math
 
-from robot.control import ControlCommand, ControllerState, Phase, _EPS, _number, _vector
+from robot.control import ControlCommand, ControllerState, _EPS, _number, _vector
 from robot.full_control import OPEN_THRESHOLD, STALL_TICKS, YAW_ACTION_SIZE, FullController
 
 FREE_VERSION = 'g15_free_v2'
@@ -19,7 +19,7 @@ class FreeController(FullController):
     free = True
 
     def __init__(self, config):
-        super().__init__({**config, 'observation': {**config['observation'], 'version': None}})
+        super().__init__(config)
         if self.ACTION_SIZE != YAW_ACTION_SIZE:
             raise ValueError('free policy requires 5 actions')
         full = config['control']['full']

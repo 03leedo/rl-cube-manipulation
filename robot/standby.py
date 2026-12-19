@@ -38,31 +38,9 @@ def current(trial):
     q, fk, c = trial.snapshot(time.monotonic())
     require(q[5] > .58 and c['valid'], 'check gripper and cube')
     xy = np.array([c['x_m'], c['y_m']])
-    zone = os.environ.get('G15_PRACTICE_ZONE','strict')
     require(np.isfinite(xy).all() and np.isfinite(c['yaw_rad']), 'invalid cube coordinates')
     msg = f"X {xy[0]*100:.1f} cm Y {xy[1]*100:+.1f} cm"
-    if zone == 'strict':
-        require(.27 <= xy[0] <= .33 and abs(xy[1]) <= .06, msg+' | outside official start area')
-    else:
-        from robot.adapter import forward_matrix
-        from types import SimpleNamespace
-        require(zone in ('two_cells','reachable'), 'unknown practice mode')
-        if zone == 'two_cells':
-            require(.15 <= xy[0] <= .45 and abs(xy[1]) <= .18, msg+' | outside two-cell extension')
-        cfg = trial.cfg['task']
-        goal = np.asarray(cfg['goal_center_xy_m'])
-        require(np.max(np.abs(xy-goal)) > cfg['goal_side_m']/2 + cfg['cube_size_m']/np.sqrt(2),msg+' | goal area occupied')
-        arm = trial.arm
-        start = arm.ready_goal()
-        frame = forward_matrix(start[:5])
-        center = frame[:3,3]+frame[:3,:3]@arm.offset
-        require(xy[0]>0 and np.linalg.norm(xy-center[:2])>=.04, msg+' | behind base or too close to ready pose')
-        command = SimpleNamespace(grasp_yaw_rad=arm.control['grasp_axis_yaw_rad'],grasp_yaw_period_rad=2*np.pi)
-        try:
-            for height in ('approach_height_m','grasp_height_m'):
-                arm.solve_target(start,np.r_[xy,arm.control[height]],command)
-        except ValueError as exc:
-            raise ValueError(msg+' | outside reach: '+str(exc)) from exc
+    require(.27 <= xy[0] <= .33 and abs(xy[1]) <= .06, msg+' | outside official start area')
     return q.copy(), xy, c['yaw_rad']
 
 

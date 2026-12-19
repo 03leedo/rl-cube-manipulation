@@ -9,8 +9,6 @@ import time
 import numpy as np
 
 from robot.adapter import Arm, JOINTS, cube_packet, forward_matrix, load_policy, policy_config, positive, read_yaml, vector
-from robot.full_control import closing_target
-from robot.control import Phase
 from robot import ready
 
 
@@ -91,7 +89,6 @@ class Trial:
         self.cube_session = None
         self.retired_cube_sessions = set()
         self.started = None
-        self.lead_anchor = None
         self.target = None
         self.predict = None
         self.preparing = False
@@ -167,8 +164,6 @@ class Trial:
             if self.occluded_since is None:
                 self.occluded_since = now
                 self.report('occluded', phase=self.arm.controller.phase.name, reason=packet['reason'])
-            if not self.free():               # 단계 없는 정책은 step()에서 hold_occlusion_grace_s로 판정한다
-                self.arm.controller.interrupt_hold()
             return False
         if self.occluded_since is not None:
             self.report('visible', occluded_s=now - self.occluded_since)
@@ -210,13 +205,6 @@ class Trial:
                 measured_at -= age
             self.samples[key] = (value, measured_at)
             self.input_errors.pop(key, None)
-            if (not self.preparing and self.started is not None and self.predict is not None
-                    and self.arm.controller.phase in (Phase.RETREAT, Phase.HOLD)):
-                q, fk, cube = self.snapshot(now)
-                state = self.arm.state(fk, q, cube)
-                if not (state.released and state.gripper_open and not state.grasped
-                        and state.supported and state.bottom_inside):
-                    self.arm.controller.interrupt_hold()
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             self.samples.pop(key, None)
             self.input_errors[key] = str(exc)
@@ -258,9 +246,8 @@ class Trial:
         self.timeout = positive(timeout, 'observation_timeout_s')
         joints, fk, cube = self.snapshot(now)
         if self.preparing and self.args.mode == 'policy':
-            # A ready pose whose first SAC target the IK refuses would stop the run on
-            # its first step: re-solve it at the policy pitch (always with --from-current).
-            self.align_ready(joints, from_current=getattr(self.args, 'from_current', False))
+            # Check the first policy target before moving to the recorded pose.
+            self.align_ready(joints)
         if self.preparing:
             self.arrival_time = None
             self.path = ready.plan(self.arm, joints, fk, self.period,
@@ -290,31 +277,20 @@ class Trial:
         self.pose_history = []
         self.previous_policy_target = None
         self.started = self.last_update = self.generated = now
-        self.lead_anchor = None
         self.plan_done = time.monotonic() if self.preparing else 0.0
         if self.preparing:
             # The first waypoint is generated when planning finishes.
             self.generated = self.waypoint_since = self.plan_done
         self.occluded_since = None
         self.grasp_sample = None
-        self.xy_lag = np.zeros(3)
-        self.lag_fk = None
-        self.z_sag = 0.0
-        self.last_hold_capture = None
         self.ack_at = None
         self.first_sent = None
         self.pending.clear()
         policy = {}
         if self.args.mode == 'policy':
             policy = dict(model=str(self.args.model),
-                          policy_phases=[p.name for p in getattr(self.arm.controller, 'POLICY_PHASES',
-                                                                self.arm.controller.config.policy_phases)])
+                          policy_phases=['POLICY'])
         self.report('started', mode=self.args.mode, real=self.args.real, **policy)
-
-    def align_from_current(self, joints):
-        """Use the current wrist position, re-solved at the policy's fixed tool pitch,
-        as this trial's ready goal: only the wrist turns into the policy posture."""
-        self.align_ready(joints, from_current=True)
 
     def joined_low(self):
         return getattr(self.args, 'configured_ready', False) and is_ga3b_pose(self.args)
@@ -334,10 +310,10 @@ class Trial:
         ready.check_pose(self.arm, np.r_[ticks, u.gripper_rad])
         return u
 
-    def align_ready(self, joints, from_current=False):
+    def align_ready(self, joints):
         if self.joined_low():
             # Free policy predicts its own first target. Validate that exact target.
-            if from_current or not self.free() or 'cube' not in self.samples:
+            if not self.free() or 'cube' not in self.samples:
                 raise ValueError('joined start needs live cube and free policy')
             cube, stamp = self.samples['cube']
             if max(time.monotonic() - stamp, self.capture_age(cube)) > self.timeout:
@@ -351,15 +327,7 @@ class Trial:
             ctrl.reset()
             self.arm.reset_held()
             return
-        try:
-            target = ready.align_for_policy(self.arm, joints, from_current=from_current)
-        except ValueError as error:
-            prefix = 'from-current' if from_current else 'ready'
-            raise ValueError(f'{prefix}: {error}') from error
-        if target is not None:
-            self.report('from_current_goal' if from_current else 'ready_goal_realigned',
-                        joints=target.tolist(),
-                        frame_xyz=forward_matrix(target[:5])[:3, 3].tolist())
+        raise ValueError("expected GA3B configured start")
 
     def check_policy_start(self, fk, joints, cube):
         controller = self.arm.controller
@@ -492,141 +460,6 @@ class Trial:
         self.preparing = False
         self.report('policy_started', cube_seq=self.seq)
 
-    def lead_target(self, controller, state, cmd):
-        """Real arm, xyz_sac only: let APPROACH/LIFT/TRANSPORT policy steps accumulate on the last target.
-
-        The full controller targets the measured grasp centre plus one policy step (8 mm).
-        Carrying the cube, the low-gain real servos sag and lag, so every new target restarted
-        from the lagging measurement and the arm crept (12/18 xyz_sac: TRANSPORT 3~4 mm/s,
-        phase_timeout). The policy still decides the direction and size of every step; here
-        the step is only added to the previous target. XY lead over the measurement is capped
-        by real.policy_target_lead_m and the distance to the goal point (cube before the grasp,
-        place point after). Z is not stacked (compensate_sag handles the height). APPROACH was
-        added after the 12/18 4th xyz run: the arm crept toward the cube at 1.5 cm/s while the
-        policy asked for 16 cm/s and hit phase_timeout:APPROACH. CLOSE is unchanged. 0 or missing: off.
-        """
-        lead = float(self.arm.real.get('policy_target_lead_m') or 0.0)
-        if (self.args.real and lead > 0.0 and cmd.policy_used and cmd.phase == Phase.CLOSE
-                and getattr(controller, 'all_phases', False)):
-            anchor = self.lead_anchor
-            xyz = closing_target(None if anchor is None or anchor[0] != cmd.phase else anchor[1],
-                                 state.eef_position_m[:3], cmd.target_position_m[:3], lead)
-            self.lead_anchor = (cmd.phase, np.asarray(xyz, float))
-            return replace(cmd, target_position_m=xyz)
-        if (not self.args.real or lead <= 0.0 or not cmd.policy_used
-                or not hasattr(controller, 'max_height')
-                or cmd.phase not in (Phase.APPROACH, Phase.LIFT, Phase.TRANSPORT)):
-            self.lead_anchor = None
-            return cmd
-        measured = np.asarray(state.eef_position_m[:3], float)
-        step = np.asarray(cmd.target_position_m[:3], float) - measured
-        anchor = self.lead_anchor
-        base = measured if anchor is None or anchor[0] != cmd.phase else anchor[1]
-        ahead = base + step - measured
-        goal = np.asarray(controller.goal_xy(state), float)
-        cap = max(min(lead, float(np.linalg.norm(goal - measured[:2]))), float(np.linalg.norm(step[:2])))
-        size = float(np.linalg.norm(ahead[:2]))
-        if size > cap:
-            ahead[:2] *= cap / size
-        # Z stays measured + one policy step: compensate_sag owns the height. Stacking Z here
-        # as well made two integrators chase one gap and the wrist bobbed (12/18 3rd xyz run).
-        ahead[2] = float(step[2])
-        xyz = measured + ahead
-        xyz[2] = float(cmd.target_position_m[2])
-        self.lead_anchor = (cmd.phase, xyz)
-        return replace(cmd, target_position_m=tuple(float(v) for v in xyz))
-
-    def compensate_sag(self, target, fk, q, phase):
-        """Real arm only: integral feedback on wrist height under the policy.
-
-        Reaching forward the real servos sag below the commanded height, which the sim
-        never did. Carrying the cube at x 0.40: command 6~6.8 cm, FK 3.3~5 cm (12/18 xyz_sac),
-        so the policy kept asking for +Z and never placed. Before the grasp the same sag
-        pulled the open jaws down to the cube while the policy asked for +Z, and the jaws
-        pushed the cube 8 cm forward (12/18 4th xyz run, phase_timeout:APPROACH). Every step
-        the gap (target z - FK z) is integrated and the wrist target is raised by it. Only
-        upward (a wrist pressed on the table or cube never pushes down further), bounded by
-        real.z_sag_limit_m, the Z workspace and the fixed-pitch IK. During CLOSE the value
-        is held, not integrated, so the jaws close at the height where the grasp was decided.
-        It changes where the servo is sent, never what the policy decides.
-        real.z_sag_gain 0 or missing: off.
-        """
-        gain = float(self.arm.real.get('z_sag_gain') or 0.0)
-        if target is None or not self.args.real or gain <= 0.0:
-            return target
-        limit = positive(self.arm.real['z_sag_limit_m'], 'z_sag_limit_m')
-        x, y, z = target.frame_xyz
-        if phase != Phase.CLOSE:
-            gap = float(z) - float(fk[2])  # desired (policy) height minus measured
-            self.z_sag = min(limit, max(0.0, self.z_sag + gain * gap))
-        if self.z_sag <= 0.0:
-            return target
-        high = self.arm.hardware['pose_range_limit']['Z_LIMIT'][1] - 1e-3
-        from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import solve
-        for part in (1.0, 0.5, 0.0):
-            nz = min(max(float(z), high), float(z) + part * self.z_sag)
-            if q is None or part == 0.0:
-                return replace(target, frame_xyz=(x, y, nz))
-            try:
-                solve(np.asarray(q[:5], float), (x, y, nz), target.pitch, roll=target.roll)
-            except ValueError:
-                continue
-            if part < 1.0:
-                self.z_sag *= part
-            return replace(target, frame_xyz=(x, y, nz))
-
-    def compensate_lag(self, target, fk, q=None):
-        """Real arm only: integrate the XYZ gap between the wrist target and FK so
-        a compliant servo that stalls short of a small step still advances."""
-        gain = float(self.arm.real.get('xy_lag_gain') or 0)
-        if target is None or not self.args.real or gain <= 0:
-            return target
-        limit = positive(self.arm.real['xy_lag_limit_m'], 'xy_lag_limit_m')
-        gap = np.asarray(target.frame_xyz, float) - np.asarray(fk, float)
-        if getattr(self, 'z_sag', 0.0) > 0.0:
-            # compensate_sag owns Z while the cube is held: do not integrate the same gap twice.
-            gap[2] = 0.0
-            self.xy_lag[2] = 0.0
-        here = np.asarray(fk, float)
-        moved = None if self.lag_fk is None else float(np.linalg.norm(here - self.lag_fk))
-        self.lag_fk = here
-        if moved is not None and moved < float(self.arm.real.get('xy_lag_stall_m') or 5e-4):
-            # Integrate only while the wrist is stalled short of its target.
-            self.xy_lag = np.clip(self.xy_lag + gain * gap, -limit, limit)
-        else:
-            # While the arm moves, bleed the correction off to avoid overshoot.
-            self.xy_lag *= float(self.arm.real.get('xy_lag_decay') or .8)
-        x, y, z = target.frame_xyz
-        # The correction itself never pushes a target out of the IK workspace.
-        limits, margin = self.arm.hardware['pose_range_limit'], 1e-3
-        def bound(value, base, key):
-            low, high = limits[key]
-            return min(max(value, min(base, low + margin)), max(base, high - margin))
-        nz = bound(z + float(self.xy_lag[2]), z, 'Z_LIMIT')
-        nx = bound(x + float(self.xy_lag[0]), x, 'X_LIMIT')
-        ny = bound(y + float(self.xy_lag[1]), y, 'Y_LIMIT')
-        radius = math.hypot(nx, ny)
-        high = max(math.hypot(x, y), limits['RADIUS_LIMIT'][1] - margin)
-        if radius > high:
-            nx, ny = nx * high / radius, ny * high / radius
-        out = replace(target, frame_xyz=(nx, ny, nz))
-        if q is None or math.hypot(nx, ny) < float(self.arm.real.get('xy_lag_reach_check_m') or .37):
-            return out
-        # Near full extension the raised target may leave the fixed-pitch reach:
-        # drop the Z part, then the whole correction, rather than stop on IK.
-        from ros2_ws.src.week06_ee_control.week06_ee_control.cartesian import solve
-        for xyz in ((nx, ny, nz), (nx, ny, z), (x, y, z)):
-            try:
-                solve(np.asarray(q[:5], float), xyz, target.pitch, roll=target.roll)
-            except ValueError:
-                continue
-            if xyz != (nx, ny, nz):
-                self.xy_lag[2] = 0.0 if xyz[2] == z else self.xy_lag[2]
-                if xyz == (x, y, z):
-                    self.xy_lag[:] = 0.0
-            return replace(target, frame_xyz=xyz)
-        return target
-
     def step(self):
         if self.started is None:
             return
@@ -642,61 +475,42 @@ class Trial:
             self.generated = now
             return
         controller = self.arm.controller
-        if controller.phase == Phase.HOLD and self.last_hold_capture == self.capture:
-            # Keep commanding the same retreat pose while waiting for a fresh frame:
-            # the gripper must clear the camera's view before the cube can be seen.
-            if self.target is not None:
-                self.generated = time.monotonic()
-            return
         state = self.arm.state(fk, q, cube)
         estimated_inside = state.bottom_inside
         grace = float(self.arm.real.get('hold_occlusion_grace_s') or 0.0)
-        if (self.occluded_since is not None and (self.free() or controller.phase in (Phase.RETREAT, Phase.HOLD))
+        if (self.occluded_since is not None
                 and time.monotonic() - self.occluded_since > grace):
             # An estimated position cannot prove continuous placement in the goal.
             state = replace(state, bottom_inside=False)
         if self.args.real and not self.arm.height_known(cube):
             raise ValueError('missing cube height evidence')
-        if self.free() or controller.phase == Phase.CLOSE:
-            # An empty gripper also crosses the calibrated contact-angle band
-            # while closing. Require it to settle on a later measured sample.
-            sample_time = self.samples['fk'][1]
-            previous = self.grasp_sample
-            settled = (state.grasped and previous is not None and sample_time > previous[0]
-                       and abs(float(q[5]) - previous[1]) <= self.arm.encoder_tick)
-            self.grasp_sample = (sample_time, float(q[5])) if state.grasped else None
-            state = replace(state, grasped=bool(settled))
+        # An empty gripper also crosses the calibrated contact-angle band
+        # while closing. Require it to settle on a later measured sample.
+        sample_time = self.samples['fk'][1]
+        previous = self.grasp_sample
+        settled = (state.grasped and previous is not None and sample_time > previous[0]
+                   and abs(float(q[5]) - previous[1]) <= self.arm.encoder_tick)
+        self.grasp_sample = (sample_time, float(q[5])) if state.grasped else None
+        state = replace(state, grasped=bool(settled))
         # 가려진 동안의 '칸 밖' 처리는 성공 판정에만 쓴다. 단계 없는 정책의 입력에 넣으면 바르게 놓고도 다시 잡는다 (12/18).
-        seen = replace(state, bottom_inside=estimated_inside) if self.free() else state
+        seen = replace(state, bottom_inside=estimated_inside)
         action = (self.predict(controller, seen) if controller.policy_active
-                  else (0,) * getattr(controller, 'ACTION_SIZE', 2))
+                  else (0,) * controller.ACTION_SIZE)
         now = time.monotonic()
         self.check(now)
         cmd, _ = controller.update(state, action, now - self.last_update)
         self.last_update = now
-        self.last_hold_capture = self.capture if cmd.phase == Phase.HOLD else None
-        self.report('step', phase='POLICY' if self.free() else cmd.phase.name, elapsed_s=controller.elapsed_s,
+        self.report('step', phase='POLICY', elapsed_s=controller.elapsed_s,
                     action_xy=cmd.applied_action_xy, cube_seq=self.seq, cube_session=self.cube_session)
         if cmd.done:
             self.stop(cmd.reason, cmd.success)
             return
-        if getattr(self.args, 'hover', False) and cmd.phase != Phase.APPROACH:
-            # Calibration: stop above the cube with the grasp yaw, before descending.
-            self.report('hover', frame_xyz=list(fk), joints=q.tolist(), cube=cube)
-            self.stop('hover_reached', True)
-            return
-        if self.free():
-            # 목표 누적은 제어기가 모든 순간에 같은 식으로 한다. 단계별 추종 보정은 쓰지 않는다.
-            self.previous_policy_target = self.target
-            if self.target is None and self.joined_low():
-                self.arm.ready(q)
-                self.target = self.checked_first(cmd, q)
-            else:
-                self.target = self.arm.target(cmd, q)
-            self.generated = now
-            return
-        cmd = self.lead_target(controller, state, cmd)
-        self.target = self.compensate_lag(self.compensate_sag(self.arm.target(cmd, q), fk, q, cmd.phase), fk, q)
+        self.previous_policy_target = self.target
+        if self.target is None and self.joined_low():
+            self.arm.ready(q)
+            self.target = self.checked_first(cmd, q)
+        else:
+            self.target = self.arm.target(cmd, q)
         self.generated = now
 
     def output(self):

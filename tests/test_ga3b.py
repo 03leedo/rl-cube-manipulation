@@ -79,3 +79,36 @@ def test_camera_assets():
     assert config['task'] == read_yaml(POLICY / 'config.yaml')['task']
     assert vision['target_class'] == 'purple_cube'
     assert vision['observation_topic'] == read_yaml(POLICY / 'config.yaml')['vision']['observation_topic']
+
+
+def test_replay_uses_same_controller_source():
+    with ZipFile(ROOT / 'simulation/G15_GA3B_Replay.zip') as replay:
+        for name in ('robot/free_control.py', 'robot/full_control.py', 'robot/control.py'):
+            expected = (ROOT / name).read_text(encoding='utf-8').split('def main():')[0]
+            assert replay.read(name).decode('utf-8') == expected
+
+
+def test_policy_step_without_ros(monkeypatch):
+    from robot.adapter import forward_matrix
+    from robot import runner
+
+    path, pose, model = (POLICY / name for name in ('config.yaml', 'join_low.yaml', 'policy_final.zip'))
+    args = SimpleNamespace(real=True, standby=True, configured_ready=True, prepare_first=True,
+                           ready_pose=pose, mode='policy', config=path, model=model)
+    cfg = policy_config(ready.with_recorded_pose(read_yaml(path), pose), path, model)
+    trial = Trial(args, cfg, lambda *a, **kw: None)
+    q = trial.arm.ready_goal()
+    fk = forward_matrix(q[:5])[:3, 3]
+    cube = dict(valid=True, x_m=.30, y_m=.0, yaw_rad=.0)
+    monkeypatch.setattr(trial, 'check', lambda now: (q, fk, cube))
+    trial.check_policy_start(fk, q, cube)
+    trial.started = trial.last_update = 1.
+    trial.grasp_sample = trial.target = None
+    for i in range(1, 6):
+        stamp = 1. + trial.period * i
+        monkeypatch.setattr(runner.time, 'monotonic', lambda: stamp)
+        trial.samples['fk'] = fk, stamp
+        trial.step()
+        assert trial.target is not None
+        assert len(trial.arm.controller.previous_action) == 5
+        assert trial.arm.controller.phase.name == 'POLICY'
