@@ -1,0 +1,14 @@
+joint_names:
+- shoulder_pan
+- shoulder_lift
+- elbow_flex
+- wrist_flex
+- wrist_roll
+- gripper
+ready_joint_positions_rad:
+- 0.14419419406125028
+- -1.5953400194010667
+- 1.4664856332186729
+- 0.679553489033339
+- 1.509437095279471
+- 0.6227961998815703

@@ -1,0 +1,35 @@
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.06GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.02GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.02GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.03GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.06GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.06GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.06GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.05GB
+  warnings.warn(
+rz8 low 72 63 [12.97 22.01] [ 4.82 62.43] [13.77 16.48] [10.2  14.07]
+rz7 low 71 60 [10.39 20.95] [ 4.81 67.38] [13.97 17.05] [10.2  13.45]
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.01GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.01GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.04GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.05GB
+  warnings.warn(
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.06GB
+  warnings.warn(
+xy5 low 71 58 [22.75 37.39] [19.23 97.34] [20.51 26.  ] [10.25 15.6 ]
+~/rl-cube-manipulation/.venv/lib/python3.10/site-packages/stable_baselines3/common/buffers.py:242: UserWarning: This system does not have apparently enough memory to store the complete replay buffer 0.11GB > 0.02GB
+  warnings.warn(
+ra2 low 70 62 [ 9.43 15.37] [ 4.3  50.92] [10.27 19.82] [10.15 13.12]
+ra3 low 69 60 [ 9.66 16.75] [ 5.32 87.94] [10.97 28.55] [10.15 14.97]
+ra6 low 69 58 [10.64 18.59] [ 6.32 83.62] [10.64 13.12] [10.15 14.18]
+Terminated

@@ -1,0 +1,6 @@
+시작 정책 기록 32696개, 성공 92/100
+Saved ~/rl-cube-arm/runs/m_b/policy_12000.zip (8400 SAC updates)
+Saved ~/rl-cube-arm/runs/m_b/policy_24000.zip (10800 SAC updates)
+Saved ~/rl-cube-arm/runs/m_b/policy_36000.zip (13200 SAC updates)
+Saved ~/rl-cube-arm/runs/m_b/policy_48000.zip (15600 SAC updates)
+끝 18000

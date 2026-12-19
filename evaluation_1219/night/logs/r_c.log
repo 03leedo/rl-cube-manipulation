@@ -1,0 +1,12 @@
+시작 정책 기록 27365개, 성공 97/100
+[모방] 기록 27365개, 오차 0.0091
+[1회] 스스로 움직여 성공 98/100
+[모방] 기록 53362개, 오차 0.0075
+[2회] 스스로 움직여 성공 98/100
+[모방] 기록 79161개, 오차 0.0073
+[3회] 스스로 움직여 성공 98/100
+[모방] 기록 105460개, 오차 0.0049
+Saved ~/rl-cube-arm/runs/r_c/policy_6000.zip (7200 SAC updates)
+Saved ~/rl-cube-arm/runs/r_c/policy_12000.zip (8400 SAC updates)
+Saved ~/rl-cube-arm/runs/r_c/policy_18000.zip (9600 SAC updates)
+끝 10800

@@ -1,0 +1,22 @@
+calibrated: true
+version: 1
+frame_id: base_link
+image_size:
+- 640
+- 480
+plane: cube_top
+method: homography_px_to_m
+pixel_to_base_transform:
+- - 0.0005356886859682634
+  - 0.0023506477413860042
+  - -0.415099627881246
+- - 0.0027081058114673687
+  - 1.338580029536606e-05
+  - -0.8521313627791304
+- - 0.0017360363890826778
+  - 0.0007284687093349965
+  - 1.0
+session_translation_mm:
+- -5.814689999999985
+- -18.87741
+reference: hand placed black and white centers (300,+30) (300,-30) mm, 45 frames each
